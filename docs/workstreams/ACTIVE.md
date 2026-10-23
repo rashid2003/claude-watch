@@ -10,7 +10,7 @@ Last updated: 2026-10-23.
 |---|---|---|---|
 | [W1 — Website](W1-website.md) | 🚧 **in progress** | `feat/website-launch-copy` (worktree) | `website/**` |
 | [W2 — Licensing](W2-licensing.md) | 🚧 **in progress** | `feat/licensing` (worktree) | `Sources/WatchCore/Licence/**`, `billing/**`, `docs/specs/2026-10-23-licensing-design.md`, `docs/plans/2026-10-23-licensing.md` |
-| [W4 — Growth](W4-growth-advertising.md) | 🚧 **in progress** | `feat/growth-assets` (worktree) | `docs/marketing/**` |
+| [W4 — Growth](W4-growth-advertising.md) | ✅ **first pass done** — awaiting review | `feat/growth-assets` (2 commits, 10 files, unmerged) | `docs/marketing/**` |
 | [W3 — Admin panel](W3-admin-panel.md) | ⏸ waiting on W2's D1 schema | — | — |
 | [W5 — Agent adapters](W5-agent-adapters.md) | ⏸ not started | — | — |
 | [W6 — Android](W6-android.md) | ⏸ deferred (D4) | — | — |
@@ -34,3 +34,6 @@ Last updated: 2026-10-23.
 | Date | Event |
 |---|---|
 | 2026-10-23 | Documentation set written. W1, W2, W4 dispatched in parallel worktrees. |
+| 2026-10-23 | **W4 delivered.** `docs/marketing/`: Show HN + hard-question answers, Reddit (rules researched via archive — Reddit itself is network-blocked here), Product Hunt, clip scripts, campaign codes, 10 creators, 6 SEO outlines with 2 written. |
+| 2026-10-23 | **Positioning corrected.** W4's research found Claude Code ships `autoContinueAtUsageLimit` on by default since v2.1.234. Verified against Anthropic's docs. `product/01-vision-positioning.md` and `product/04-competitive-landscape.md` fixed; W1 messaged mid-flight to stop it shipping the false claim. |
+| 2026-10-23 | **r/LocalLLaMA dropped** from the launch plan — its showcase thread bars closed-source commercial projects on sight. |

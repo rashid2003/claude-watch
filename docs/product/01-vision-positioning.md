@@ -36,9 +36,29 @@ hour a day without it.
 Four things nothing else does together:
 
 1. **Limits are the product.** 5-hour and weekly usage per account, a forecast of when each cap
-   lands at the current pace, a warning before it hits, and — the part that actually earns the
-   money — **auto-resume of every chat that died on a limit, the moment the limit resets**, through
-   UI automation or the CLI, verified against the transcript. Nobody else does this.
+   lands at the current pace, a warning before it hits, and **auto-resume of every chat that died
+   on a limit, the moment the limit resets**, through UI automation or the CLI, verified against
+   the transcript.
+
+   **Corrected 2026-10-23:** "nobody else does this" is no longer true, and was wrong when first
+   written. Claude Code has shipped `autoContinueAtUsageLimit`, on by default, since **v2.1.234**.
+   What the built-in feature does *not* do, per Anthropic's own docs, is where the product still
+   lives:
+
+   | Built-in auto-continue | Session Watch |
+   |---|---|
+   | Needs the session kept open — *"the wait doesn't restart when you resume the session"* | Resumes chats whose process is gone entirely |
+   | Does not start on its own for a reset **more than 24 hours away** — so not weekly caps | Weekly caps, days out |
+   | After the Mac sleeps >30 min, needs a keypress | Resumes unattended |
+   | Not offered at all in background sessions and `-p` runs | Covers them |
+   | Does not start on its own in Remote Control or agent-team teammate sessions | Covers them |
+   | Gives up after re-arming twice | 3 verified attempts, then queues |
+   | One session, one account | Every chat, every account and org |
+
+   The honest sentence is **"Claude Code resumes one open session. Session Watch resumes all of
+   them, on every account, including the ones whose window is closed and the weekly caps days
+   out."** Use that wording, not the old one.
+   Source: [interactive mode — wait for a usage limit to reset](https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset).
 2. **Many accounts, one view.** Desktop profiles and terminal config dirs, grouped by real
    account + org, with usage per account and the ability to **move a chat from one account to
    another** when one is capped and another is free.

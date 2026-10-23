@@ -15,9 +15,17 @@ launches on that promise it loses. It has to launch on limits, multi-account and
 Connects a local Claude Code session to `claude.ai/code` and the Claude mobile app. Free, built in,
 and it will only get better.
 
-**What it does not do:** nothing about usage limits beyond showing them, no auto-resume after a
-reset, no view across several accounts or orgs, no desktop-app profiles, nothing about the Mac's
-health, no moving chats between accounts.
+**What it does not do:** no view across several accounts or orgs, no desktop-app profiles,
+nothing about the Mac's health, no moving chats between accounts.
+
+**It does do auto-resume, and that is a correction to an earlier version of this file.** Claude
+Code ships `autoContinueAtUsageLimit`, on by default in interactive sessions on a claude.ai
+subscription, since **v2.1.234**. It is narrower than ours — it needs the session kept open, does
+not arm itself for a reset more than 24 hours away (so not weekly caps), needs a keypress after the
+Mac sleeps more than 30 minutes, is unavailable in background and `-p` runs, does not self-start in
+Remote Control sessions, gives up after re-arming twice, and covers one session on one account.
+But "nobody else does auto-resume" is dead as a marketing line and anyone on Hacker News will know
+it within minutes. See [vision](01-vision-positioning.md) for the replacement wording.
 
 **Risk: high and structural.** Assume Anthropic eventually ships a decent mobile experience for
 Claude Code. Any Session Watch feature whose only value is "see your chat on a phone" has a
@@ -67,7 +75,10 @@ builds a Team tier, and even then the angle is different.
 
 | Capability | Session Watch | Anthropic RC | Omnara | ccusage et al. |
 |---|---|---|---|---|
-| Auto-resume chats when the limit resets | **yes** | no | no | no |
+| Auto-resume chats when the limit resets | **yes, all of them** | one open session only | no | no |
+| …for a weekly cap (reset >24 h out) | **yes** | no | no | no |
+| …when the chat's process is gone | **yes** | no | no | no |
+| …unattended after the Mac slept | **yes** | no, needs a keypress | no | no |
 | Cap forecast + pre-cap warning | **yes** | partial | no | some |
 | Several accounts/orgs in one view | **yes** | no | no | no |
 | Move a chat between accounts | **yes** | no | no | no |
@@ -82,7 +93,9 @@ about the phone.
 
 ## What this means for the plan
 
-1. **Lead with limits.** The headline is "your agents survive the 5-hour cap", not "Claude on your phone".
+1. **Lead with limits — but the *right* limits.** Not "we auto-resume" (Claude Code does too, as
+   of v2.1.234). The headline is the part it cannot do: **every chat, every account, weekly caps,
+   and the ones whose window is already closed.**
 2. **A free tier is mandatory.** Competitors are free. A product with no free tier against free
    competitors does not get tried.
 3. **Agent-agnostic is defensive, not offensive.** Needed to stay in the conversation
@@ -94,6 +107,8 @@ about the phone.
 
 ## Sources
 
+- [Claude Code — wait for a usage limit to reset (official docs)](https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset)
+- [Claude Code — manage costs, "when a developer asks about a limit" (official docs)](https://code.claude.com/docs/en/costs)
 - [Claude Code Remote Control competitors & alternatives (Product Hunt)](https://www.producthunt.com/products/claude-code-remote-access/alternatives)
 - [Omnara: Claude & Codex Mobile (App Store)](https://apps.apple.com/us/app/omnara-claude-codex-mobile/id6748426727)
 - [Show HN: Omnara](https://news.ycombinator.com/item?id=44878650)

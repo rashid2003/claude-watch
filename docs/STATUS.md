@@ -43,16 +43,19 @@ Licensing enforcement ([W2](workstreams/W2-licensing.md)) blocks the launch.
 | D3 | **Admin panel is a full back-office**, not a thin ops page: users, licenses, codes, revenue, refunds, devices, relay health, support lookup, beta invites, analytics. | [W3](workstreams/W3-admin-panel.md) |
 | D4 | **Nothing new ships on new platforms until billing, the admin panel and growth are working.** Android, Windows and other-agent support are documented and specced now, built later. | [workstreams/README.md](workstreams/README.md) |
 | D5 | **Session Watch becomes its own brand**, published by Lajward. Target domain `sessionwatch.app`, with `*.sessionwatch.lajward.co` kept as the working infrastructure until the move. | [W1](workstreams/W1-website.md) |
+| D6 | **The "nobody else auto-resumes" claim is retired.** Claude Code ships `autoContinueAtUsageLimit` on by default since v2.1.234. Verified against Anthropic's docs. The wedge is now stated as the gap: every chat, every account, weekly caps (reset >24 h out), chats whose process is gone, and unattended after the Mac sleeps. | [vision](product/01-vision-positioning.md), [competition](product/04-competitive-landscape.md), all of [W4](workstreams/W4-growth-advertising.md) |
 
 ## Open questions (need rashid)
 
 | # | Question | Blocks |
 |---|---|---|
-| Q1 | Is `sessionwatch.app` available, and which registrar/Cloudflare account holds it? | W1 launch |
+| Q1 | `sessionwatch.app` **does not resolve** (checked 2026-10-23). Acquire it, or decide to launch on `sessionwatch.lajward.co` and move later. Every marketing asset currently links to it, so this blocks all of W4 phase 1. | W1 launch, W4 |
 | Q2 | Which Stripe account takes the money — Lajward personal, or a company entity? Afghanistan-based accounts cannot open Stripe directly; this needs a resolution (Stripe Atlas, Paddle, Lemon Squeezy, or a company in a supported country). **This is the single hardest blocker on earning anything.** | W2, W1 |
 | Q3 | Does the iPhone app go to the public App Store, or stay TestFlight-only and ship as a web app? Public listing needs the trademark question settled (the name "Session Watch" is already neutral — good) and a demo mode for review (exists). | W1, W4 |
 | Q4 | Is this a solo product or does someone from the Hamagan team get assigned to it? | all |
 | Q5 | Budget for paid advertising, if any. | W4 |
+| Q6 | **Is the multi-account pitch safe to make?** Anthropic clearly prohibits account sharing and reselling; whether one person holding several personal accounts is permitted could not be established either way. Every marketing asset currently frames it as "your personal subscription + your work org", never as a way to get more usage, and forbids any combining-caps arithmetic. **This needs a deliberate decision, not an inherited default** — multi-account is now the single largest differentiator (see D6). | W1, W4, and the product's whole positioning |
+| Q7 | r/macapps main-feed posting requires a developer portfolio with a real identity, LinkedIn and contact details, **and** a site carrying a Privacy Policy and Terms of Service. The ToS and privacy pages are already in W1's scope; the identity page is not. Build one? | W4 |
 
 ## Next five things, in order
 
