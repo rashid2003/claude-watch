@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Session Watch — changelog</title>
+<meta name="description" content="Every released version of the Session Watch Mac app and what changed in it.">
+<meta property="og:title" content="Session Watch — changelog">
+<meta property="og:description" content="Every released version of the Mac app and what changed in it.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://sessionwatch.lajward.co/changelog">
+<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+    <div class="nav-links">
+      <a href="index.html#limits">features</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a class="btn btn-primary btn-sm" href="download.html">download</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page-head">
+  <span class="crumb"><a href="index.html">home</a> / changelog</span>
+  <h1>changelog.</h1>
+  <p class="dim">Version numbers are the Mac app's — it is the thing you install and the thing that carries the engine. The iphone app ships through TestFlight and is not public yet, so changes on that side are listed under the Mac release they shipped with.</p>
+</header>
+
+<section>
+
+  <div class="release">
+    <div class="ver"><b>0.4.7</b><span>10 oct 2026</span><span class="badge badge-green" style="align-self:start">current</span></div>
+    <div>
+      <ul>
+        <li><b>Buddy.</b> An animated character that shows whether your chats are working or need you: it waves when a chat is waiting on you, shakes on an error, throws confetti when one finishes, walks along the bottom while busy, and sleeps when everything is quiet.</li>
+        <li>Three characters — blobby, pixel and bolt — as a screen pet above the Dock, a Dock tile, or a menu bar item.</li>
+        <li>Clicking Buddy opens the exact chat: desktop chats in their own Claude window, terminal chats by selecting their tab in iTerm2, Terminal or tmux.</li>
+        <li>Buddy settings: size, walking, speech bubble, celebration, and a mood preview.</li>
+        <li>On the iphone, an animated mood banner above the chat list.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>0.4.6</b><span>10 oct 2026</span></div>
+    <div>
+      <ul>
+        <li><b>Send now</b> for queued phone replies: instead of waiting for the turn to end, interrupt it and send what you typed.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>0.4.5</b><span>10 oct 2026</span></div>
+    <div>
+      <ul>
+        <li>Reply to a chat that is open in a terminal by typing into that terminal.</li>
+        <li>Starting a chat from the phone now asks whether it should run in the Claude desktop app or as a terminal run, and remembers the choice.</li>
+        <li>The new-chat form grows with the prompt instead of nesting a scrolling editor.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>0.4.4</b><span>10 oct 2026</span></div>
+    <div>
+      <ul>
+        <li>An account counts as running while any of its chats is running in a terminal, not only in a desktop window.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>0.4.3</b><span>9 oct 2026</span></div>
+    <div>
+      <ul>
+        <li>Terminal chats from <i>every</i> Claude Code config dir, each under its own account — <code>CLAUDE_CONFIG_DIR</code>, <code>~/.claude</code> and each <code>~/.claude-*</code>.</li>
+        <li>A chat opened from the tail of its transcript gets its live work seeded from the scanner, so it is not briefly blank.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>0.4.2</b><span>9 oct 2026</span></div>
+    <div>
+      <ul>
+        <li><b>Claude Code in a terminal</b> is watched like a desktop chat: terminal chats are listed, marked as such, read, replied to with the CLI's own login, and their prompts can be answered from the phone through an opt-in hook.</li>
+        <li><code>claude-watch terminal</code> lists terminal profiles and their chats.</li>
+        <li>Transcripts are read from their end and paged backwards by byte cursor, so opening a huge chat is instant; line splitting and search were rewritten to work on bytes.</li>
+        <li>Queued replies while Claude is working, a transcript cache, and folded tool calls on the phone.</li>
+        <li>Live work per chat: running tool calls, subagents and background shells, with finished ones no longer shown as running.</li>
+        <li>The desktop's folder-trust prompt is confirmed when a new chat is started.</li>
+        <li>Session Watch opens at login by default on a first install.</li>
+        <li>The relay recovers from a dead listener instead of reconnect storms, and counts connections without logging any content.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>0.4.0</b><span>8 oct 2026</span></div>
+    <div>
+      <ul>
+        <li><b>System health.</b> Memory with macOS memory pressure, swap, CPU load, thermal state and free disk, sampled on a timer with a 30-minute trend and the apps using the most of each.</li>
+        <li>A rating — ok, under pressure, critical — with notifications on the Mac and a push to the phone once a level has held.</li>
+        <li>Machine actions from either device: quit an app, kill one of your own processes, close idle Claude windows, free disk.</li>
+        <li><b>Auto-act</b>, off by default: when the Mac stays critical, close idle windows, quit the apps you listed, clean the caches you chose.</li>
+        <li>The relay is used by default and Tailscale became opt-in; phones paired before the relay are handed its details.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="release">
+    <div class="ver"><b>earlier</b><span>before 8 oct 2026</span></div>
+    <div>
+      <ul>
+        <li>The app before it had a version number: account and profile discovery, usage and cap forecasting, the retry queue with verification, moving chats between accounts with backup and undo, the terminal dashboard and CLI, the iphone bridge with QR pairing, and the end-to-end encrypted relay.</li>
+      </ul>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top:28px">Versions are cut from <code>main</code> and notarized; 0.4.1 was never released. There is no in-app updater yet — new versions are downloaded from the <a href="download.html">download page</a>.</p>
+
+</section>
+
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+      <a href="download.html">download</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a href="privacy.html">privacy</a>
+      <a href="terms.html">terms</a>
+      <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
+      <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+    </div>
+    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Session Watch — docs</title>
+<meta name="description" content="Session Watch documentation: install, permissions, how accounts are found, retry modes, moving chats, system health, pairing a phone, the config file, the CLI, and troubleshooting.">
+<meta property="og:title" content="Session Watch — docs">
+<meta property="og:description" content="Install, permissions, pairing, retry modes, config reference, CLI reference and troubleshooting.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://sessionwatch.lajward.co/docs">
+<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+    <div class="nav-links">
+      <a href="index.html#limits">features</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a class="btn btn-primary btn-sm" href="download.html">download</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page-head">
+  <span class="crumb"><a href="index.html">home</a> / docs</span>
+  <h1>docs.</h1>
+  <p class="dim">Everything you need to run Session Watch, in one page. Written against version 0.4.7. If something here does not match what the app does, the app is right and <a href="support.html">we want to know</a>.</p>
+</header>
+
+<section>
+<div class="doc-grid">
+
+  <nav class="toc" aria-label="on this page">
+    <span class="group-label">on this page</span>
+    <a href="#install">install</a>
+    <a href="#permissions">permissions</a>
+    <a href="#accounts">accounts and profiles</a>
+    <a href="#limits">usage and forecasts</a>
+    <a href="#retry">retry modes</a>
+    <a href="#moving">moving chats</a>
+    <a href="#health">system health</a>
+    <a href="#pairing">pairing a phone</a>
+    <a href="#phone">using the phone</a>
+    <a href="#config">config reference</a>
+    <a href="#cli">cli reference</a>
+    <a href="#troubleshooting">troubleshooting</a>
+    <a href="#uninstall">uninstall</a>
+  </nav>
+
+  <div class="prose">
+
+    <h2 id="install">install</h2>
+    <p>Download the DMG from the <a href="download.html">download page</a> and drag Session Watch to Applications, or build it yourself:</p>
+    <pre><code>git clone https://github.com/rashid2003/claude-watch
+cd claude-watch &amp;&amp; ./install.sh</code></pre>
+    <p><code>install.sh</code> builds <code>~/Applications/ClaudeWatch.app</code> and <code>~/.local/bin/claude-watch</code>, then launches the app. macOS 14 or newer; Apple silicon and Intel.</p>
+    <p>The main window has <b>overview</b> (accounts, retry queue, recent moves), <b>chats</b>, <b>iphone</b> (pairing) and <b>settings</b> (⌘,). Settings → appearance turns the menu bar item and the Dock icon on or off — one of the two always stays on — and sets launch at login. Opening the app again brings the window back.</p>
+    <p>Config, logs, queue state, the retry log, move backups and the paired-device list all live in <code>~/Library/Application Support/claude-watch/</code>.</p>
+
+    <h2 id="permissions">permissions</h2>
+    <p>Session Watch can watch and forecast with no permissions at all. Each one buys a specific ability:</p>
+    <ul>
+      <li><b>notifications</b> — cap warnings, limit resets, retry results, machine pressure.</li>
+      <li><b>accessibility</b> — <code>ui</code>-mode retries (type into the chat's own Claude window) and pressing allow/deny on a prompt in a desktop window. System Settings → Privacy &amp; Security → Accessibility.</li>
+      <li><b>automation → Claude</b> — sending a <code>claude://</code> link to the right Claude process, so a chat opens in the window that owns it and new chats start in the account you picked.</li>
+      <li><b>automation → iTerm2 / Terminal</b> — only for terminal chats: selecting the tab a chat runs in and typing into it.</li>
+      <li><b>keychain</b> — where your per-account Claude CLI tokens and the APNs push key are stored, if you set them.</li>
+    </ul>
+    <p>It does not ask for Full Disk Access, it does not record the screen, and it sends nothing anywhere. Refusing Accessibility costs you <code>ui</code> retries; <code>cli</code> and <code>off</code> modes still work. <a href="download.html#permissions">The same table, with what breaks.</a></p>
+    <p>Session Watch Next, the side-by-side test build, has its own bundle id, so macOS treats its Accessibility permission as separate.</p>
+
+    <h2 id="accounts">accounts and profiles</h2>
+    <p>Profiles are found, not configured:</p>
+    <ul>
+      <li><b>desktop profiles</b> — <code>~/Library/Application Support/Claude</code>, plus every real folder in <code>~/Claude-Profiles/</code>. Display names come from the launcher applets in <code>~/Applications</code>.</li>
+      <li><b>terminal profiles</b> — every Claude Code config dir: <code>CLAUDE_CONFIG_DIR</code>, <code>~/.claude</code>, and each <code>~/.claude-*</code> that is signed in or has a <code>projects/</code> folder. Each becomes its own profile (<code>terminal</code>, <code>terminal:claude-1</code>, …), filed under the desktop account with the same account and org.</li>
+    </ul>
+    <p>Limits are counted per <b>account + org</b>, so profiles signed into the same pair are shown as one row. Give orgs readable names with <code>orgNames</code> in the config.</p>
+    <p>Chats are mirrored between profiles on disk, so Session Watch decides which profile <i>owns</i> a chat by looking at the live Claude processes — it reads only <code>CLAUDE_CODE_HOST_SESSION_ID</code>, <code>ACCOUNT_UUID</code> and <code>ORGANIZATION_UUID</code> — and then remembers it.</p>
+
+    <h2 id="limits">usage and forecasts</h2>
+    <p>Per account you get 5-hour and weekly usage percentages, token totals and the current pace. The percentage comes from the desktop app's own samples (<code>plan-usage-history.json</code>, written roughly every 15 minutes); between samples it is extrapolated from tokens using a tokens-per-percent ratio learned for that account, so it moves in real time instead of jumping.</p>
+    <p>The forecast is how long until each cap at the current pace, or <b>safe</b> — meaning the window resets before you would get there.</p>
+    <p>You are notified when an account becomes free, when a limit resets, when a cap is about <code>warnBeforeCapMinutes</code> away (30 by default), and when a retry finishes.</p>
+
+    <h2 id="retry">retry modes</h2>
+    <p>When a chat dies on a usage limit it goes into a queue against that account. When the limit resets, every queued chat is sent your retry message (<code>continue</code> unless you change <code>retryMessage</code>). The mode is per account — set it in the app, or with <code>claude-watch mode &lt;profile&gt; ui|cli|off</code>.</p>
+    <p>This sits alongside Claude Code's own <code>autoContinueAtUsageLimit</code>, which is on by default and waits out a reset inside a session you leave open. Session Watch's queue lives on the Mac rather than in the session, so it also covers chats whose window is closed, weekly caps resetting more than a day out, background and <code>-p</code> runs, and every other account you have. The two do not fight: a chat that continues itself is seen in the transcript and dropped from the queue.</p>
+
+    <div class="table-scroll">
+      <table class="grid">
+        <thead><tr><th scope="col">mode</th><th scope="col">how it resumes</th><th scope="col">needs</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row"><code>ui</code> <span class="badge badge-green">default</span></th>
+            <td>Opens the chat in that profile's own Claude window with <code>claude://code/continue?session=…</code>, types the message, presses Return, then gives focus back to the app you were in. Chats with an unsent draft are skipped.</td>
+            <td>Accessibility + Automation → Claude</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>cli</code></th>
+            <td><code>claude --resume &lt;id&gt; -p continue</code> in the chat's own folder, with that profile's bundled CLI and the same permission mode as the chat.</td>
+            <td>A token per profile: run <code>claude setup-token</code> while signed in as that account, then <code>claude-watch set-token &lt;profile&gt;</code>. Stored in the Keychain.</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>off</code></th>
+            <td>Notification only — “X is free: 3 chats to resume”. You resume them yourself.</td>
+            <td>nothing</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>verification</h3>
+    <p>Every attempt is checked against the transcript rather than assumed:</p>
+    <ul>
+      <li>a new reply appears — <b>done</b>;</li>
+      <li>it hits the limit again — <b>back in the queue</b>;</li>
+      <li>nothing within 4 minutes — a <b>failed attempt</b>, up to <code>maxAttempts</code> (3) before it gives up;</li>
+      <li>missing permissions pause the queue <b>without</b> using up attempts;</li>
+      <li>a chat you continue yourself <b>drops out</b> of the queue.</li>
+    </ul>
+    <p><code>claude-watch queue --stats</code> compares how often <code>ui</code> and <code>cli</code> actually worked, which is the honest way to choose a mode. <code>claude-watch probe</code> dry-runs the UI path: it opens a chat and types nothing.</p>
+
+    <h2 id="moving">moving chats</h2>
+    <p>When one account is capped and another is free, move the conversation instead of waiting. Hover a chat in the popover and click ⇄, open <b>all chats…</b> on an account, or use the CLI:</p>
+    <pre><code>claude-watch move "chat title words" --to 2          # window claude-2-…
+claude-watch move local_… --to 1:eb9c --now          # window 1, org eb9c…, restart now
+claude-watch moves                                   # pending + history</code></pre>
+    <p>Claude windows read their chat list only at start-up, so the move has to happen while both windows are closed. Choose <b>restart now</b> — Session Watch quits them, moves the chat and reopens them — or <b>later</b>, and it runs the next time both are closed.</p>
+    <p>Every move is backed up in <code>~/Library/Application Support/claude-watch/moves/</code> and can be undone from <b>recent moves</b> or with <code>claude-watch moves --undo &lt;id&gt;</code>.</p>
+
+    <h2 id="health">system health</h2>
+    <p>The <b>system</b> section of the main window, and the Mac tab on the phone, sample memory (with macOS memory pressure), swap, CPU load, thermal state and free disk every five seconds, keep a 30-minute trend, and list the apps using the most memory or CPU. Helper processes count toward their app, and each Claude profile is its own row.</p>
+    <p>The Mac is rated <b>ok</b>, <b>under pressure</b> or <b>critical</b> from: swap over 75 / 90 %, free disk under 50 / 20 GB (both configurable), 5-minute load over 2× / 4× the core count, memory pressure warn / critical, and thermal serious / critical. Once a level has held for a minute you get a notification on the Mac and a push on the phone. It repeats only when things get worse, or after half an hour of being fine.</p>
+    <p>From either device you can quit an app (like ⌘Q), kill a process (your own only — never core macOS), close idle Claude windows (profiles with nothing working or waiting), and free disk (Trash, Xcode DerivedData, unavailable simulators, npm and Homebrew caches).</p>
+    <p><b>auto-act</b> is off by default. Turn it on in settings → system health and, once the Mac has stayed critical for the delay you set (2 minutes by default), it closes idle Claude windows, quits the apps you listed, and cleans the caches you chose if disk is what is critical. Once per episode, and it tells you what it did.</p>
+
+    <h2 id="pairing">pairing a phone</h2>
+    <ol>
+      <li>In the Mac app, open <b>iPhone…</b>. It shows a QR code and a 6-digit code.</li>
+      <li>On the phone, tap <b>pair</b> and scan the QR — or type the host, port and code by hand.</li>
+    </ol>
+    <p>The code works <b>once</b>, for <b>two minutes</b>, and five wrong tries close it. The phone receives a random token; the Mac stores only its SHA-256, in <code>devices.json</code> (mode 600). Devices can be revoked from the same window, and every remote action is written to <code>remote-log.jsonl</code>.</p>
+
+    <h3>how the phone reaches the mac</h3>
+    <ul>
+      <li><b>relay (default)</b> — <code>wss://relay.sessionwatch.lajward.co</code>, a Cloudflare Worker. Both sides dial out, so nothing is opened on your Mac. Traffic is end-to-end encrypted with X25519 + ChaCha20-Poly1305 and the key is pinned in the pairing QR, so the relay only ever carries ciphertext. Turn it off with <code>relayEnabled</code>.</li>
+      <li><b>direct over Tailscale</b> — the bridge listens on port 7433, but only on the Mac's Tailscale addresses and <code>127.0.0.1</code>. Other peers are dropped before any HTTP is read, and a device signed into a different Tailscale account is refused (<code>requireTailnetOwner</code>, via <code>tailscale whois</code>).</li>
+      <li>The phone's Mac tab picks <b>auto</b> (Tailscale first, then relay), <b>direct</b> or <b>relay</b>.</li>
+    </ul>
+    <p>Phones paired before the relay existed have to pair again. Set <code>bridgeEnabled</code> to <code>false</code> to switch the phone side off entirely.</p>
+
+    <h3>push notifications</h3>
+    <p>Optional, and needed for prompts, finished or failed chats and account events. Create the App ID <code>dev.lajward.SessionWatch</code> with Push Notifications and an APNs auth key (<code>.p8</code>), then:</p>
+    <pre><code>claude-watch set-apns-key AuthKey_XXXX.p8 --key-id XXXX --team-id YYYY</code></pre>
+    <p>The key is kept in the Keychain and your Mac sends straight to Apple. There is no server of ours in the path.</p>
+
+    <h2 id="phone">using the phone</h2>
+    <ul>
+      <li>Every account's status, usage, forecast and retry queue.</li>
+      <li>Read chats live as they stream, reply, or stop a working chat.</li>
+      <li>Replies sent while Claude is working queue up and go out together when the turn ends; ✕ removes one, and <b>send now</b> interrupts the turn and sends.</li>
+      <li>Answer permission and question prompts.</li>
+      <li>Start a new chat in any folder, in the account you choose, in the Claude desktop app or as a terminal run — it remembers the choice.</li>
+      <li>Retry now, cancel a retry, switch an account's retry mode, move chats.</li>
+      <li>The Mac tab: system health and every machine action above.</li>
+      <li>Face ID app lock, a message cache so old chats read without signal, and a demo mode on the first screen if you want to look around before pairing.</li>
+    </ul>
+    <p>How a command actually runs: a reply goes out as a headless <code>claude --resume &lt;id&gt; -p &lt;text&gt;</code> with that profile's CLI token, and without a token it is typed into the desktop window instead. It is refused while the chat is working — that is what the queue is for. Prompts raised during a headless reply reach the phone through <code>--permission-prompt-tool</code>; prompts in a desktop window are found in the transcript and answered by pressing the window's button.</p>
+
+    <h2 id="config">config reference</h2>
+    <p><code>~/Library/Application Support/claude-watch/config.json</code>. Everything has a default; the file only needs what you want to change.</p>
+    <pre><code>{
+  "defaultRetryMode": "ui",
+  "retryMessage": "continue",
+  "retryDelaySeconds": 60,
+  "maxAttempts": 3,
+  "maxFailureAgeHours": 12,
+  "warnBeforeCapMinutes": 30,
+  "pollSeconds": 15,
+  "profiles": { "work": { "retryMode": "cli", "name": "Work", "hidden": false } },
+  "cliExtraArgs": []
+}</code></pre>
+
+    <div class="table-scroll">
+      <table class="grid">
+        <thead><tr><th scope="col">key</th><th scope="col">default</th><th scope="col">what it does</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>defaultRetryMode</code></th><td><code>ui</code></td><td>Mode for accounts that have not been given one of their own.</td></tr>
+          <tr><th scope="row"><code>retryMessage</code></th><td><code>continue</code></td><td>What gets sent to a chat when its limit resets.</td></tr>
+          <tr><th scope="row"><code>retryDelaySeconds</code></th><td><code>60</code></td><td>How long to wait after a reset before the first attempt.</td></tr>
+          <tr><th scope="row"><code>maxAttempts</code></th><td><code>3</code></td><td>Failed attempts before a chat is given up on. You can restart it by hand.</td></tr>
+          <tr><th scope="row"><code>maxFailureAgeHours</code></th><td><code>12</code></td><td>How old a dead chat can be and still be queued for a retry.</td></tr>
+          <tr><th scope="row"><code>warnBeforeCapMinutes</code></th><td><code>30</code></td><td>How far ahead of a forecast cap to warn you.</td></tr>
+          <tr><th scope="row"><code>pollSeconds</code></th><td><code>15</code></td><td>How often everything is re-read.</td></tr>
+          <tr><th scope="row"><code>profiles</code></th><td><code>{}</code></td><td>Per-profile <code>retryMode</code>, display <code>name</code> and <code>hidden</code>.</td></tr>
+          <tr><th scope="row"><code>orgNames</code></th><td>—</td><td>Readable names for org ids, used in the menus.</td></tr>
+          <tr><th scope="row"><code>cliExtraArgs</code></th><td><code>[]</code></td><td>Extra arguments for every <code>cli</code>-mode run.</td></tr>
+          <tr><th scope="row"><code>bridgeEnabled</code></th><td><code>true</code></td><td>The phone bridge. <code>false</code> switches the whole phone side off.</td></tr>
+          <tr><th scope="row"><code>relayEnabled</code> / <code>relayURL</code></th><td>on / the default relay</td><td>Whether to dial the relay, and which one.</td></tr>
+          <tr><th scope="row"><code>requireTailnetOwner</code></th><td><code>true</code></td><td>Refuse direct connections from devices on someone else's tailnet.</td></tr>
+          <tr><th scope="row"><code>keepAwakeWhenPaired</code> / <code>keepAwakeOnlyOnAC</code></th><td>off</td><td>Keep the Mac awake while a phone is paired — optionally only on mains power.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>System health thresholds (free-disk and swap levels, the auto-act delay and the apps it may quit) are set in settings → system health rather than by hand.</p>
+
+    <h2 id="cli">cli reference</h2>
+    <p><code>claude-watch</code> installs to <code>~/.local/bin</code>. With no arguments it is a live dashboard: <kbd>q</kbd> quit, <kbd>r</kbd> refresh, <kbd>R</kbd> retry due chats now.</p>
+    <pre><code>claude-watch                          # live dashboard
+claude-watch status [--json]          # one-shot status
+claude-watch queue [--stats]          # the retry queue; --stats compares ui vs cli
+claude-watch retry [profile]          # retry waiting chats now, even while still limited
+claude-watch retry --item &lt;session-id&gt;  # retry one queued chat (also restarts one that gave up)
+claude-watch mode &lt;profile&gt; ui|cli|off
+claude-watch probe [profile]          # dry run of the ui path: opens a chat, types nothing
+claude-watch set-token &lt;profile&gt;      # store that account's claude cli token in the keychain
+claude-watch set-apns-key &lt;p8&gt; --key-id X --team-id Y
+claude-watch profiles                 # desktop profiles
+claude-watch terminal                 # terminal profiles and their chats
+claude-watch move "title words" --to 2 [--now]
+claude-watch moves [--undo &lt;id&gt; [--now] | --cancel &lt;id&gt; | --now]</code></pre>
+    <p><code>status --json</code> is stable enough to pipe into a status line or a script.</p>
+
+    <h2 id="troubleshooting">troubleshooting</h2>
+
+    <h3>it does not see one of my accounts</h3>
+    <p>Desktop profiles have to be real folders in <code>~/Claude-Profiles/</code> (or the default <code>~/Library/Application Support/Claude</code>). Terminal config dirs are picked up when they are signed in or have a <code>projects/</code> folder. Run <code>claude-watch profiles</code> and <code>claude-watch terminal</code> to see what was found. Two profiles signed into the same account and org are shown as one row on purpose — that is how the limit is counted.</p>
+
+    <h3>retries do nothing</h3>
+    <p>Check the mode first: <code>off</code> only notifies. In <code>ui</code> mode, run <code>claude-watch probe</code> — it opens a chat and types nothing, which tells you whether Accessibility and Automation are really granted. macOS silently drops Accessibility for a rebuilt app, so re-granting it after an update is a common fix. In <code>cli</code> mode, the profile needs a token: <code>claude setup-token</code> as that account, then <code>claude-watch set-token &lt;profile&gt;</code>.</p>
+
+    <h3>a chat is stuck in the queue</h3>
+    <p><code>claude-watch queue</code> shows attempts and the reason for each. Three failures and it gives up; <code>claude-watch retry --item &lt;session-id&gt;</code> restarts it. If the queue is paused for permissions, nothing is being consumed — fix the permission and it carries on.</p>
+
+    <h3>the ui retry types into the wrong window</h3>
+    <p>Chat ownership is read from the running Claude processes. If a chat was last run by a profile that is now closed, open it once in the window you want to own it and Session Watch remembers.</p>
+
+    <h3>the phone cannot reach the mac</h3>
+    <p>On the phone's Mac tab, try <b>relay</b> explicitly. If the relay works and direct does not, the Mac is not on the tailnet you think it is, or the device is signed into another Tailscale account (<code>requireTailnetOwner</code>). If neither works, check <code>bridgeEnabled</code> is not <code>false</code>, and that the Mac is awake — consider <code>keepAwakeWhenPaired</code>. A phone paired before the relay existed has to pair again.</p>
+
+    <h3>pairing fails</h3>
+    <p>The 6-digit code is good once, for two minutes, and five wrong attempts close it. Open <b>iPhone…</b> again for a fresh one.</p>
+
+    <h3>no push notifications</h3>
+    <p>Push needs an APNs key installed with <code>claude-watch set-apns-key</code>, and the phone has to have allowed notifications. Without a key the app still works; it just goes quiet when you are not looking at it.</p>
+
+    <h3>the simulator will not pair</h3>
+    <p>The relay does not work in the iOS Simulator. Pair with <code>127.0.0.1</code> and port <code>7433</code> in <b>direct</b> mode.</p>
+
+    <h3>it is using too much of the mac</h3>
+    <p>Expected is 25–50 MB and idle CPU near zero. Raise <code>pollSeconds</code> if you watch a lot of accounts, and hide profiles you do not care about with <code>"hidden": true</code>.</p>
+
+    <h2 id="uninstall">uninstall</h2>
+    <p>There is no uninstaller yet. By hand:</p>
+    <pre><code>rm -rf /Applications/"Session Watch.app" ~/Applications/ClaudeWatch.app
+rm -f  ~/.local/bin/claude-watch
+rm -rf ~/Library/"Application Support"/claude-watch</code></pre>
+    <p>Then remove Session Watch from System Settings → Privacy &amp; Security → Accessibility and → Automation. Nothing of yours is touched: Claude's own profiles, transcripts and config stay exactly where they were.</p>
+
+    <p class="note">Something missing from this page? <a href="support.html">Tell us</a> — docs gaps are treated as bugs.</p>
+
+  </div>
+</div>
+</section>
+
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+      <a href="download.html">download</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a href="privacy.html">privacy</a>
+      <a href="terms.html">terms</a>
+      <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
+      <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+    </div>
+    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+  </div>
+</footer>
+
+</body>
+</html>

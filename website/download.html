@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Session Watch — download</title>
+<meta name="description" content="Download Session Watch for macOS: requirements, the permissions it asks for and why, install steps, the checksum, and how to pair the iphone app.">
+<meta property="og:title" content="Session Watch — download">
+<meta property="og:description" content="macOS 14 or newer, signed and notarized. What it installs, which permissions it asks for and why.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sessionwatch.lajward.co/download">
+<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+    <div class="nav-links">
+      <a href="index.html#limits">features</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a class="btn btn-primary btn-sm" href="#mac">download</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page-head">
+  <span class="crumb"><a href="index.html">home</a> / download</span>
+  <h1>download session watch.</h1>
+  <p class="dim">One app and one command-line tool, signed and notarized, for macOS 14 or newer. No kernel extension, no background daemon, no account to create. It starts in Pro for 14 days and then keeps working on Free.</p>
+</header>
+
+<section id="mac">
+  <div class="section-head">
+    <span class="eyebrow">mac app · version 0.4.7</span>
+    <h2>get the dmg.</h2>
+  </div>
+
+  <div class="install-options">
+    <div class="install-card">
+      <h3><span class="glyph">▸</span> download the dmg <span class="badge badge-green">recommended</span></h3>
+      <p>Universal (Apple silicon and Intel), Developer ID signed, notarized and stapled. Drag it to Applications and open it.</p>
+      <div class="spacer"></div>
+      <a class="btn btn-primary" id="dmg-link" href="https://github.com/rashid2003/claude-watch/releases/latest" rel="noopener">download SessionWatch-0.4.7.dmg</a>
+      <span class="tiny dim">about 10 mb · macOS 14+ · <a href="changelog.html">what changed</a></span>
+      <p class="tiny" style="color:var(--yellow)">pre-launch: this button still points at the GitHub releases page, which has no release on it yet. The real DMG URL goes here.</p>
+    </div>
+
+    <div class="install-card">
+      <h3><span class="glyph">▸</span> homebrew <span class="badge badge-yellow">coming soon</span></h3>
+      <p>One command, and updates with <code>brew upgrade</code>. The cask is not published yet.</p>
+      <div class="copyline">
+        <pre><code>brew install --cask session-watch</code></pre>
+        <button class="copy-btn" data-copy="brew install --cask session-watch">copy</button>
+      </div>
+      <div class="spacer"></div>
+      <span class="tiny dim">the dmg is the way in until the cask lands</span>
+    </div>
+
+    <div class="install-card">
+      <h3><span class="glyph">▸</span> build from source</h3>
+      <p>Builds <code>~/Applications/ClaudeWatch.app</code> and <code>~/.local/bin/claude-watch</code>, then launches the app.</p>
+      <div class="copyline">
+        <pre><code>git clone https://github.com/rashid2003/claude-watch
+cd claude-watch &amp;&amp; ./install.sh</code></pre>
+        <button class="copy-btn" data-copy="git clone https://github.com/rashid2003/claude-watch && cd claude-watch && ./install.sh">copy</button>
+      </div>
+      <div class="spacer"></div>
+      <span class="tiny dim">needs the xcode command line tools</span>
+    </div>
+  </div>
+</section>
+
+<section class="hairline-top" id="requirements">
+  <div class="section-head">
+    <span class="eyebrow">requirements</span>
+    <h2>what it needs.</h2>
+  </div>
+  <dl class="kv">
+    <dt>macOS</dt><dd>14 (Sonoma) or newer, Apple silicon or Intel</dd>
+    <dt>claude</dt><dd>the Claude desktop app, Claude Code in a terminal, or both — Session Watch reads what they already write to disk</dd>
+    <dt>disk</dt><dd>about 10 MB for the app; config and logs live in <code>~/Library/Application Support/claude-watch/</code></dd>
+    <dt>memory</dt><dd>25–50 MB resident, idle CPU near zero</dd>
+    <dt>network</dt><dd>none required. Only the relay — and only if you pair a phone and leave the relay on</dd>
+    <dt>iphone</dt><dd>optional. iOS 18 or newer</dd>
+    <dt>tailscale</dt><dd>optional, for a direct phone connection instead of the relay</dd>
+  </dl>
+</section>
+
+<section class="hairline-top" id="permissions">
+  <div class="section-head">
+    <span class="eyebrow">permissions</span>
+    <h2>what it asks for, and why.</h2>
+    <p class="dim">An app that resumes your chats has to be able to reach them. Here is every permission, what it buys you, and what breaks if you say no. You can say no to all of them and still watch and forecast.</p>
+  </div>
+
+  <div class="table-scroll">
+    <table class="grid">
+      <thead>
+        <tr><th scope="col">permission</th><th scope="col">what it is for</th><th scope="col">if you refuse</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">notifications</th>
+          <td>Telling you a cap is about 30 minutes away, a limit reset, an account is free again, a retry finished, or the Mac is under pressure.</td>
+          <td>You get no alerts. Everything still shows in the window and the terminal dashboard.</td>
+        </tr>
+        <tr>
+          <th scope="row">accessibility</th>
+          <td>Retrying in <code>ui</code> mode: opening the chat in its own Claude window, typing the retry message and pressing Return. Also pressing the allow/deny button on a prompt in a desktop window.</td>
+          <td><code>ui</code> retries and answering desktop prompts stop. Use <code>cli</code> mode instead, or <code>off</code> to be notified only.</td>
+        </tr>
+        <tr>
+          <th scope="row">automation → Claude</th>
+          <td>Sending a <code>claude://</code> link to the right Claude process so the chat opens in the window that owns it, and starting new chats in the account you chose.</td>
+          <td>Chats cannot be opened or started in a specific window. Watching, usage and forecasting are unaffected.</td>
+        </tr>
+        <tr>
+          <th scope="row">automation → iTerm2 / Terminal</th>
+          <td>Only if you use terminal chats: selecting the tab a chat runs in, and typing a reply into it.</td>
+          <td>Terminal chats are still listed and read; Session Watch just cannot type into them.</td>
+        </tr>
+        <tr>
+          <th scope="row">keychain</th>
+          <td><code>cli</code>-mode retries and phone replies use a per-account Claude CLI token you store yourself with <code>claude-watch set-token</code>. The APNs key for push is kept there too.</td>
+          <td>No <code>cli</code> retries and no push. <code>ui</code> mode does not need it.</td>
+        </tr>
+        <tr>
+          <th scope="row">full disk access</th>
+          <td>Not asked for and not used.</td>
+          <td>—</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout" style="margin-top:20px">
+    <h3><span class="glyph">✻</span> what it reads</h3>
+    <p>Claude's own transcript and config files in your home folder, and — for working out which window runs which chat — three environment variables of the running Claude processes (<code>CLAUDE_CODE_HOST_SESSION_ID</code>, <code>ACCOUNT_UUID</code>, <code>ORGANIZATION_UUID</code>). It never captures the screen and it never sends any of it anywhere. <a href="privacy.html">Privacy in full.</a></p>
+  </div>
+</section>
+
+<section class="hairline-top" id="install">
+  <div class="section-head">
+    <span class="eyebrow">install</span>
+    <h2>five minutes, start to paired.</h2>
+  </div>
+  <ol class="steps">
+    <li><b>Open the DMG and drag Session Watch to Applications.</b> First open: right-click → Open if Gatekeeper is being careful about a freshly notarized build.</li>
+    <li><b>Allow notifications</b> when macOS asks.</li>
+    <li><b>Turn on Accessibility</b> in System Settings → Privacy &amp; Security → Accessibility, and <b>allow Automation → Claude</b> the first time a chat is opened. Both are explained above; both are optional.</li>
+    <li><b>Check it sees your accounts.</b> The main window lists every Claude profile and every terminal config dir, grouped by account and org, with usage and a forecast.</li>
+    <li><b>Pick a retry mode per account</b> — <code>ui</code>, <code>cli</code> or <code>off</code>. <a href="docs.html#retry">Which to pick.</a></li>
+    <li><b>Optional: pair your phone.</b> Menu → iPhone… shows a QR code and a 6-digit code, good once, for two minutes. <a href="docs.html#pairing">Pairing in detail.</a></li>
+  </ol>
+  <p class="note" style="margin-top:18px">The terminal tool installs beside the app: run <code>claude-watch</code> for a live dashboard. <a href="docs.html#cli">CLI reference.</a></p>
+</section>
+
+<section class="hairline-top" id="checksum">
+  <div class="section-head">
+    <span class="eyebrow">verify</span>
+    <h2>checksum.</h2>
+    <p class="dim">The DMG is signed with a Developer ID and notarized by Apple, so Gatekeeper already checks it. Verify the bytes yourself if you want to:</p>
+  </div>
+  <div class="copyline" style="max-width:620px">
+    <pre><code>shasum -a 256 ~/Downloads/SessionWatch-0.4.7.dmg</code></pre>
+    <button class="copy-btn" data-copy="shasum -a 256 ~/Downloads/SessionWatch-0.4.7.dmg">copy</button>
+  </div>
+  <dl class="kv" style="margin-top:18px; max-width:760px">
+    <dt>file</dt><dd><code>SessionWatch-0.4.7.dmg</code></dd>
+    <dt>sha-256</dt><dd><code>0000000000000000000000000000000000000000000000000000000000000000</code> <span class="badge badge-yellow">placeholder</span></dd>
+    <dt>signed by</dt><dd>Developer ID Application: Rashid Obaidi (6W5NJUTUCV)</dd>
+    <dt>notarized</dt><dd>yes, stapled to the DMG</dd>
+  </dl>
+  <p class="note" style="margin-top:14px">The hash above is a placeholder and will be replaced with the real one when the DMG is published. Until then, do not treat it as a check. You can also confirm the signature with <code>spctl -a -vv /Applications/Session\ Watch.app</code>.</p>
+</section>
+
+<section class="hairline-top" id="phones">
+  <div class="section-head">
+    <span class="eyebrow">phones</span>
+    <h2>the remote.</h2>
+    <p class="dim">The phone is a second surface onto the Mac app, not a separate product. Install the Mac app first — there is nothing to pair with otherwise.</p>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab on" data-tab="iphone" role="tab" aria-selected="true">iphone</button>
+    <button class="tab" data-tab="android" role="tab" aria-selected="false">android</button>
+  </div>
+
+  <div class="tab-pane" data-pane="iphone" id="iphone">
+    <div class="install-options">
+      <div class="install-card">
+        <h3><span class="glyph">▸</span> testflight <span class="badge badge-yellow">internal only</span></h3>
+        <p>The iphone app is not public yet. It runs in internal TestFlight while the App Store listing is prepared; there is no open beta link to hand out today.</p>
+        <div class="spacer"></div>
+        <a class="btn btn-outline" id="testflight-link" href="https://github.com/rashid2003/claude-watch#iphone-remote-clauderemote" rel="noopener">how to get a build</a>
+        <span class="tiny dim">iOS 18+ · pairs by QR or 6-digit code</span>
+      </div>
+      <div class="install-card">
+        <h3><span class="glyph">▸</span> app store <span class="badge badge-yellow">not yet</span></h3>
+        <p>The public listing is being prepared. Want to know when it opens? Mail <a href="mailto:hello@lajward.dev?subject=iphone">hello@lajward.dev</a> with “iphone” in the subject.</p>
+        <div class="spacer"></div>
+        <span class="tiny dim">the app has a demo mode, so you can look around before pairing anything</span>
+      </div>
+      <div class="install-card">
+        <h3><span class="glyph">▸</span> how it reaches your mac</h3>
+        <ul class="req-list">
+          <li>end-to-end encrypted relay, on by default</li>
+          <li>or your own tailnet, or direct wi-fi</li>
+          <li>push notifications, widgets, live activity</li>
+          <li>message cache, so old chats read offline</li>
+        </ul>
+        <div class="spacer"></div>
+        <span class="tiny dim"><a href="docs.html#pairing">pairing and connection modes</a></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="tab-pane" data-pane="android" hidden>
+    <div class="install-options">
+      <div class="install-card">
+        <h3><span class="glyph">▸</span> android <span class="badge badge-yellow">on the roadmap</span></h3>
+        <p>There is no Android app. The relay protocol and the bridge are in the repo and the Mac side already speaks both. If you want it, say so — that is what moves it up the list.</p>
+        <div class="copyline">
+          <pre><code>hello@lajward.dev</code></pre>
+          <button class="copy-btn" data-copy="hello@lajward.dev">copy</button>
+        </div>
+        <span class="tiny dim">subject “android”</span>
+      </div>
+      <div class="install-card">
+        <h3><span class="glyph">▸</span> meanwhile</h3>
+        <p>The Mac app and the <code>claude-watch</code> terminal dashboard do everything except the remote. Over SSH, the dashboard is a usable remote on its own.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="hairline-top">
+  <div class="band">
+    <div class="stack">
+      <h2 style="font-size:clamp(19px,3.4vw,26px)">something not working?</h2>
+      <p class="dim small">Troubleshooting first, then write to a human.</p>
+    </div>
+    <div class="row-ctas">
+      <a class="btn btn-outline" href="docs.html#troubleshooting">troubleshooting</a>
+      <a class="btn btn-outline" href="support.html">support</a>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+      <a href="download.html">download</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a href="privacy.html">privacy</a>
+      <a href="terms.html">terms</a>
+      <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
+      <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+    </div>
+    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="assets/ui.js"></script>
+</body>
+</html>

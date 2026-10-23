@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Session Watch — support</title>
+<meta name="description" content="How to get help with Session Watch: where to write, what to include, how long it takes, and how to report a bug or ask for a feature.">
+<meta property="og:title" content="Session Watch — support">
+<meta property="og:description" content="Where to write, what to include, and what to expect back. A human answers.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://sessionwatch.lajward.co/support">
+<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+    <div class="nav-links">
+      <a href="index.html#limits">features</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a class="btn btn-primary btn-sm" href="download.html">download</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="page-head">
+  <span class="crumb"><a href="index.html">home</a> / support</span>
+  <h1>support.</h1>
+  <p class="dim">One person builds this, and that person answers the email. That means no ticket queue and no script — and it means saying plainly what you can expect.</p>
+</header>
+
+<section>
+  <div class="install-options">
+    <div class="install-card">
+      <h3><span class="glyph">▸</span> email <span class="badge badge-green">fastest</span></h3>
+      <p>Anything at all: a bug, a question, billing, a refund, a licence problem, a feature you want.</p>
+      <div class="copyline">
+        <pre><code>hello@lajward.dev</code></pre>
+        <button class="copy-btn" data-copy="hello@lajward.dev">copy</button>
+      </div>
+      <div class="spacer"></div>
+      <a class="btn btn-outline" href="mailto:hello@lajward.dev?subject=session%20watch">write an email</a>
+    </div>
+    <div class="install-card">
+      <h3><span class="glyph">▸</span> github issues</h3>
+      <p>Bugs and feature requests that other people would benefit from seeing. Public, searchable, and where the fix gets discussed.</p>
+      <div class="spacer"></div>
+      <a class="btn btn-outline" href="https://github.com/rashid2003/claude-watch/issues" rel="noopener">open an issue</a>
+      <span class="tiny dim">do not paste logs with private paths into a public issue</span>
+    </div>
+    <div class="install-card">
+      <h3><span class="glyph">▸</span> before you write</h3>
+      <ul class="req-list">
+        <li><a href="docs.html#troubleshooting">troubleshooting</a> covers most of it</li>
+        <li><a href="docs.html#permissions">permissions</a> — the usual cause</li>
+        <li><a href="changelog.html">changelog</a> — maybe it is already fixed</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="hairline-top">
+<div class="doc-grid">
+
+  <nav class="toc" aria-label="on this page">
+    <span class="group-label">on this page</span>
+    <a href="#expect">what to expect</a>
+    <a href="#include">what to include</a>
+    <a href="#logs">where the logs are</a>
+    <a href="#billing">billing and refunds</a>
+    <a href="#features">feature requests</a>
+    <a href="#security">security</a>
+  </nav>
+
+  <div class="prose">
+
+    <h2 id="expect">what to expect</h2>
+    <ul>
+      <li>A reply from a person, not a bot, usually within <b>two business days</b>. Pro email goes first.</li>
+      <li>If it is a bug, you get told whether it is reproduced and roughly when a fix lands — or that it will not be fixed, and why.</li>
+      <li>Refunds inside 14 days are not negotiated. You ask, you get it. <a href="terms.html#refunds">The policy.</a></li>
+      <li>There is no phone line and no live chat. One person cannot staff those honestly.</li>
+    </ul>
+
+    <h2 id="include">what to include</h2>
+    <p>A good report is usually three lines and a version number. In order of how much it helps:</p>
+    <ol>
+      <li><b>What you expected and what happened instead.</b></li>
+      <li><b>Versions</b> — the Mac app version (settings, or the about box), your macOS version, and the iphone app version if that is where it went wrong.</li>
+      <li><b>Which surface</b> — the Mac window, the menu bar, the terminal dashboard, or the phone.</li>
+      <li><b>Which kind of chat</b> — the Claude desktop app, or Claude Code in a terminal.</li>
+      <li><b>Retry mode</b> for the account involved (<code>ui</code>, <code>cli</code> or <code>off</code>), if it is about retries.</li>
+      <li>Output of <code>claude-watch status</code>, and <code>claude-watch queue</code> if the queue is involved.</li>
+      <li>A screenshot, if it is visual.</li>
+    </ol>
+
+    <h2 id="logs">where the logs are</h2>
+    <p>Everything Session Watch writes lives in one folder:</p>
+    <pre><code>~/Library/Application Support/claude-watch/</code></pre>
+    <ul>
+      <li><code>config.json</code> — your settings</li>
+      <li>the log, the queue state and the retry log</li>
+      <li><code>moves/</code> — backups of every chat move, which is also how a move is undone</li>
+      <li><code>devices.json</code> — paired phones, by token hash only</li>
+      <li><code>remote-log.jsonl</code> — every action a phone asked for</li>
+    </ul>
+    <p>These stay on your Mac. Nothing is uploaded, which also means nothing is collected automatically when something breaks — if you want us to see a log, you have to send it. <b>Read it first:</b> it can contain chat titles, folder paths and account names. Trim what you do not want to share; a trimmed log is better than no log.</p>
+
+    <h2 id="billing">billing and refunds</h2>
+    <p>Write with the email you used at checkout. We can look up a licence, move you between plans, re-send a receipt, fix a licence that will not unlock, or refund you.</p>
+    <p>Stripe holds the card details — we cannot see them and cannot change them for you; use the link in your Stripe receipt. What we store about a customer is in <a href="privacy.html">privacy</a>: the email, the plan and its status.</p>
+
+    <h2 id="features">feature requests</h2>
+    <p>Worth asking for. The roadmap is small and opinionated, and what people actually ask for moves up it — Android and agents other than Claude are both on the list and both get prioritised by demand. Tell us what you are trying to do rather than which button you want; the problem is more useful than the design.</p>
+
+    <h2 id="security">security</h2>
+    <p>If you find something security-relevant — in the Mac app, the iphone app, the relay or the billing service — email <a href="mailto:hello@lajward.dev?subject=security">hello@lajward.dev</a> with “security” in the subject and please do not open a public issue first. You get an acknowledgement within two business days, credit if you want it, and an honest timeline.</p>
+
+  </div>
+</div>
+</section>
+
+</div>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+      <a href="download.html">download</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a href="privacy.html">privacy</a>
+      <a href="terms.html">terms</a>
+      <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
+      <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+    </div>
+    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="assets/ui.js"></script>
+</body>
+</html>
