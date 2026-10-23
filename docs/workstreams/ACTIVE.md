@@ -1,0 +1,36 @@
+# Active work
+
+Who is working on what, right now. **Read this before you start anything.** The orchestrating
+session owns this file — if you are a workstream agent, do not edit it; update your own
+`W*.md` file instead and report back.
+
+Last updated: 2026-10-23.
+
+| Workstream | State | Branch / worktree | Owns these files |
+|---|---|---|---|
+| [W1 — Website](W1-website.md) | 🚧 **in progress** | `feat/website-launch-copy` (worktree) | `website/**` |
+| [W2 — Licensing](W2-licensing.md) | 🚧 **in progress** | `feat/licensing` (worktree) | `Sources/WatchCore/Licence/**`, `billing/**`, `docs/specs/2026-10-23-licensing-design.md`, `docs/plans/2026-10-23-licensing.md` |
+| [W4 — Growth](W4-growth-advertising.md) | 🚧 **in progress** | `feat/growth-assets` (worktree) | `docs/marketing/**` |
+| [W3 — Admin panel](W3-admin-panel.md) | ⏸ waiting on W2's D1 schema | — | — |
+| [W5 — Agent adapters](W5-agent-adapters.md) | ⏸ not started | — | — |
+| [W6 — Android](W6-android.md) | ⏸ deferred (D4) | — | — |
+| [W7 — Windows](W7-windows.md) | ⏸ deferred (D4) | — | — |
+| [W8 — Feature backlog](W8-feature-backlog.md) | ⏸ not started — tier 1 (`next` branches) is the first thing to pick up | — | — |
+| [W9 — Support & ops](W9-support-and-ops.md) | ⏸ not started | — | — |
+
+## Rules while parallel work is running
+
+1. **Stay inside the files your workstream owns.** If you need a file another workstream owns,
+   stop and say so in your report rather than editing it.
+2. **Leave your workstream file true.** Before you finish, update its "Current state" and
+   "Next tasks" so the next agent is not guessing.
+3. **Record decisions where they belong.** A product or business decision goes in
+   [`../STATUS.md`](../STATUS.md) under "Decisions taken" — report it, do not edit that file
+   yourself while parallel work is running.
+4. **Do not merge to `main` or `next`.** Leave your branch for review.
+
+## Log
+
+| Date | Event |
+|---|---|
+| 2026-10-23 | Documentation set written. W1, W2, W4 dispatched in parallel worktrees. |

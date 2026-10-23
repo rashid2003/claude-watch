@@ -5,6 +5,11 @@ The aim is for the phone to feel like the Claude app itself. You see what every 
 Status: ✅ shipped · 🧪 on `next`, being tested in Session Watch Next · 🚧 in progress · 📋 planned.
 Last updated: 2026-10-09.
 
+> This file is the **engineering** roadmap: what is on which branch, right now. For the product,
+> the business, the architecture and the parallel workstreams, start at
+> [`docs/README.md`](README.md). Unbuilt ideas live in
+> [`docs/workstreams/W8-feature-backlog.md`](workstreams/W8-feature-backlog.md), not here.
+
 ## How work lands
 
 1. Each feature is built on its own `feat/*` branch, then merged into **`next`** (worktree `~/Development/claude-watch-next`).
@@ -60,6 +65,10 @@ Last updated: 2026-10-09.
 
 ## Later
 
+Not tracked here any more. The pool of unbuilt ideas, ranked, is
+[`docs/workstreams/W8-feature-backlog.md`](workstreams/W8-feature-backlog.md); the parallel tracks
+of work (website, licensing, admin panel, growth, other agents, Android, Windows, support) are in
+[`docs/workstreams/`](workstreams/README.md).
 
 ## Decisions
 

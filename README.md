@@ -3,6 +3,8 @@
 A small Mac app (main window plus a menu bar item) and terminal dashboard that watches several
 Claude desktop profiles on this Mac, and resumes chats that died on a usage limit once it resets.
 
+> Product, architecture, roadmap and the parallel workstreams: [`docs/README.md`](docs/README.md).
+
 - **Status per account**: free / working / limited, running window, live chats and their task lists
 - **Usage**: 5-hour and weekly %, token totals, current pace
 - **Forecast**: time until each cap at the current pace, or "safe", meaning the window resets first
