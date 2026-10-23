@@ -4,10 +4,12 @@
   "use strict";
   var API = (window.SW_CONFIG && window.SW_CONFIG.BILLING_API) || "https://billing.sessionwatch.lajward.co";
 
+  // Shown only until /v1/plans answers; the billing worker is the source of truth.
+  // Prices: docs/product/03-pricing-packaging.md (decision D1).
   var FALLBACK = {
-    pro_monthly: { amountCents: 499, displayPrice: "$4.99", per: "/month" },
-    pro_yearly:  { amountCents: 3900, displayPrice: "$39", per: "/year" },
-    lifetime:    { amountCents: 9900, displayPrice: "$99", per: " once" }
+    pro_monthly: { amountCents: 600, displayPrice: "$6", per: "/month" },
+    pro_yearly:  { amountCents: 4800, displayPrice: "$48", per: "/year" },
+    lifetime:    { amountCents: 11900, displayPrice: "$119", per: " once" }
   };
   var state = { plans: FALLBACK, code: null, codeInfo: null };
 

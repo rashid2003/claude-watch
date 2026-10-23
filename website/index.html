@@ -3,10 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Session Watch</title>
-<meta name="description" content="Session Watch keeps an eye on every Claude session running on your Mac — and puts them in your pocket. Watch, reply, approve and retry from anywhere.">
-<meta property="og:title" content="Session Watch">
-<meta property="og:description" content="Your Mac's AI coding sessions, in your pocket.">
+<title>Session Watch — survive the usage limits</title>
+<meta name="description" content="Claude Code resumes one open session. Session Watch resumes all of them — every chat on every account and org, the weekly caps days out, and the chats whose window you already closed. Plus the Claude desktop app, machine health, and your phone as the remote.">
+<meta property="og:title" content="Session Watch — survive the usage limits">
+<meta property="og:description" content="Claude Code resumes one open session. Session Watch resumes all of them — every account, every org, the weekly caps days out, and the chats whose window you already closed.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sessionwatch.lajward.co/">
+<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Session Watch — a terminal showing a Claude account hitting its 5-hour cap and being resumed automatically.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
@@ -16,14 +24,14 @@
 
 <nav class="nav">
   <div class="nav-inner">
-    <a class="brand" href="#"><span class="glyph">✻</span>session watch</a>
+    <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
     <div class="nav-links">
-      <a href="#features">features</a>
-      <a href="#buddy">buddy</a>
-      <a href="#privacy">privacy</a>
-      <a href="#install">install</a>
-      <a href="#pricing">pricing</a>
-      <a class="btn btn-primary btn-sm" href="#install">download</a>
+      <a href="#limits">features</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a class="btn btn-primary btn-sm" href="download.html">download</a>
     </div>
   </div>
 </nav>
@@ -34,21 +42,21 @@
 <header class="hero">
   <div class="hero-grid">
     <div class="hero-copy">
-      <span class="eyebrow">mac + iphone · for claude code &amp; the claude app</span>
-      <h1>your claude sessions, everywhere.</h1>
-      <p class="dim">Session Watch keeps an eye on every Claude chat running on your Mac — every account, every terminal, every window — and puts them in your pocket. Read the stream live, reply, approve tool calls, and let it retry the moment your limit resets.</p>
+      <span class="eyebrow">mac + iphone · claude code and the claude desktop app</span>
+      <h1>your agents hit the cap at 2am. all of them come back at 4.</h1>
+      <p class="dim">Claude Code can wait out a reset in one session you leave open. Session Watch resumes <b>all</b> of them — every chat on every account and org, the ones whose window you closed hours ago, and the weekly caps that reset days away. Then it reads the transcript to check the run actually came back.</p>
       <div class="hero-ctas">
-        <a class="btn btn-primary" href="#install">download for mac</a>
-        <a class="btn btn-outline" href="#install-iphone" data-tab-link="iphone">get the iphone app</a>
+        <a class="btn btn-primary" href="download.html">download for mac</a>
+        <a class="btn btn-outline" href="#limits">see what it does</a>
       </div>
-      <span class="hero-note">free to watch · pro from $4.99/month · macOS 14+ · iOS 18+</span>
+      <span class="hero-note">free for one account · pro $6/month · macOS 14+ · nothing leaves your mac</span>
       <div class="platform-row">
-        <span><span class="glyph">✓</span> claude desktop app</span>
-        <span><span class="glyph">✓</span> claude code in any terminal</span>
-        <span><span class="glyph">✓</span> multiple accounts &amp; orgs</span>
+        <span><span class="glyph">✓</span> every account and org in one view</span>
+        <span><span class="glyph">✓</span> desktop app + any terminal</span>
+        <span><span class="glyph">✓</span> no account to create</span>
       </div>
     </div>
-    <div class="term" aria-label="a replay of session watch at work">
+    <div class="term" aria-label="a replay of several accounts hitting their caps and every stopped chat being resumed automatically">
       <div class="term-bar" aria-hidden="true">
         <i class="lamp"></i><i class="lamp"></i><i class="lamp"></i>
         <span>session watch — live</span>
@@ -58,46 +66,129 @@
   </div>
 </header>
 
-<!-- ====================== features ====================== -->
-<section id="features" class="hairline-top">
+<!-- ====================== 1. limits ====================== -->
+<section id="limits" class="hairline-top">
   <div class="section-head">
-    <span class="eyebrow">features</span>
-    <h2>it watches, so you don't have to.</h2>
-    <p class="dim">You kick off long Claude runs and walk away. Session Watch stays behind: it knows which chat is working, which one is waiting on you, and which account just hit its limit — and it can act on all three.</p>
+    <span class="eyebrow">limits</span>
+    <h2>every chat comes back — not just the one you left open.</h2>
+    <p class="dim">Claude Code will sit and wait out a 5-hour reset for you, and it is on by default. It needs the session still open, a reset less than a day away, and a Mac that did not sleep through it. Session Watch keeps the queue on the machine instead of inside the session, so the chat whose window you closed at midnight is still resumed at 4am, on whichever of your accounts it belongs to.</p>
   </div>
 
-  <div class="feature-group">
-    <div class="group-label">on your iphone</div>
-    <div class="feature-cols">
-      <div class="feature"><span class="f-glyph">&gt;</span><h3>chat from anywhere</h3><p>Read chats live as they stream, reply, or stop a run. Replies sent while Claude is working queue up — or interrupt and send now.</p></div>
-      <div class="feature"><span class="f-glyph">◆</span><h3>allow / always / deny</h3><p>Permission prompts reach your phone as actionable notifications. Approve a tool call from the lock screen and the run keeps moving.</p></div>
-      <div class="feature"><span class="f-glyph">✻</span><h3>start new chats</h3><p>Open a fresh Claude session in any folder on your Mac, from your phone, in the account you choose.</p></div>
-      <div class="feature"><span class="f-glyph">↳</span><h3>live work panel</h3><p>Running tool calls, subagents and background shells with timers — fold the noise, watch what matters.</p></div>
-      <div class="feature"><span class="f-glyph">▸</span><h3>live activity &amp; widgets</h3><p>Usage limits on your Dynamic Island and lock screen. Home-screen widgets in every size, with Mac offline and asleep states.</p></div>
-      <div class="feature"><span class="f-glyph">✓</span><h3>face id lock</h3><p>The app locks behind Face ID, and approving permissions from a notification asks for it too.</p></div>
-    </div>
+  <div class="feature-cols">
+    <div class="feature"><span class="f-glyph">▸</span><h3>usage per account</h3><p>5-hour and weekly usage, token totals and the current pace, for every account you run. Read from the desktop app's own samples, extrapolated from tokens in between.</p></div>
+    <div class="feature"><span class="f-glyph">✶</span><h3>forecast</h3><p>How long until each cap at the pace you are going — or “safe”, meaning the window resets before you get there.</p></div>
+    <div class="feature"><span class="f-glyph">✳</span><h3>warned before it lands</h3><p>A notification about 30 minutes before a cap (you set the number), when a limit resets, and when an account is free again.</p></div>
+    <div class="feature"><span class="f-glyph">⟳</span><h3>a queue, not a waiting session</h3><p>Dead chats are held on the Mac, per account. Nothing has to stay open, nothing has to stay awake, and a weekly cap days away is treated the same as a 5-hour one.</p></div>
+    <div class="feature"><span class="f-glyph">✢</span><h3>three modes, per account</h3><p><b>ui</b> opens the chat in that profile's own Claude window and types. <b>cli</b> runs <code>claude --resume</code> in the chat's folder. <b>off</b> just tells you. Pick per account.</p></div>
+    <div class="feature"><span class="f-glyph">✓</span><h3>verified, not hoped</h3><p>Every attempt is checked against the transcript. A new reply is done. The limit again means back in the queue. Silence for 4 minutes is a failed attempt, three and it stops. Continue a chat yourself and it leaves the queue.</p></div>
   </div>
 
-  <div class="feature-group">
-    <div class="group-label">on your mac</div>
-    <div class="feature-cols">
-      <div class="feature"><span class="f-glyph">✶</span><h3>every account at a glance</h3><p>Watches all your Claude profiles and every Claude Code config dir. Free, working or limited — with live chats and task lists per account.</p></div>
-      <div class="feature"><span class="f-glyph">⟳</span><h3>auto-retry on reset</h3><p>Hit a usage limit mid-run? Session Watch forecasts the reset and sends “continue” the moment it lands — per account, verified against the transcript.</p></div>
-      <div class="feature"><span class="f-glyph">▸</span><h3>usage forecast</h3><p>5-hour and weekly usage with pace. It tells you how long until each cap — or “safe” when the window resets first.</p></div>
-      <div class="feature"><span class="f-glyph">&gt;</span><h3>open chats your way</h3><p>A chat opens where you choose: the Claude desktop app, your terminal (iTerm2, Terminal, tmux), or a Session Watch chat window with allow/deny and a reply box.</p></div>
-      <div class="feature"><span class="f-glyph">✢</span><h3>move chats</h3><p>Move conversations between Claude windows, accounts and orgs — with backups and undo.</p></div>
-      <div class="feature"><span class="f-glyph">✳</span><h3>system health</h3><p>Memory pressure, swap, CPU and disk with 30-minute trends. Alerts when the Mac is under pressure — and it can free memory and disk for you, automatically if you let it.</p></div>
-    </div>
+  <div class="section-head" style="margin-top:48px; margin-bottom:20px">
+    <span class="eyebrow">to be fair</span>
+    <h2 style="font-size:clamp(19px,3.4vw,26px)">what claude code already does, and where it stops.</h2>
+    <p class="dim">Claude Code ships <code>autoContinueAtUsageLimit</code>, on by default in interactive sessions on a claude.ai subscription since v2.1.234. It is good, it is free, and it covers the common case. Here is exactly what it covers, from Anthropic's own documentation, and what is left over.</p>
+  </div>
+
+  <div class="table-scroll">
+    <table class="grid">
+      <thead>
+        <tr><th scope="col">&nbsp;</th><th scope="col">claude code auto-continue</th><th scope="col">session watch</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">the session must stay open</th><td>yes — the wait does not restart when you reopen the session</td><td class="yes">no, the chat's process can be gone</td></tr>
+        <tr><th scope="row">weekly caps, resetting more than 24 h out</th><td class="no">does not arm itself</td><td class="yes">queued and resumed</td></tr>
+        <tr><th scope="row">after the mac sleeps more than 30 min</th><td class="no">stops, needs a keypress</td><td class="yes">carries on unattended</td></tr>
+        <tr><th scope="row">background sessions and <code>-p</code> runs</th><td class="no">not offered</td><td class="yes">covered</td></tr>
+        <tr><th scope="row">remote control and teammate sessions</th><td class="no">does not self-start</td><td class="yes">covered</td></tr>
+        <tr><th scope="row">repeated limit hits</th><td class="no">gives up after re-arming twice</td><td class="yes">3 verified attempts, then it waits for you</td></tr>
+        <tr><th scope="row">scope</th><td>one session, one account</td><td class="yes">every chat, every account and org</td></tr>
+        <tr><th scope="row">the claude desktop app</th><td class="no">cli only</td><td class="yes">desktop app and terminal</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="note" style="margin-top:16px">If you run one session on one account and leave it open, the built-in feature is enough and you should just use it. Session Watch is for the other case. Source: <a href="https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset" rel="noopener">Claude Code docs — wait for a usage limit to reset</a>.</p>
+</section>
+
+<!-- ====================== 2. accounts ====================== -->
+<section id="accounts" class="hairline-top">
+  <div class="section-head">
+    <span class="eyebrow">many accounts</span>
+    <h2>six accounts, one window — and a chat can change accounts.</h2>
+    <p class="dim">Limits are counted per account and org, so the way out of a cap is often the account next to it. Session Watch finds every Claude profile and every Claude Code config dir on the Mac, groups them by the real account and org, and lets you carry a conversation from the capped one to the free one.</p>
+  </div>
+
+  <div class="feature-cols">
+    <div class="feature"><span class="f-glyph">✻</span><h3>the desktop app too, not just the cli</h3><p>Every Claude desktop profile — <code>~/Library/Application Support/Claude</code> and each folder in <code>~/Claude-Profiles/</code> — alongside every Claude Code config dir: <code>~/.claude</code>, <code>~/.claude-*</code>, <code>CLAUDE_CONFIG_DIR</code>. Tools that only read the CLI's logs cannot see half of what you run.</p></div>
+    <div class="feature"><span class="f-glyph">✶</span><h3>grouped by account + org</h3><p>Profiles signed into the same account and org collapse into one row, because that is how the limit is counted. Name your orgs in the config.</p></div>
+    <div class="feature"><span class="f-glyph">▸</span><h3>who owns which chat</h3><p>Chats are mirrored between profiles. Session Watch works out which window is actually running each one from the live processes, and remembers it.</p></div>
+    <div class="feature"><span class="f-glyph">⇄</span><h3>move a chat</h3><p>Move a conversation to another window, account or org — from the popover, from <b>all chats…</b>, or with <code>claude-watch move</code>.</p></div>
+    <div class="feature"><span class="f-glyph">✢</span><h3>moves survive claude</h3><p>Claude windows read their chat list only at start-up, so the move runs while both are closed: <b>restart now</b>, or <b>later</b> when they next close.</p></div>
+    <div class="feature"><span class="f-glyph">↩</span><h3>backed up and undoable</h3><p>Every move is backed up on disk and can be undone from <b>recent moves</b> or <code>claude-watch moves --undo</code>.</p></div>
   </div>
 </section>
 
-<!-- ====================== buddy ====================== -->
+<!-- ====================== 3. the mac ====================== -->
+<section id="mac" class="hairline-top">
+  <div class="section-head">
+    <span class="eyebrow">the machine</span>
+    <h2>long agent runs kill macs. this one keeps the box alive.</h2>
+    <p class="dim">Memory, swap, CPU load, thermal state and free disk, sampled every five seconds with a 30-minute trend, plus the apps eating the most of each. When it goes bad you hear about it, and you can act without being at the desk.</p>
+  </div>
+
+  <div class="feature-cols">
+    <div class="feature"><span class="f-glyph">✳</span><h3>rated, not just graphed</h3><p><b>ok</b>, <b>under pressure</b> or <b>critical</b>, from swap over 75 / 90 %, free disk under 50 / 20 GB, 5-minute load over 2× / 4× your cores, macOS memory pressure and thermal state.</p></div>
+    <div class="feature"><span class="f-glyph">▸</span><h3>who is eating the mac</h3><p>Top apps by memory and CPU, helpers counted toward their app, and each Claude profile as its own row — so you can see which account's run is the problem.</p></div>
+    <div class="feature"><span class="f-glyph">✕</span><h3>quit, kill, close</h3><p>Quit an app the polite way, kill one of your own processes, or close the Claude windows with nothing working or waiting in them.</p></div>
+    <div class="feature"><span class="f-glyph">✢</span><h3>free disk</h3><p>Trash, Xcode DerivedData, unavailable simulators, npm and Homebrew caches — measured first, cleaned on your say-so.</p></div>
+    <div class="feature"><span class="f-glyph">⟳</span><h3>auto-act, if you let it</h3><p>Off by default. Once the Mac has stayed critical for a delay you set, it closes idle Claude windows, quits the apps you listed and cleans the caches you picked — once per episode, and it tells you what it did.</p></div>
+    <div class="feature"><span class="f-glyph">·</span><h3>cheap to run</h3><p>25–50 MB of memory, idle CPU near zero, no kernel extension and no background daemon.</p></div>
+  </div>
+</section>
+
+<!-- ====================== 4. the phone ====================== -->
+<section id="phone" class="hairline-top">
+  <div class="section-head">
+    <span class="eyebrow">the surface</span>
+    <h2>the iphone app is not the product. it is where you reach it.</h2>
+    <p class="dim">Everything above happens on the Mac whether your phone exists or not. The phone is how you get to it from the sofa, the train or bed — the same accounts, the same queue, the same machine controls.</p>
+  </div>
+
+  <div class="feature-cols">
+    <div class="feature"><span class="f-glyph">✶</span><h3>the whole picture</h3><p>Every account's status, usage, forecast and retry queue, live.</p></div>
+    <div class="feature"><span class="f-glyph">&gt;</span><h3>read and reply</h3><p>Follow a chat as it streams, reply, or stop a run. Replies sent while Claude is working queue up and go out as one message when the turn ends — or <b>send now</b> interrupts the turn.</p></div>
+    <div class="feature"><span class="f-glyph">◆</span><h3>answer prompts</h3><p>Permission and question prompts from desktop and terminal chats reach the app, and you answer them there. Push tells you one is waiting.</p></div>
+    <div class="feature"><span class="f-glyph">✻</span><h3>start work from away</h3><p>Open a new chat in any folder on the Mac, in the account you choose, in the Claude desktop app or as a terminal run. It remembers which you prefer.</p></div>
+    <div class="feature"><span class="f-glyph">⟳</span><h3>drive the queue</h3><p>Retry now, cancel a retry, switch an account's retry mode, move a chat — from the phone.</p></div>
+    <div class="feature"><span class="f-glyph">✳</span><h3>the mac tab</h3><p>System health and every machine action: quit, kill, close idle windows, free disk. Face ID locks the app.</p></div>
+  </div>
+
+  <p class="note" style="margin-top:18px">Widgets and a Live Activity keep usage on the lock screen. Pairing is a QR code and a 6-digit code — see <a href="docs.html#pairing">the docs</a>. The iphone app is in internal TestFlight today; see <a href="download.html#iphone">download</a>.</p>
+</section>
+
+<!-- ====================== 5. privacy ====================== -->
+<section id="privacy" class="hairline-top">
+  <div class="section-head">
+    <span class="eyebrow">private by design</span>
+    <h2>your code never leaves your machines.</h2>
+    <p class="dim">On the Mac, everything is read from local files Claude already writes. Nothing is scraped from your screen, and nothing is uploaded — there is no analytics, no telemetry and no crash reporter in either app. The phone talks to the Mac over an end-to-end encrypted channel whose key is generated on the Mac and handed over inside the pairing QR, so the relay in the middle only ever carries ciphertext. Both sides dial out, so nothing is opened on your Mac. Prefer no middleman at all? Switch to your own tailnet or direct Wi-Fi and the relay is out of the picture.</p>
+  </div>
+  <div class="stat-row">
+    <div class="stat"><b>e2e</b><span>x25519 + chacha20-poly1305, key pinned at pairing</span></div>
+    <div class="stat"><b>0</b><span>open ports on your mac — both sides dial out</span></div>
+    <div class="stat"><b>no account</b><span>nothing to sign up for, nothing stored about you</span></div>
+    <div class="stat"><b>not collected</b><span>the iphone app's app store privacy label</span></div>
+  </div>
+  <p class="note" style="margin-top:18px">The long version, including what a purchase stores: <a href="privacy.html">privacy</a>.</p>
+</section>
+
+<!-- ====================== 6. buddy ====================== -->
 <section id="buddy" class="hairline-top">
   <div class="buddy-stage-wrap">
     <div class="section-head" style="margin-bottom:0">
       <span class="eyebrow">buddy</span>
       <h2>a little friend who knows what your chats are doing.</h2>
-      <p class="dim">Buddy lives above your Dock, in your menu bar, or on the Dock tile. It walks while chats work, sleeps when all is quiet, and jumps up waving when a chat needs you — click it and you're in that chat. On the iphone it sits above your chat list.</p>
+      <p class="dim">Buddy lives above your Dock, in your menu bar, or on the Dock tile. It walks while chats work, sleeps when all is quiet, and jumps up waving when a chat needs you — click it and you are in that chat. On the iphone it sits above your chat list.</p>
       <p class="dim">Three characters: <b>blobby</b> the mint blob, <b>pixel</b> the retro critter, and <b>bolt</b> the little robot. Pick a mood below — this is the real thing, drawn from the same shapes as the app.</p>
       <p class="dim small">Above the pet, a tiny list groups your chats: <span class="badge badge-clay">waiting for you</span> <span class="badge badge-green">done</span> <span class="badge badge-red">limited</span></p>
     </div>
@@ -122,165 +213,61 @@
   </div>
 </section>
 
-<!-- ====================== privacy ====================== -->
-<section id="privacy" class="hairline-top">
-  <div class="section-head">
-    <span class="eyebrow">private by design</span>
-    <h2>your code never leaves your machines.</h2>
-    <p class="dim">On the Mac, everything is read from local files — nothing is scraped from windows, nothing is sent anywhere. The phone connects through an end-to-end encrypted relay: the key is pinned in the pairing QR, so the relay only ever sees ciphertext. Both sides dial out, which means no open ports, no VPN, no Tailscale required.</p>
-  </div>
-  <div class="stat-row">
-    <div class="stat"><b>e2e</b><span>x25519 + chacha20-poly1305, key pinned at pairing</span></div>
-    <div class="stat"><b>0</b><span>open ports on your mac — both sides dial out</span></div>
-    <div class="stat"><b>25–50 mb</b><span>memory footprint, idle cpu near 0</span></div>
-    <div class="stat"><b>not collected</b><span>app-store privacy label: data not collected</span></div>
-  </div>
-</section>
-
-<!-- ====================== install ====================== -->
-<section id="install" class="hairline-top">
-  <div class="section-head">
-    <span class="eyebrow">install</span>
-    <h2>pick your way in.</h2>
-    <p class="dim">The Mac app is the heart — install it first. Pair the iphone in seconds with a QR code.</p>
-  </div>
-
-  <div class="tabs" role="tablist">
-    <button class="tab on" data-tab="mac" role="tab" aria-selected="true">mac</button>
-    <button class="tab" data-tab="iphone" role="tab" aria-selected="false">iphone</button>
-    <button class="tab" data-tab="android" role="tab" aria-selected="false">android</button>
-  </div>
-
-  <div class="tab-pane" data-pane="mac">
-    <div class="install-options">
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> download the dmg <span class="badge badge-green">recommended</span></h3>
-        <p>Signed, notarized, universal (Apple silicon + Intel). Drag to Applications, done. Requires macOS 14 or newer.</p>
-        <div class="spacer"></div>
-        <a class="btn btn-primary" href="https://github.com/rashid2003/claude-watch/releases/latest" rel="noopener">download session watch for mac</a>
-        <span class="tiny dim">version 0.4.7 · ~10 mb · no kernel extensions, no daemons</span>
-      </div>
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> homebrew <span class="badge badge-yellow">coming soon</span></h3>
-        <p>One command, updates with <code>brew upgrade</code>.</p>
-        <div class="copyline">
-          <pre><code>brew install --cask session-watch</code></pre>
-          <button class="copy-btn" data-copy="brew install --cask session-watch">copy</button>
-        </div>
-        <span class="tiny dim">the cask is on its way — the dmg works today</span>
-      </div>
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> build from source</h3>
-        <p>For developers. Builds the app and the <code>claude-watch</code> terminal dashboard into your user folders.</p>
-        <div class="copyline">
-          <pre><code>git clone https://github.com/rashid2003/claude-watch
-cd claude-watch && ./install.sh</code></pre>
-          <button class="copy-btn" data-copy="git clone https://github.com/rashid2003/claude-watch && cd claude-watch && ./install.sh">copy</button>
-        </div>
-        <span class="tiny dim">needs xcode command line tools</span>
-      </div>
-    </div>
-    <p class="dim small" style="margin-top:18px">First launch asks for Notifications, Accessibility, and Automation for Claude — that's how replies get typed and retries get sent. Nothing else.</p>
-  </div>
-
-  <div class="tab-pane" data-pane="iphone" hidden id="install-iphone">
-    <div class="install-options">
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> testflight <span class="badge badge-green">available now</span></h3>
-        <p>The iphone app is in open beta on TestFlight. Install, open, and point the camera at the QR code the Mac app shows you — paired in seconds.</p>
-        <div class="spacer"></div>
-        <a class="btn btn-primary" id="testflight-link" href="https://github.com/rashid2003/claude-watch#iphone" rel="noopener">join the testflight</a>
-        <span class="tiny dim">requires iOS 18 · pairs by QR or 6-digit code</span>
-      </div>
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> app store <span class="badge badge-yellow">coming soon</span></h3>
-        <p>The App Store release is in review preparation. TestFlight builds carry you until then — and there's a <b>demo mode</b> inside the app if you want to feel it before pairing.</p>
-      </div>
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> works away from home</h3>
-        <ul class="req-list">
-          <li>end-to-end encrypted relay, on by default</li>
-          <li>or your own tailnet (tailscale), or direct wi-fi</li>
-          <li>push notifications, live activity, widgets</li>
-          <li>offline cache — reread chats with no signal</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-
-  <div class="tab-pane" data-pane="android" hidden>
-    <div class="install-options">
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> android <span class="badge badge-yellow">on the roadmap</span></h3>
-        <p>The android app isn't built yet — the relay protocol is open in the repo, and the Mac side already speaks it. Want it sooner? Tell us:</p>
-        <div class="copyline">
-          <pre><code>hello@lajward.dev</code></pre>
-          <button class="copy-btn" data-copy="hello@lajward.dev">copy</button>
-        </div>
-        <span class="tiny dim">subject “android” — we'll email you when the beta opens</span>
-      </div>
-      <div class="install-card">
-        <h3><span class="glyph">▸</span> meanwhile, any phone browser</h3>
-        <p>The Mac app's chat windows and the terminal dashboard work today; a lightweight web view for any phone is being explored alongside the android build.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
 <!-- ====================== pricing ====================== -->
 <section id="pricing" class="hairline-top">
   <div class="section-head">
     <span class="eyebrow">pricing</span>
-    <h2>free to watch. pro to act from anywhere.</h2>
-    <p class="dim">Everything on the Mac is free, forever. Pro unlocks the iphone remote — the relay, push, live activities — and keeps the project alive.</p>
+    <h2>free on one account, forever. pro when you run several.</h2>
+    <p class="dim">The line is drawn where the work is: one account, watching and notifying, costs nothing and always will. Pro is for people running several accounts, letting it retry by itself, moving chats and driving the Mac from away.</p>
   </div>
   <div class="price-grid">
     <div class="price-card">
       <h3>free</h3>
       <div class="amount">$0</div>
       <ul>
-        <li>full mac app — watching, usage, forecasts</li>
-        <li>buddy pet, menu bar &amp; dock</li>
-        <li>auto-retry on limit reset</li>
-        <li>system health &amp; cleanup</li>
-        <li class="no">iphone remote</li>
+        <li>1 account + org, 1 mac</li>
+        <li>usage, forecast and cap warnings</li>
+        <li>terminal dashboard and cli</li>
+        <li>buddy, notifications, read-only health</li>
+        <li class="no">auto-retry (it tells you instead)</li>
+        <li class="no">moving chats between accounts</li>
       </ul>
-      <a class="btn btn-outline" href="#install">download</a>
+      <a class="btn btn-outline" href="download.html">download</a>
     </div>
     <div class="price-card">
       <h3>pro monthly</h3>
-      <div class="amount" data-price="pro_monthly">$4.99<small>/month</small></div>
+      <div class="amount" data-price="pro_monthly">$6<small>/month</small></div>
       <ul>
-        <li>everything in free</li>
-        <li>iphone app with e2e relay</li>
-        <li>push notifications &amp; lock-screen approvals</li>
-        <li>live activity, widgets, face id lock</li>
+        <li>unlimited accounts, 3 macs</li>
+        <li>auto-retry in every mode</li>
+        <li>move chats between accounts</li>
+        <li>full iphone control, 5 devices</li>
       </ul>
-      <a class="btn btn-outline" href="pricing.html">choose monthly</a>
+      <a class="btn btn-outline" href="pricing.html">see pro</a>
     </div>
     <div class="price-card hot">
-      <span class="flag">2 months free</span>
+      <span class="flag">33% off</span>
       <h3>pro yearly</h3>
-      <div class="amount" data-price="pro_yearly">$39<small>/year</small></div>
+      <div class="amount" data-price="pro_yearly">$48<small>/year</small></div>
       <ul>
         <li>everything in pro</li>
         <li>one bill a year, cancel anytime</li>
-        <li>priority on feature requests</li>
+        <li>$4 a month, effectively</li>
       </ul>
-      <a class="btn btn-primary" href="pricing.html">choose yearly</a>
+      <a class="btn btn-primary" href="pricing.html">see pro</a>
     </div>
     <div class="price-card">
       <h3>lifetime</h3>
-      <div class="amount" data-price="lifetime">$99<small> once</small></div>
+      <div class="amount" data-price="lifetime">$119<small> once</small></div>
       <ul>
         <li>everything in pro, forever</li>
         <li>every future update included</li>
         <li>for people who hate subscriptions</li>
       </ul>
-      <a class="btn btn-outline" href="pricing.html">buy once</a>
+      <a class="btn btn-outline" href="pricing.html">see pro</a>
     </div>
   </div>
-  <p class="price-foot">Have a discount code? Enter it at <a href="pricing.html">checkout</a>. Payments by Stripe · cancel anytime · 14-day refund, no questions.</p>
+  <p class="price-foot">14 days of Pro on first launch — no card, no email, no account. When it ends the app keeps working on Free. Full comparison and discount codes on <a href="pricing.html">pricing</a>.</p>
 </section>
 
 <!-- ====================== faq ====================== -->
@@ -292,32 +279,58 @@ cd claude-watch && ./install.sh</code></pre>
   <div class="faq">
     <details>
       <summary>what exactly does it watch?</summary>
-      <div class="a"><p>The Claude desktop app (every profile you run, including extra accounts and orgs) and Claude Code running in any terminal. Session Watch reads the transcript files Claude writes locally — it never scrapes your screen and never injects anything you didn't ask for.</p></div>
+      <div class="a"><p>The Claude desktop app — every profile you run, including extra accounts and orgs — and Claude Code running in any terminal. It reads the transcript and config files Claude writes on your own disk. It never scrapes your screen and never types anything you did not ask for.</p></div>
+    </details>
+    <details>
+      <summary>how is this different from a usage monitor?</summary>
+      <div class="a"><p>Usage monitors read the same local files and show you a number. Session Watch acts on it: it queues the chats that died on a limit and resumes them when the window reopens, it moves a chat from a capped account to a free one, and it can quit things on the Mac when the machine is in trouble. If all you need is a token count, the free monitors are good and you should use one.</p></div>
+    </details>
+    <details>
+      <summary>doesn't claude code already resume itself at a limit?</summary>
+      <div class="a"><p>Yes, and it is on by default: <code>autoContinueAtUsageLimit</code> has shipped in interactive Claude Code sessions since v2.1.234. It waits out the reset and continues — as long as that session is still open, the reset is less than 24 hours away, and your Mac did not sleep for more than half an hour. It does not arm itself for weekly caps, it is not offered in background or <code>-p</code> runs, it stops after re-arming twice, and it is one session on one account.</p><p>Session Watch holds the queue on the machine instead, so the chats whose windows are closed, the weekly caps days out and the other five accounts are all covered too — and it checks the transcript afterwards. If you run a single open session on a single account, use the built-in one; it is free and it works. <a href="#limits">The full comparison.</a></p></div>
+    </details>
+    <details>
+      <summary>how does auto-retry actually work?</summary>
+      <div class="a"><p>When a chat dies on a usage limit it goes into a queue against that account. Session Watch forecasts the reset and, when it lands, sends your retry message — through that profile's own Claude window, or through the CLI with <code>--resume</code>, your choice per account. Then it watches the transcript: a new reply means done, the limit again means back in the queue, no reply in four minutes counts as a failed attempt, and it gives up after three.</p></div>
     </details>
     <details>
       <summary>does my code or conversation go through your servers?</summary>
-      <div class="a"><p>No. On the Mac, everything is read from local files. The phone connection is end-to-end encrypted — the encryption key is created on your Mac and pinned into the pairing QR code, so the relay forwards ciphertext it cannot read. If you prefer, switch to direct Wi-Fi or your own tailnet and skip the relay entirely.</p></div>
+      <div class="a"><p>No. On the Mac everything is read from local files. The phone connection is end-to-end encrypted — the key is made on your Mac and pinned into the pairing QR, so the relay forwards ciphertext it cannot read. You can skip the relay entirely with direct Wi-Fi or your own tailnet.</p></div>
     </details>
     <details>
-      <summary>what happens when my mac sleeps or goes offline?</summary>
-      <div class="a"><p>The iphone app says so — the live activity and widgets show mac offline and asleep states, and your cached chats stay readable. When the Mac is back, everything picks up where it left off.</p></div>
-    </details>
-    <details>
-      <summary>how does auto-retry work?</summary>
-      <div class="a"><p>When an account hits its usage limit, Session Watch forecasts the reset time and queues a retry. The moment the window resets, it sends “continue” — through the desktop app or the CLI, your choice per account — and verifies against the transcript that the run actually resumed.</p></div>
+      <summary>do i need the iphone app?</summary>
+      <div class="a"><p>No. The Mac app and the terminal dashboard are the whole product; the phone is a second surface onto it. The iphone app is in internal TestFlight and is not on the App Store yet.</p></div>
     </details>
     <details>
       <summary>why isn't the mac app in the mac app store?</summary>
-      <div class="a"><p>The App Store requires the sandbox, and the sandbox forbids the Accessibility and Automation permissions that let Session Watch type replies and answer prompts for you. So it ships as a signed, notarized download instead — Gatekeeper checks it like any other developer-signed app.</p></div>
+      <div class="a"><p>The App Store requires the sandbox, and the sandbox forbids the Accessibility and Automation permissions that let Session Watch open a chat and type into it. So it ships as a signed, notarized download instead, checked by Gatekeeper like any other developer-signed app. <a href="docs.html#permissions">Why it asks for each permission.</a></p></div>
+    </details>
+    <details>
+      <summary>does it work with codex, gemini or cursor?</summary>
+      <div class="a"><p>Not yet — Claude desktop and Claude Code only. Other agents are planned, and nothing on this page depends on them.</p></div>
     </details>
     <details>
       <summary>is this an official anthropic product?</summary>
       <div class="a"><p>No. Session Watch is an independent tool and is not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC.</p></div>
     </details>
     <details>
-      <summary>what if i cancel?</summary>
-      <div class="a"><p>The Mac app keeps working in full — it's free. The iphone remote stops at the end of your paid period. And within the first 14 days, email us for a full refund, no questions asked.</p></div>
+      <summary>what happens if i stop paying?</summary>
+      <div class="a"><p>The app drops to Free and keeps working: one account, usage, forecasts, warnings, the dashboard, the CLI and Buddy. Nothing is deleted and nothing is held hostage. Within 14 days of buying, ask and you get a refund, no questions — see <a href="terms.html#refunds">terms</a>.</p></div>
     </details>
+  </div>
+</section>
+
+<!-- ====================== closing band ====================== -->
+<section class="hairline-top">
+  <div class="band">
+    <div class="stack">
+      <h2 style="font-size:clamp(19px,3.4vw,26px)">stop losing nights to a cap.</h2>
+      <p class="dim small">macOS 14 or newer. Signed and notarized. No account to create.</p>
+    </div>
+    <div class="row-ctas">
+      <a class="btn btn-primary" href="download.html">download for mac</a>
+      <a class="btn btn-outline" href="docs.html">read the docs</a>
+    </div>
   </div>
 </section>
 
@@ -326,17 +339,20 @@ cd claude-watch && ./install.sh</code></pre>
 <footer>
   <div class="wrap">
     <div class="foot-grid">
-      <a class="brand" href="#"><span class="glyph">✻</span>session watch</a>
-      <a href="privacy.html">privacy</a>
+      <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+      <a href="download.html">download</a>
       <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a href="privacy.html">privacy</a>
+      <a href="terms.html">terms</a>
       <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
       <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
     </div>
     <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC. Made with ✻ and a small mint blob.</p>
   </div>
 </footer>
-
-<div class="toast" id="toast" role="status"></div>
 
 <script src="assets/buddy.js"></script>
 <script src="assets/terminal.js"></script>
@@ -365,39 +381,6 @@ cd claude-watch && ./install.sh</code></pre>
     charName = t.getAttribute("data-char");
     this.querySelectorAll(".char-tile").forEach(function (x) { x.classList.toggle("on", x === t); });
     Buddy.mount(host, charName, mood);
-  });
-
-  // install tabs
-  function showTab(name) {
-    document.querySelectorAll(".tab").forEach(function (t) {
-      var on = t.getAttribute("data-tab") === name;
-      t.classList.toggle("on", on); t.setAttribute("aria-selected", on ? "true" : "false");
-    });
-    document.querySelectorAll(".tab-pane").forEach(function (p) {
-      p.hidden = p.getAttribute("data-pane") !== name;
-    });
-  }
-  document.querySelectorAll(".tab").forEach(function (t) {
-    t.addEventListener("click", function () { showTab(t.getAttribute("data-tab")); });
-  });
-  document.querySelectorAll("[data-tab-link]").forEach(function (a) {
-    a.addEventListener("click", function () { showTab(a.getAttribute("data-tab-link")); });
-  });
-
-  // copy buttons
-  var toast = document.getElementById("toast");
-  function say(msg) {
-    toast.textContent = msg; toast.classList.add("show");
-    setTimeout(function () { toast.classList.remove("show"); }, 1800);
-  }
-  document.querySelectorAll("[data-copy]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      var text = b.getAttribute("data-copy");
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () { say("copied"); },
-          function () { say("select and copy manually"); });
-      } else { say("select and copy manually"); }
-    });
   });
 })();
 </script>

@@ -3,8 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Session Watch Pricing</title>
-<meta name="description" content="Session Watch plans: free on the Mac, Pro for the iphone remote. Monthly, yearly or lifetime — discount codes welcome.">
+<title>Session Watch — pricing</title>
+<meta name="description" content="Free on one account forever. Pro at $6/month, $48/year or $119 once: unlimited accounts, auto-retry, moving chats and full phone control. 14 days of Pro on first launch, no card.">
+<meta property="og:title" content="Session Watch — pricing">
+<meta property="og:description" content="Free on one account forever. Pro at $6/month, $48/year or $119 once. 14 days of Pro on first launch, no card.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sessionwatch.lajward.co/pricing">
+<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
@@ -16,20 +25,28 @@
   <div class="nav-inner">
     <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
     <div class="nav-links">
-      <a href="index.html#features">features</a>
-      <a href="index.html#install">install</a>
-      <a href="index.html#faq">faq</a>
+      <a href="index.html#limits">features</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
+      <a class="btn btn-primary btn-sm" href="download.html">download</a>
     </div>
   </div>
 </nav>
 
 <div class="wrap">
 
+<header class="page-head">
+  <span class="eyebrow">pricing</span>
+  <h1>free on one account. pro when you run several.</h1>
+  <p class="dim">Watching one account is free forever — not a demo, not a countdown. Pro is for scale and automation: more than one account, a retry queue that covers every chat on all of them, moving a chat from a capped account to a free one, and driving the Mac from your phone.</p>
+</header>
+
 <section>
-  <div class="section-head">
-    <span class="eyebrow">checkout</span>
-    <h2>pick a plan. the mac app stays free either way.</h2>
-    <p class="dim">Pro unlocks the iphone remote: the encrypted relay, push notifications, lock-screen approvals, live activities and widgets. Pay with any card through Stripe.</p>
+  <div class="callout trial" style="margin-bottom:28px">
+    <h3><span class="glyph">✻</span> 14 days of pro on first launch</h3>
+    <p>No card, no email, no account — the app just starts in Pro. When the fortnight is up it drops to Free and keeps running; it mentions the difference at most once a week. One purchase covers up to 3 of your own Macs.</p>
   </div>
 
   <div class="stack" style="max-width:560px; margin-bottom:36px">
@@ -40,7 +57,7 @@
     <div>
       <label class="small dim" for="code-input">discount code</label>
       <div class="code-box">
-        <input id="code-input" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="e.g. LAUNCH20">
+        <input id="code-input" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="e.g. LAUNCH40">
         <button class="btn btn-outline btn-sm" id="code-apply" type="button" style="min-height:46px">apply</button>
       </div>
       <div class="code-msg" id="code-msg"></div>
@@ -49,30 +66,50 @@
 
   <div class="price-grid">
     <div class="price-card">
-      <h3>pro monthly</h3>
-      <div class="amount" data-price="pro_monthly">$4.99<small>/month</small></div>
+      <h3>free</h3>
+      <div class="amount">$0</div>
       <ul>
-        <li>iphone app with e2e relay</li>
-        <li>push notifications &amp; lock-screen approvals</li>
-        <li>live activity, widgets, face id lock</li>
+        <li>1 account + org, on 1 mac</li>
+        <li>usage, forecast, cap warnings</li>
+        <li>desktop notifications</li>
+        <li>terminal dashboard and cli</li>
+        <li>buddy</li>
+        <li>system health, read-only</li>
+        <li>1 paired iphone, read-only</li>
+        <li class="no">auto-retry — notifies instead</li>
+        <li class="no">moving chats between accounts</li>
+      </ul>
+      <a class="btn btn-outline" href="download.html">download</a>
+    </div>
+    <div class="price-card">
+      <h3>pro monthly</h3>
+      <div class="amount" data-price="pro_monthly">$6<small>/month</small></div>
+      <ul>
+        <li>unlimited accounts and orgs</li>
+        <li>3 macs on one licence</li>
+        <li>auto-retry in ui and cli modes</li>
+        <li>move chats between accounts</li>
+        <li>5 phones, full control</li>
+        <li>machine actions and auto-act</li>
         <li>cancel anytime</li>
       </ul>
       <button class="btn btn-outline" data-checkout="pro_monthly" type="button">subscribe monthly</button>
     </div>
     <div class="price-card hot">
-      <span class="flag">2 months free</span>
+      <span class="flag">33% off</span>
       <h3>pro yearly</h3>
-      <div class="amount" data-price="pro_yearly">$39<small>/year</small></div>
+      <div class="amount" data-price="pro_yearly">$48<small>/year</small></div>
       <ul>
         <li>everything in pro</li>
         <li>one bill a year</li>
-        <li>priority on feature requests</li>
+        <li>$4 a month, effectively</li>
+        <li>cancel anytime</li>
       </ul>
       <button class="btn btn-primary" data-checkout="pro_yearly" type="button">subscribe yearly</button>
     </div>
     <div class="price-card">
       <h3>lifetime</h3>
-      <div class="amount" data-price="lifetime">$99<small> once</small></div>
+      <div class="amount" data-price="lifetime">$119<small> once</small></div>
       <ul>
         <li>everything in pro, forever</li>
         <li>every future update included</li>
@@ -82,22 +119,87 @@
     </div>
   </div>
 
-  <p class="price-foot">Checkout opens on stripe.com — we never see your card. 14-day refund, no questions: <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>.</p>
+  <p class="price-foot">Checkout opens on stripe.com — we never see your card. 14-day refund, no questions: <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>. <a href="terms.html#refunds">Refund policy.</a></p>
 </section>
 
 <section class="hairline-top">
+  <div class="section-head">
+    <span class="eyebrow">comparison</span>
+    <h2>what you get, line by line.</h2>
+    <p class="dim">Everything shipped today. Rows marked <span class="badge badge-yellow">later</span> are not built yet and are not being sold.</p>
+  </div>
+
+  <div class="table-scroll">
+    <table class="grid">
+      <thead>
+        <tr>
+          <th scope="col">&nbsp;</th>
+          <th scope="col">free</th>
+          <th scope="col">pro</th>
+          <th scope="col">team <span class="badge badge-yellow">later</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">price</th><td>$0</td><td>$6/mo · $48/yr · $119 once</td><td class="no">~$10/user/mo, min 3 seats</td></tr>
+        <tr><th scope="row">accounts + orgs watched</th><td>1</td><td class="yes">unlimited</td><td class="no">unlimited</td></tr>
+        <tr><th scope="row">macs per licence</th><td>1</td><td class="yes">3</td><td class="no">per seat</td></tr>
+        <tr><th scope="row">usage, forecast, cap warnings</th><td class="yes">yes</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row">desktop notifications</th><td class="yes">yes</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row">terminal dashboard + cli</th><td class="yes">yes</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row">buddy</th><td class="yes">yes</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row">system health, read-only</th><td class="yes">yes</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row" class="row-head">auto-retry after a limit reset</th><td class="mid">notify only</td><td class="yes">ui, cli and off</td><td class="no">yes</td></tr>
+        <tr><th scope="row" class="row-head">move chats between accounts and orgs</th><td class="no">no</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row" class="row-head">iphone app</th><td class="mid">1 device, read-only</td><td class="yes">5 devices, full control</td><td class="no">yes</td></tr>
+        <tr><th scope="row" class="row-head">quit / kill / free disk from the phone, and auto-act</th><td class="no">no</td><td class="yes">yes</td><td class="no">yes</td></tr>
+        <tr><th scope="row">agents other than claude, when they ship</th><td class="mid">1 agent</td><td class="yes">all</td><td class="no">all</td></tr>
+        <tr><th scope="row">several developers' machines in one view</th><td class="no">—</td><td class="no">—</td><td class="no">yes</td></tr>
+        <tr><th scope="row">centrally issued licences</th><td class="no">—</td><td class="no">—</td><td class="no">yes</td></tr>
+        <tr><th scope="row">support</th><td>github issues</td><td class="yes">email</td><td class="no">email, 1 business day</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="note" style="margin-top:16px">Team is designed but not built and cannot be bought. If you want it, <a href="mailto:hello@lajward.dev?subject=team">say so</a> — that is how it gets prioritised.</p>
+</section>
+
+<section class="hairline-top">
+  <div class="section-head">
+    <span class="eyebrow">questions</span>
+    <h2>about paying.</h2>
+  </div>
   <div class="faq">
     <details>
+      <summary>is free actually useful, or is it a demo?</summary>
+      <div class="a"><p>It is the real app on one account: usage, forecast, cap warnings, notifications, the terminal dashboard, the CLI, Buddy, and read-only system health. It does not expire. What it will not do is act for you — the retry queue tells you instead of resuming, and chats cannot change account. If you run one account, Free is the product.</p></div>
+    </details>
+    <details>
+      <summary>what does the trial include?</summary>
+      <div class="a"><p>Everything in Pro, for 14 days from first launch, with no card and no sign-up. When it ends the app drops to Free rather than locking; your settings and queue stay where they are.</p></div>
+    </details>
+    <details>
       <summary>how is the license delivered?</summary>
-      <div class="a"><p>Your email is your license. After checkout, sign in with it in the iphone app's settings and Pro unlocks on the spot. One license covers your own Macs and phones.</p></div>
+      <div class="a"><p>Your email is your licence. After checkout, enter it in the Mac app's settings and Pro unlocks there. The iphone app unlocks because the Mac it is paired to has a licence — nothing is bought on the phone.</p></div>
+    </details>
+    <details>
+      <summary>one licence, how many machines?</summary>
+      <div class="a"><p>Three Macs you own, and five paired phones. It is per person, not per machine — a laptop and a desktop are not two customers.</p></div>
     </details>
     <details>
       <summary>can i switch plans?</summary>
-      <div class="a"><p>Yes — upgrading from monthly to yearly or lifetime prorates automatically through Stripe. Email us and it's handled.</p></div>
+      <div class="a"><p>Yes. Monthly to yearly or lifetime prorates through Stripe. Email us and it is handled.</p></div>
     </details>
     <details>
       <summary>do discount codes stack?</summary>
-      <div class="a"><p>One code per checkout. A code can be a percentage or a fixed amount off, and some codes only apply to certain plans — the price above updates when you apply one.</p></div>
+      <div class="a"><p>One code per checkout. A code can be a percentage or a fixed amount off, and some apply only to certain plans — the prices above update when you apply one.</p></div>
+    </details>
+    <details>
+      <summary>students, open-source maintainers?</summary>
+      <div class="a"><p>Write to <a href="mailto:hello@lajward.dev">hello@lajward.dev</a> with something that shows it and you get a code. No forms.</p></div>
+    </details>
+    <details>
+      <summary>refunds?</summary>
+      <div class="a"><p>14 days, no questions, no reason needed — one email. <a href="terms.html#refunds">The policy in full.</a></p></div>
     </details>
   </div>
 </section>
@@ -108,11 +210,17 @@
   <div class="wrap">
     <div class="foot-grid">
       <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+      <a href="download.html">download</a>
+      <a href="pricing.html">pricing</a>
+      <a href="docs.html">docs</a>
+      <a href="changelog.html">changelog</a>
+      <a href="support.html">support</a>
       <a href="privacy.html">privacy</a>
+      <a href="terms.html">terms</a>
       <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
       <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
     </div>
-    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic.</p>
+    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
   </div>
 </footer>
 
