@@ -3,7 +3,7 @@
 Everything about the product, the system, and the work that is planned. Written so that a fresh
 agent (or person) can pick up one file and start working without reading the others.
 
-Last updated: 2026-10-23 · Mac app 0.4.7 · wire protocol 2 · no licensing enforced yet.
+Last updated: 2026-10-23 · Mac app 0.4.7 · wire protocol 2 · licensing built in `WatchCore/Licence`, not yet wired into the apps.
 
 ## Start here
 

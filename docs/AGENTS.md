@@ -14,7 +14,7 @@ Read this before touching anything. It is short on purpose.
 | `Tests/` | XCTest. `swift test` must pass before anything merges. | Swift |
 | `iOS/` | The iPhone app, widgets, Live Activity, release script, App Store material. | Swift (Xcode 16, iOS 18) |
 | `relay/` | Cloudflare Worker + Durable Objects. The E2E-encrypted pipe between phone and Mac. | TypeScript |
-| `billing/` | Cloudflare Worker + KV. Stripe checkout, webhooks, discount codes, entitlements. | TypeScript |
+| `billing/` | Cloudflare Worker + D1. Checkout, webhooks, discount codes, entitlements, ed25519 licence tokens. The payment processor is behind an interface. | TypeScript |
 | `website/` | Static marketing site. No build step, no framework. | HTML/CSS/JS |
 | `scripts/` | Mac release and notarization. | bash |
 | `docs/` | This. | Markdown |
