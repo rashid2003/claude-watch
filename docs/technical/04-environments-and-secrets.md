@@ -51,7 +51,8 @@ blocker), three prices, a webhook endpoint, and the ids placed in `billing/wrang
 | `METRICS_TOKEN` | relay | Bearer token for `GET /v1/metrics`; until set the endpoint 404s | **not set** |
 | `STRIPE_SECRET_KEY` | billing | `sk_live_…` / `sk_test_…` | not set |
 | `STRIPE_WEBHOOK_SECRET` | billing | `whsec_…`, verified HMAC-SHA256 with 300 s tolerance | not set |
-| `ADMIN_TOKEN` | billing | Bearer token for `/v1/admin/*` | not set |
+| `ADMIN_TOKEN` | billing | Bearer token for `/v1/admin/*` and licence lookup | not set |
+| `BILLING_SIGNING_KEY` | billing | ed25519 private key that signs licence tokens. Generate with `npm run keygen`, which also prints the public key to paste into `LicenceKeys.swift`. **Until this exists no licence verifies and every install falls back to trial then Free.** | not set |
 
 Local dev values go in `relay/.dev.vars` / `billing/.dev.vars` — both gitignored. Never commit one.
 
@@ -85,7 +86,7 @@ There is no staging. Today there are two environments:
 | Mac app | `dev.lajward.ClaudeWatch`, port 7433, data in `claude-watch` | `dev.lajward.SessionWatch.next`, port 7434, data in `claude-watch-next` |
 | Relay | `relay.sessionwatch.lajward.co` | same worker, its own room |
 | iPhone | TestFlight build | none — Simulator against Next in direct mode |
-| Billing | — | — |
+| Billing | not deployed; D1 database + `BILLING_SIGNING_KEY` still to create | a `billing-test` Worker with test keys and its own D1 is planned |
 
 **Before taking real money, add a test environment for billing**: a second Worker (`billing-test`)
 bound to Stripe test keys and its own KV namespace, so webhook and entitlement changes are never

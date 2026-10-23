@@ -20,9 +20,9 @@ works. It has never charged anyone, has no public website live, and has no users
 | iPhone app (Session Watch) | **TestFlight internal only.** Not on the App Store. | `iOS/ClaudeRemote.xcodeproj` |
 | Widgets + Live Activity | **Shipped to TestFlight.** | `iOS/SessionWatchWidgets` |
 | Relay (Cloudflare Worker) | **Live** at `relay.sessionwatch.lajward.co`. E2E encrypted, metrics code written but token not set. | `relay/` |
-| Billing worker | **Code complete, tested, NOT deployed.** Stripe price ids are placeholders. | `billing/` |
+| Billing worker | **Rebuilt on D1, 52 tests passing, NOT deployed.** ed25519 licence tokens, activate/deactivate, processor behind an interface, new prices. Stripe price ids still placeholders. | `billing/` |
 | Website | **Code complete on `feat/launch-website`, NOT deployed, NOT merged.** | `website/` |
-| Licensing / entitlement checks in the apps | **Does not exist.** Nothing in `Sources/` or `iOS/` reads a license. | — |
+| Licensing / entitlement checks in the apps | **Engine built, not wired.** `Sources/WatchCore/Licence/` (27 tests) does tokens, trial, grace and feature gates. No call site reads it yet — tasks 9–11 of the licensing plan. | `Sources/WatchCore/Licence/` |
 | Admin panel | **Does not exist.** | — |
 | Android app | **Does not exist.** | — |
 | Windows agent | **Does not exist.** | — |
@@ -30,9 +30,17 @@ works. It has never charged anyone, has no public website live, and has no users
 
 ## The gap that matters
 
-The billing worker can take money and the website can sell a plan, but **no build of either app
-asks whether you paid**. Shipping the website as-is sells something that is given away anyway.
-Licensing enforcement ([W2](workstreams/W2-licensing.md)) blocks the launch.
+The billing worker can take money, the licence engine can decide what is allowed, and the website
+can sell a plan — but **nothing joins them up yet**. No call site in the Mac or iPhone app asks
+`licence.allows(…)`, so every feature is still free. Tasks 9–11 of
+`docs/plans/2026-10-23-licensing.md` close it, and they touch files W2 did not own:
+`WatchProtocol` (protocol bump to 3), `WatchBridge` (402), `ClaudeWatch` (the six gates and the
+licence screen) and the iPhone app (upgrade cards).
+
+Two hard blockers sit beneath that: **Q2**, which payment processor can take the money at all, and
+`LicenceKeys.productionPublicKey` being deliberately empty until someone runs `npm run keygen` —
+with no key nothing verifies and everyone falls back to trial then Free. Safe direction, but
+licensing is inert until the key pair exists.
 
 ## Decisions taken (2026-10-23)
 
@@ -54,6 +62,7 @@ Licensing enforcement ([W2](workstreams/W2-licensing.md)) blocks the launch.
 | Q3 | Does the iPhone app go to the public App Store, or stay TestFlight-only and ship as a web app? Public listing needs the trademark question settled (the name "Session Watch" is already neutral — good) and a demo mode for review (exists). | W1, W4 |
 | Q4 | Is this a solo product or does someone from the Hamagan team get assigned to it? | all |
 | Q5 | Budget for paid advertising, if any. | W4 |
+| Q8 | The existing Stripe webhook reads `current_period_end` off the subscription object; recent Stripe API versions moved it onto subscription *items*. Verify against the account's API version before go-live. One function to fix. | W2 go-live |
 | Q6 | **Is the multi-account pitch safe to make?** Anthropic clearly prohibits account sharing and reselling; whether one person holding several personal accounts is permitted could not be established either way. Every marketing asset currently frames it as "your personal subscription + your work org", never as a way to get more usage, and forbids any combining-caps arithmetic. **This needs a deliberate decision, not an inherited default** — multi-account is now the single largest differentiator (see D6). | W1, W4, and the product's whole positioning |
 | Q7 | r/macapps main-feed posting requires a developer portfolio with a real identity, LinkedIn and contact details, **and** a site carrying a Privacy Policy and Terms of Service. The ToS and privacy pages are already in W1's scope; the identity page is not. Build one? | W4 |
 

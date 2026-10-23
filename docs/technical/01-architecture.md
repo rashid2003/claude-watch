@@ -117,9 +117,13 @@ room id and secret replaces the first (4409); a different secret is refused (440
 
 ### `billing/` — money
 
-Cloudflare Worker + KV. Stripe over raw REST, no SDK. `plans`, `codes`, `entitlements`, `stripe`,
-`router`. Public endpoints for plans, checkout, code validation, licence lookup and the Stripe
-webhook; admin endpoints behind `ADMIN_TOKEN` for discount codes. **Nothing reads it yet.**
+Cloudflare Worker + **D1** (migrated off KV, 2026-10-23). Tables: `customers`, `licences`, `seats`,
+`machines`, `codes`, `redemptions`, `events`. The payment processor sits behind a
+`PaymentProcessor` interface (`src/processors/`) with Stripe as the only implementation, so Q2 can
+be answered without rewriting the worker. Issues **ed25519-signed licence tokens** (`src/tokens.ts`)
+that the Mac verifies offline. `POST /v1/license/activate` doubles as the daily refresh;
+`GET /v1/license/:email` now requires auth. Admin endpoints behind `ADMIN_TOKEN`.
+**Neither app reads it yet** — the wiring is tasks 9–11 of `docs/plans/2026-10-23-licensing.md`.
 
 ### `website/` — the site
 
