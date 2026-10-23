@@ -58,6 +58,10 @@ already on Cloudflare). **Not deployed yet** — that needs rashid's Cloudflare 
   it stops (open session only, nothing beyond 24 h, keypress after sleep, no background/`-p` runs,
   gives up after twice, one account) — see the comparison table in `index.html#limits` and
   `docs/product/04-competitive-landscape.md`.
+- **Multi-account is framed as "a personal subscription plus work orgs", never as a way to get more
+  usage.** No arithmetic about combining caps anywhere, and chat moves are described as putting a
+  chat in the account it belongs in. This matches the marketing assets and keeps the site on the
+  safe side of STATUS Q6, which is still open.
 - The iphone app is **internal TestFlight only**. Nothing may call it an open beta.
 - Licensing is **not enforced in any build yet**. The site sells Pro and advertises the 14-day
   trial, both of which depend on [W2](../docs/workstreams/W2-licensing.md) shipping first.

@@ -1,35 +1,69 @@
 # W1 — Website and launch
 
-**Priority P0.** The site is written but not deployed, and the story it tells is now wrong.
+**Priority P0.** The copy, the pricing story and the missing pages are done. The site still cannot
+launch: no DMG is published, nothing enforces a licence, and it is not deployed.
 
-Owner: unassigned. Last updated: 2026-10-23.
-Branch: `feat/launch-website` (one commit, unmerged).
+Owner: W1 agent. Last updated: 2026-10-23.
+Branch: `feat/website-launch-copy` (3 commits on top of `feat/launch-website`, unmerged).
 
 ## Current state
 
-`website/` is a static site — no build step, no framework — with `index.html`, `pricing.html`,
-`thanks.html`, `privacy.html` and `assets/` (`site.css`, `billing.js`, `buddy.js`, `terminal.js`).
+`website/` is a static site — no build step, no framework, no npm — with nine pages:
 
-It is **good work**: it matches the app's identity (monospace, `#121212`, clay `#D97757`, lowercase
-chrome, CLI glyphs), has an animated terminal hero, rebuilds the Buddy characters in SVG from
-`BuddyArt.swift`, and has a working checkout flow with discount-code validation against the billing
-worker.
+| Page | State |
+|---|---|
+| `index.html` | **Rewritten.** Hero leads with the limits gap: *"your agents hit the cap at 2am. all of them come back at 4."* Sections in the agreed order — limits → many accounts and moving chats → the Mac itself → the phone as a surface → privacy → Buddy — then a pricing teaser, the faq and a closing band. |
+| `pricing.html` | **Rewritten** for Free / Pro / Team-later at $6 / $48 / $119, with the trial callout, a visible Free card and a row-by-row comparison table. |
+| `download.html` | **New.** Requirements, every permission with what it buys and what breaks without it, install steps, checksum block, iphone and android tabs. |
+| `docs.html` | **New.** Install, permissions, accounts, usage, retry modes, moving, health, pairing, using the phone, config reference, CLI reference, troubleshooting, uninstall. |
+| `terms.html` | **New.** Includes the 14-day no-questions refund policy. |
+| `support.html` | **New.** Where to write, what to include, where the logs are, what to expect. |
+| `changelog.html` | **New.** Mac releases 0.4.0 → 0.4.7. |
+| `privacy.html` | Updated: nav/footer, og tags, honest wording about the site's own (absent) analytics and what a purchase stores. |
+| `thanks.html` | Updated: the licence is entered on the **Mac**, not the phone. |
 
-Not done:
+Also done: an `og:image` on every page (`assets/og.png`, rendered from `assets/og.svg`), a favicon,
+nav and footer links across all pages, shared tab/copy JS in `assets/ui.js`, and a 320 px pass.
+
+**Two honesty passes were applied that were not in the original brief:**
+
+1. **Nothing marked 🧪 in [the product spec](../product/02-product-spec.md) is advertised.** The
+   old site sold lock-screen allow/deny, the live work panel, draft sync and the Live Activity
+   offline states — all of which are on a test branch. It also called the iphone app an open
+   beta; it is internal TestFlight only. All removed.
+2. **The "nobody else auto-resumes" line is gone** (D6). The limits section now states what Claude
+   Code's `autoContinueAtUsageLimit` does, links Anthropic's docs, and compares row by row where it
+   stops: open session only, nothing more than 24 h out, a keypress after the Mac sleeps, no
+   background or `-p` runs, gives up after re-arming twice, one account. It says outright that
+   someone running a single open session should just use the built-in feature.
+
+Multi-account is framed as *a personal subscription plus work orgs*, with no arithmetic about
+combining caps, pending **Q6** in [STATUS](../STATUS.md).
+
+Still not done:
 
 | | |
 |---|---|
-| Not deployed | `npx wrangler pages deploy website --project-name sessionwatch`, then attach the domain |
-| Download button is dead | Points at a GitHub releases page with no release. No DMG is published anywhere. |
-| TestFlight link is a placeholder | Points at the repo README |
+| **Not deployed** | `npx wrangler pages deploy website --project-name sessionwatch`, then attach the domain. Needs rashid's Cloudflare login. |
+| **Download button is still dead** | Points at a GitHub releases page with no release. `download.html` is laid out for a real URL and marks the link and the checksum as placeholders. |
+| **Checksum is sixty-four zeros** | Labelled `placeholder` on the page. |
+| **Governing law is unsettled** | `terms.html#law` says "to be confirmed" because it depends on Q2. |
+| **Nothing enforces a licence** | The site sells Pro and advertises a 14-day trial; no build reads a licence yet (W2 tasks 9–11). Deploying the pricing page before that sells what is given away. |
+| TestFlight link | No public link exists. The button says "how to get a build" and points at the repo README. |
 | Homebrew cask | "coming soon" |
-| Contact | `hello@lajward.dev` everywhere — confirm the mailbox exists and is read |
-| **Pricing story is wrong** | The site says "the mac app stays free either way" and sells the iPhone app. Decision D1 replaced that with Free / Pro / Team and $6/$48/$119. |
-| **Positioning is wrong** | The hero leads with "your claude sessions, everywhere" — phone access, which competitors give away free. It must lead with limits and multi-account. |
+| `appcast.json` | Not written. There is no in-app update check to feed. |
+| Analytics | None. If added: cookieless, named on `privacy.html` first, never in the apps. |
+| Contact | `hello@lajward.dev` everywhere — confirm the mailbox exists and is read. `support.html` promises two business days. |
 
-## What to change
+## What was asked for
 
-### 1. The story
+Kept as the record of the brief. §1, §2 and §3 are **done**; §4 is partly done — see "Still not
+done" above and "Next tasks" below. The one deviation: the hero's payoff line changed from
+*"this one resumes them at 4"* to *"all of them come back at 4"*, because Claude Code resumes a
+single open session by itself (D6), and the "capped account to a free one" framing was softened
+to "the account it belongs in" pending Q6.
+
+### 1. The story — done
 
 Rewrite the hero and the feature order around the wedge
 ([vision](../product/01-vision-positioning.md), [competition](../product/04-competitive-landscape.md)):
@@ -44,12 +78,12 @@ Rewrite the hero and the feature order around the wedge
   differentiator against hosted competitors and should be a section, not a footnote.
 - Buddy stays. It is charming, it is memorable, and it is the thing people will screenshot.
 
-### 2. Pricing page
+### 2. Pricing page — done
 
 Three tiers with Free visible and real, a trial callout ("14 days of Pro, no card"), the discount
 code box (already built), and an honest comparison row-by-row. Do not hide Free below the fold.
 
-### 3. New pages needed
+### 3. New pages needed — done
 
 | Page | Why |
 |---|---|
@@ -60,7 +94,7 @@ code box (already built), and an honest comparison row-by-row. Do not hide Free 
 | `/terms` | Does not exist. Needed before taking money. |
 | `/support` | Where to write, what to include, response expectation. See [W9](W9-support-and-ops.md). |
 
-### 4. Technical
+### 4. Technical — partly done (og image and the 320 px / contrast pass; the rest is blocked)
 
 - **Publish the DMG.** Either a GitHub release per version, or Cloudflare R2 + a stable
   `/download/latest` redirect. Decide and wire the button.
@@ -83,12 +117,22 @@ code box (already built), and an honest comparison row-by-row. Do not hide Free 
 
 ## Next tasks
 
-1. Deploy the site as-is to Cloudflare Pages to prove the pipeline, on the `lajward.co` subdomain, `noindex` until the copy is fixed.
-2. Rewrite the hero, the feature order and `pricing.html` against [pricing](../product/03-pricing-packaging.md).
-3. Publish a real DMG and wire the download button; add `/download`.
-4. Write `/docs` from `README.md`, plus `/terms`, `/support`, `/changelog`.
-5. Add the OG image and Cloudflare Web Analytics.
-6. Remove `noindex`, submit the sitemap, then hand over to [W4](W4-growth-advertising.md).
+1. **Deploy to Cloudflare Pages** on `sessionwatch.lajward.co` with `noindex`, to prove the
+   pipeline. Needs rashid's login. (Q1: `sessionwatch.app` does not resolve — do not let it block.)
+2. **Publish a real DMG** and swap the href on `download.html` (`id="dmg-link"`), then paste the
+   real SHA-256 into `#checksum` and remove the placeholder badge.
+3. **Settle governing law** in `terms.html#law` once Q2 picks the payment entity. Nothing may be
+   sold before this.
+4. **Wait for W2 tasks 9–11** before the pricing page goes public. Until a build reads a licence,
+   every Pro feature is free and the trial does not exist.
+5. **Answer Q6** (is the multi-account pitch safe to make?). The accounts section and the hero both
+   lean on it; if the answer is no, the site needs another pass, not a word change.
+6. Confirm `hello@lajward.dev` is a real, monitored mailbox.
+7. Write `appcast.json` when the in-app update check exists
+   ([build & release](../technical/03-build-release-deploy.md)).
+8. Add Cloudflare Web Analytics, name it on `privacy.html`, remove `noindex`, submit the sitemap,
+   then hand over to [W4](W4-growth-advertising.md).
+9. Consider the developer-identity page r/macapps requires (Q7) — it is adjacent to `support.html`.
 
 ## Done when
 

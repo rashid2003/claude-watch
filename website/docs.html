@@ -138,7 +138,7 @@ cd claude-watch &amp;&amp; ./install.sh</code></pre>
     <p><code>claude-watch queue --stats</code> compares how often <code>ui</code> and <code>cli</code> actually worked, which is the honest way to choose a mode. <code>claude-watch probe</code> dry-runs the UI path: it opens a chat and types nothing.</p>
 
     <h2 id="moving">moving chats</h2>
-    <p>When one account is capped and another is free, move the conversation instead of waiting. Hover a chat in the popover and click ⇄, open <b>all chats…</b> on an account, or use the CLI:</p>
+    <p>A chat started in the wrong window can be moved to the account or org it belongs in. Hover a chat in the popover and click ⇄, open <b>all chats…</b> on an account, or use the CLI:</p>
     <pre><code>claude-watch move "chat title words" --to 2          # window claude-2-…
 claude-watch move local_… --to 1:eb9c --now          # window 1, org eb9c…, restart now
 claude-watch moves                                   # pending + history</code></pre>

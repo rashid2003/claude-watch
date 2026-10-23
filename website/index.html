@@ -114,15 +114,15 @@
 <section id="accounts" class="hairline-top">
   <div class="section-head">
     <span class="eyebrow">many accounts</span>
-    <h2>six accounts, one window — and a chat can change accounts.</h2>
-    <p class="dim">Limits are counted per account and org, so the way out of a cap is often the account next to it. Session Watch finds every Claude profile and every Claude Code config dir on the Mac, groups them by the real account and org, and lets you carry a conversation from the capped one to the free one.</p>
+    <h2>your personal account and every work org, in one window.</h2>
+    <p class="dim">Most people here have a personal subscription and at least one org at work, and the Claude desktop app makes you open a different window for each. Session Watch finds every profile and every Claude Code config dir on the Mac, groups them by the real account and org, and shows all of them at once — so you can see which one is busy, which one is capped, and where a chat is actually running.</p>
   </div>
 
   <div class="feature-cols">
     <div class="feature"><span class="f-glyph">✻</span><h3>the desktop app too, not just the cli</h3><p>Every Claude desktop profile — <code>~/Library/Application Support/Claude</code> and each folder in <code>~/Claude-Profiles/</code> — alongside every Claude Code config dir: <code>~/.claude</code>, <code>~/.claude-*</code>, <code>CLAUDE_CONFIG_DIR</code>. Tools that only read the CLI's logs cannot see half of what you run.</p></div>
     <div class="feature"><span class="f-glyph">✶</span><h3>grouped by account + org</h3><p>Profiles signed into the same account and org collapse into one row, because that is how the limit is counted. Name your orgs in the config.</p></div>
     <div class="feature"><span class="f-glyph">▸</span><h3>who owns which chat</h3><p>Chats are mirrored between profiles. Session Watch works out which window is actually running each one from the live processes, and remembers it.</p></div>
-    <div class="feature"><span class="f-glyph">⇄</span><h3>move a chat</h3><p>Move a conversation to another window, account or org — from the popover, from <b>all chats…</b>, or with <code>claude-watch move</code>.</p></div>
+    <div class="feature"><span class="f-glyph">⇄</span><h3>move a chat</h3><p>Started in the wrong window? Move the conversation to another window, account or org — from the popover, from <b>all chats…</b>, or with <code>claude-watch move</code>.</p></div>
     <div class="feature"><span class="f-glyph">✢</span><h3>moves survive claude</h3><p>Claude windows read their chat list only at start-up, so the move runs while both are closed: <b>restart now</b>, or <b>later</b> when they next close.</p></div>
     <div class="feature"><span class="f-glyph">↩</span><h3>backed up and undoable</h3><p>Every move is backed up on disk and can be undone from <b>recent moves</b> or <code>claude-watch moves --undo</code>.</p></div>
   </div>
@@ -283,7 +283,7 @@
     </details>
     <details>
       <summary>how is this different from a usage monitor?</summary>
-      <div class="a"><p>Usage monitors read the same local files and show you a number. Session Watch acts on it: it queues the chats that died on a limit and resumes them when the window reopens, it moves a chat from a capped account to a free one, and it can quit things on the Mac when the machine is in trouble. If all you need is a token count, the free monitors are good and you should use one.</p></div>
+      <div class="a"><p>Usage monitors read the same local files and show you a number. Session Watch acts on it: it queues the chats that died on a limit and resumes them when the window reopens, it moves a chat into the account or org it belongs in, and it can quit things on the Mac when the machine is in trouble. If all you need is a token count, the free monitors are good and you should use one.</p></div>
     </details>
     <details>
       <summary>doesn't claude code already resume itself at a limit?</summary>
