@@ -23,11 +23,11 @@ fi
 echo "› archiving build $BUILD"
 xcodebuild -project ClaudeRemote.xcodeproj -scheme ClaudeRemote -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
-  CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates "${AUTH[@]}" archive | tail -3
+  CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} archive | tail -3
 
 [[ "${1:-}" == "--archive" ]] && { echo "Archive: $ARCHIVE"; exit 0; }
 
 echo "› uploading to App Store Connect"
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$OUT/export-$BUILD" \
-  -exportOptionsPlist scripts/ExportOptions-AppStore.plist -allowProvisioningUpdates "${AUTH[@]}" | tail -3
+  -exportOptionsPlist scripts/ExportOptions-AppStore.plist -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} | tail -3
 echo "Uploaded build $BUILD. It shows in TestFlight after processing (~10–30 min)."
