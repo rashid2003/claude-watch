@@ -7,7 +7,7 @@ public enum BridgeCommand: Sendable {
     case reply(chatId: String, text: String)
     case cancelReply(id: String)
     case sendNow(id: String)
-    case answer(chatId: String, promptId: String, decision: PromptDecision)
+    case answer(chatId: String, promptId: String, decision: PromptDecision, answers: [String: String]? = nil)
     case stop(chatId: String)
     case newChat(profileId: String, cwd: String, prompt: String, trust: Bool, target: NewChatTarget)
     case retry(itemId: String)
@@ -48,7 +48,7 @@ public enum BridgeCommand: Sendable {
 
     public var target: String? {
         switch self {
-        case .reply(let c, _), .answer(let c, _, _), .stop(let c): c
+        case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
         case .newChat(let p, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
@@ -506,7 +506,7 @@ public final class BridgeServer: @unchecked Sendable {
             let b = req.decode(ReplyBody.self)
             cmd = b.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .reply(chatId: p[1], text: $0.text) }
         case ("chats", 3, "prompt"):
-            cmd = req.decode(PromptAnswerBody.self).map { .answer(chatId: p[1], promptId: $0.promptId, decision: $0.decision) }
+            cmd = req.decode(PromptAnswerBody.self).map { .answer(chatId: p[1], promptId: $0.promptId, decision: $0.decision, answers: $0.answers) }
         case ("chats", 3, "stop"): cmd = .stop(chatId: p[1])
         case ("replies", 3, "cancel"): cmd = .cancelReply(id: p[1])
         case ("replies", 3, "send-now"): cmd = .sendNow(id: p[1])

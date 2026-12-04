@@ -1,19 +1,21 @@
 import SwiftUI
 import WatchProtocol
 
-/// A pending permission prompt (allow / always / deny), or a question that has to be answered on the Mac.
-/// A terminal chat's prompt without the prompt hook is view-only: it's answered in the terminal.
+/// A pending prompt: a permission (allow / always / deny), a question (pick options or type an answer)
+/// or a plan (approve / keep planning). One the Mac can't answer for the phone is view-only.
 struct PromptCard: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
     let prompt: PendingPrompt
     @State private var showDetail = false
+    @State private var picked: [String: [String]] = [:]   // question → chosen labels
+    @State private var typed: [String: String] = [:]      // question → own answer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("◆").foregroundStyle(Theme.clay).fixedSize()
-                Text(prompt.kind == .permission ? "needs you" : "question").fontWeight(.semibold).fixedSize()
+                Text(prompt.kind == .permission ? "needs you" : prompt.isPlan ? "plan" : "question").fontWeight(.semibold).fixedSize()
                 Text("· " + prompt.toolName).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 4)
                 TimelineView(.periodic(from: .now, by: 30)) { ctx in
@@ -46,9 +48,13 @@ struct PromptCard: View {
                 } else {
                     buttons
                 }
-            } else {
+            } else if !prompt.isAnswerable {
                 Text(prompt.summary).font(Theme.mono)
                 Text("answer on mac").font(Theme.monoSmall).foregroundStyle(.secondary)
+            } else if prompt.isPlan {
+                planBody
+            } else {
+                questionBody
             }
         }
         .padding(10)
@@ -68,6 +74,110 @@ struct PromptCard: View {
     }
 
     private var sending: Bool { store.isPending(Keys.prompt(prompt.id)) }
+
+    // MARK: Plans and questions
+
+    /// The plan Claude wrote, then approve / keep planning.
+    @ViewBuilder private var planBody: some View {
+        Text(prompt.summary).font(Theme.mono)
+        if let plan = prompt.detail, !plan.isEmpty {
+            ScrollView { code(plan, lines: nil) }.frame(maxHeight: showDetail ? 420 : 160)
+            Button(showDetail ? "less" : "more") { withAnimation(.snappy) { showDetail.toggle() } }
+                .buttonStyle(LinkButtonStyle(color: .secondary))
+        }
+        if sending {
+            LoadingLine(text: "sending…").frame(minHeight: 44)
+        } else {
+            HStack(spacing: 8) {
+                Button("approve plan") { answer(.allow) }.buttonStyle(.clay).fixedSize()
+                Spacer(minLength: 8)
+                Button { answer(.deny) } label: {
+                    Text("keep planning").frame(minHeight: 36, alignment: .trailing)
+                }
+                .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
+            }
+            .disabled(!store.canSend)
+        }
+    }
+
+    /// Each question with its options as buttons (several for multi-choice), an own-answer field,
+    /// then answer / skip.
+    @ViewBuilder private var questionBody: some View {
+        let qs = prompt.questions ?? []
+        ForEach(qs, id: \.question) { q in
+            VStack(alignment: .leading, spacing: 6) {
+                if let h = q.header, !h.isEmpty, qs.count > 1 {
+                    Text(h.uppercased()).font(Theme.monoTiny).foregroundStyle(.secondary)
+                }
+                Text(q.question).font(Theme.mono)
+                ForEach(q.options, id: \.label) { o in
+                    let on = picked[q.question, default: []].contains(o.label)
+                    Button { toggle(q, o.label) } label: {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: q.multiSelect ? (on ? "checkmark.square.fill" : "square")
+                                                            : (on ? "largecircle.fill.circle" : "circle"))
+                                .foregroundStyle(on ? Theme.clay : .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(o.label).font(Theme.mono).foregroundStyle(.primary)
+                                if let d = o.description, !d.isEmpty {
+                                    Text(d).font(Theme.monoTiny).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(on ? Theme.clay.opacity(0.12) : Theme.code))
+                    }
+                    .buttonStyle(.plain)
+                }
+                if prompt.source == .headless {   // typed answers go through the hook / prompt tool only
+                    TextField("or type your own answer", text: Binding(get: { typed[q.question] ?? "" },
+                                                                        set: { typed[q.question] = $0 }))
+                        .font(Theme.monoSmall).textFieldStyle(.roundedBorder)
+                }
+            }
+        }
+        if sending {
+            LoadingLine(text: "sending…").frame(minHeight: 44)
+        } else {
+            HStack(spacing: 8) {
+                Button("answer") { submit(qs) }.buttonStyle(.clay).fixedSize()
+                    .disabled(answers(qs) == nil)
+                Spacer(minLength: 8)
+                Button { answer(.deny) } label: {
+                    Text("skip").frame(minWidth: 56, minHeight: 36, alignment: .trailing)
+                }
+                .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
+            }
+            .disabled(!store.canSend)
+        }
+    }
+
+    private func toggle(_ q: PromptQuestion, _ label: String) {
+        var set = picked[q.question, default: []]
+        if q.multiSelect { if set.contains(label) { set.removeAll { $0 == label } } else { set.append(label) } }
+        else { set = [label]; typed[q.question] = nil }
+        picked[q.question] = set
+        Haptics.send()
+    }
+
+    /// Question → answer, or nil while one is still unanswered. Typed text wins over picks.
+    private func answers(_ qs: [PromptQuestion]) -> [String: String]? {
+        var out: [String: String] = [:]
+        for q in qs {
+            let t = typed[q.question]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let picks = q.options.map(\.label).filter { picked[q.question, default: []].contains($0) }
+            if !t.isEmpty { out[q.question] = t } else if !picks.isEmpty { out[q.question] = picks.joined(separator: ", ") } else { return nil }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private func submit(_ qs: [PromptQuestion]) {
+        guard let a = answers(qs) else { return }
+        Haptics.allow()
+        Task { await store.perform(.answer(chatId: prompt.chatId, promptId: prompt.id, decision: .allow, answers: a)) }
+    }
 
     @ViewBuilder private var buttons: some View {
         if sending {
@@ -109,7 +219,10 @@ struct PromptCard: View {
         ForEach(Fixtures.snapshot.prompts) { PromptCard(prompt: $0) }
         PromptCard(prompt: PendingPrompt(id: "q", chatId: "c", profileId: "default", chatTitle: "Plan",
                                          toolName: "AskUserQuestion", summary: "Which database should I use?",
-                                         source: .desktop, kind: .question, at: .now))
+                                         source: .headless, kind: .question, at: .now, viewOnly: false,
+                                         questions: [PromptQuestion(question: "Which database should I use?", header: "Database",
+                                                                    options: [.init(label: "Postgres", description: "Relational, robust"),
+                                                                              .init(label: "SQLite", description: "One file")])]))
     }
     .padding()
     .screenBackground()

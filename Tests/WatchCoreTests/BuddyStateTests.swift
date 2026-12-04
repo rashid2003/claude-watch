@@ -80,3 +80,19 @@ final class BuddyStateTests: XCTestCase {
         XCTAssertEqual(t.update(snap([chat("a", .idle)]), now: now).mood, .sleeping)
     }
 }
+
+extension BuddyStateTests {
+    func testIgnoredErrorStaysQuietUntilTheChatChanges() {
+        var t = BuddyTracker()
+        let broken = chat("a", .failed, age: 60)
+        let ignoredAt = broken.info.lastActivityAt
+        let s = t.update(snap([broken]), ignored: ["a": ignoredAt], now: now)
+        XCTAssertEqual(s.mood, .sleeping)
+        XCTAssertTrue(s.errors.isEmpty)
+        XCTAssertEqual(s.ignored.map(\.id), ["a"])
+        // Something new happens in it: it counts again.
+        let again = t.update(snap([chat("a", .failed, age: 5)]), ignored: ["a": ignoredAt], now: now)
+        XCTAssertEqual(again.mood, .error)
+        XCTAssertEqual(again.needsAction.map(\.id), ["a"])
+    }
+}

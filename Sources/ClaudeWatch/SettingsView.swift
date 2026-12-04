@@ -123,9 +123,11 @@ struct SettingsView: View {
                 Toggle("Keep awake when paired", isOn: bind(\.keepAwakeWhenPaired))
                 Toggle("Only on AC power", isOn: bind(\.keepAwakeOnlyOnAC))
                     .disabled(!cfg.keepAwakeWhenPaired)
-                Toggle("Answer terminal prompts from iPhone",
+                Toggle("Answer terminal prompts and questions from iPhone",
                        isOn: Binding(get: { terminalHook.installed }, set: { terminalHook.set($0) }))
                     .disabled(!terminalHook.installed && (TerminalHookItem.cli == nil || !cfg.bridgeEnabled))
+                Text("Adds a hook to each ~/.claude*/settings.json. Terminal chats started before it was added still work from the phone: it presses the keys in Terminal, iTerm2 or tmux.")
+                    .font(Theme.monoSmall).foregroundStyle(.secondary)
                 if !terminalHook.perDir.isEmpty {
                     Text(terminalHook.perDir.joined(separator: " · ")).font(Theme.monoSmall).foregroundStyle(.secondary)
                 }
@@ -272,7 +274,23 @@ struct TerminalHookItem {
         }
     }
 
+    /// The user's own choice ("on" / "off"); unset means never chosen, which counts as on.
+    static let choiceKey = "promptHook.choice"
+
+    /// On by default: adds the hook to every CLI config dir that lacks it (new `~/.claude-N` dirs
+    /// included), unless it was turned off in Settings. Runs at launch, off the main thread.
+    static func applyDefault() {
+        guard UserDefaults.standard.string(forKey: choiceKey) != "off", let cli = Self.cli else { return }
+        UserDefaults.standard.set("on", forKey: choiceKey)   // turned off later in Settings, it stays off
+        let command = PromptHookInstaller.command(cli: cli, socket: Paths.bridgeSocket)
+        for file in PromptHookInstaller.files(CLIConfigDir.discover().map(\.settings))
+        where !PromptHookInstaller.isInstalled(settings: file) {
+            try? PromptHookInstaller.install(settings: file, command: command)
+        }
+    }
+
     mutating func set(_ on: Bool) {
+        UserDefaults.standard.set(on ? "on" : "off", forKey: Self.choiceKey)
         do {
             for file in PromptHookInstaller.files(dirs.map(\.settings)) {
                 if on {

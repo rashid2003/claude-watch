@@ -13,6 +13,19 @@ struct BuddySettingsSection: View {
             Toggle("Walks around while chats work", isOn: $prefs.walks).disabled(!prefs.showPet)
             Toggle("Speech bubble with the chat name", isOn: $prefs.showBubble).disabled(!prefs.showPet)
             Toggle("Celebrates when a chat finishes", isOn: $prefs.celebrates)
+            Picker("Terminal chats open in", selection: $prefs.terminalOpensIn) {
+                Text("Their terminal tab").tag(OpenTarget.native)
+                Text("Session Watch").tag(OpenTarget.sessionWatch)
+            }
+            Picker("Claude app chats open in", selection: $prefs.desktopOpensIn) {
+                Text("Their Claude app window").tag(OpenTarget.native)
+                Text("Session Watch").tag(OpenTarget.sessionWatch)
+            }
+            if !BuddyController.shared.state.ignored.isEmpty {
+                LabeledContent("Ignored chats") {
+                    Button("Stop ignoring \(BuddyController.shared.state.ignored.count)") { prefs.unignoreAll() }
+                }
+            }
             LabeledContent("Size") {
                 Slider(value: $prefs.scale, in: 0.7...1.6).frame(width: 170)
             }.disabled(!prefs.showPet)
@@ -42,7 +55,7 @@ struct BuddySettingsSection: View {
                 }.labelsHidden().frame(width: 170)
             }
         } header: { Text("BUDDY") } footer: {
-            Text("A little friend that shows if your chats are working or need you. Click it to open the chat that needs you. The Dock icon needs “Show in Dock”.")
+            Text("A little friend that shows if your chats are working or need you. Click it to open the chat that needs you, where the pickers above say (also for Mac notifications). Hover its bubble and press × to ignore a chat until it changes; right-click for everything that needs action. The Dock icon needs “Show in Dock”.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

@@ -1,6 +1,13 @@
 import SwiftUI
 import WatchCore
 
+/// Where clicking a chat (the buddy, its menus, a Mac notification) takes you.
+enum OpenTarget: String, CaseIterable, Identifiable {
+    case native         // where the chat runs: its terminal tab, or its Claude app window
+    case sessionWatch   // the chat in Session Watch's own window
+    var id: String { rawValue }
+}
+
 /// The buddy's settings. Kept in UserDefaults (not config.json) so they never touch the shared config.
 final class BuddyPrefs: ObservableObject {
     static let shared = BuddyPrefs()
@@ -15,6 +22,10 @@ final class BuddyPrefs: ObservableObject {
     @Published var walks: Bool { didSet { d.set(walks, forKey: "buddy.walks") } }
     @Published var showBubble: Bool { didSet { d.set(showBubble, forKey: "buddy.bubble") } }
     @Published var celebrates: Bool { didSet { d.set(celebrates, forKey: "buddy.celebrate") } }
+    @Published var terminalOpensIn: OpenTarget { didSet { d.set(terminalOpensIn.rawValue, forKey: "open.terminal") } }
+    @Published var desktopOpensIn: OpenTarget { didSet { d.set(desktopOpensIn.rawValue, forKey: "open.desktop") } }
+    /// Chats you ignored while they needed you or had broken: id → their last activity then.
+    @Published private(set) var ignored: [String: Date] { didSet { d.set(ignored.mapValues(\.timeIntervalSince1970), forKey: "buddy.ignored") } }
     /// Forces a mood so you can see each animation; nil follows the real chats. Not saved.
     @Published var preview: BuddyMood?
 
@@ -29,11 +40,27 @@ final class BuddyPrefs: ObservableObject {
         walks = d.object(forKey: "buddy.walks") as? Bool ?? true
         showBubble = d.object(forKey: "buddy.bubble") as? Bool ?? true
         celebrates = d.object(forKey: "buddy.celebrate") as? Bool ?? true
+        terminalOpensIn = OpenTarget(rawValue: d.string(forKey: "open.terminal") ?? "") ?? .native
+        desktopOpensIn = OpenTarget(rawValue: d.string(forKey: "open.desktop") ?? "") ?? .native
+        ignored = (d.dictionary(forKey: "buddy.ignored") as? [String: Double] ?? [:]).mapValues { Date(timeIntervalSince1970: $0) }
         #if DEBUG
         if let m = ProcessInfo.processInfo.environment["SW_BUDDY_MOOD"] { preview = BuddyMood(rawValue: m) }
         if let s = ProcessInfo.processInfo.environment["SW_BUDDY_STYLE"], let st = BuddyStyle(rawValue: s) { style = st }
         #endif
     }
+
+    func opensIn(terminal: Bool) -> OpenTarget { terminal ? terminalOpensIn : desktopOpensIn }
+
+    /// Hides a chat from "needs you" / errors until something new happens in it.
+    func ignore(_ chats: [(id: String, lastActivityAt: Date)]) {
+        var m = ignored
+        for c in chats { m[c.id] = c.lastActivityAt }
+        // Forget ignores older than a week: those chats moved on long ago.
+        let cutoff = Date().addingTimeInterval(-7 * 86400)
+        ignored = m.filter { $0.value > cutoff }
+    }
+
+    func unignoreAll() { ignored = [:] }
 
     /// Where the pet last rested (screen x of its left edge), if the user moved it.
     var petHomeX: CGFloat? {

@@ -101,7 +101,8 @@ struct BuddyPetView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             if let b = ctl.bubble {
-                BubbleView(title: b.title, subtitle: b.subtitle, color: BuddyPalette.accent(ctl.mood))
+                BubbleView(title: b.title, subtitle: b.subtitle, color: BuddyPalette.accent(ctl.mood),
+                           closeHelp: ctl.bubbleCloseHelp, onClose: hover ? { ctl.closeBubble() } : nil)
                     .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
             }
             TimelineView(.animation) { tl in
@@ -123,7 +124,27 @@ struct BuddyPetView: View {
 
 struct BubbleView: View {
     var title: String, subtitle: String, color: Color
+    var closeHelp = "Close"
+    /// Shown as an × on the bubble's corner while the pointer is over the buddy.
+    var onClose: (() -> Void)? = nil
     var body: some View {
+        bubble.overlay(alignment: .topTrailing) {
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+                .help(closeHelp)
+                .offset(x: 6, y: -6)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private var bubble: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12, weight: .bold, design: .rounded)).lineLimit(1)
@@ -147,21 +168,52 @@ struct Triangle: Shape {
     }
 }
 
-/// The right-click menu: every chat by state, then the buddy's own switches.
+/// The right-click menu: what needs you (each with open / ignore), the other chats, then the
+/// buddy's own switches.
 struct BuddyMenuContent: View {
     @ObservedObject var ctl: BuddyController
+    @ObservedObject private var prefs = BuddyPrefs.shared
     var body: some View {
         let s = ctl.state
+        let action = s.needsAction
+        if !action.isEmpty {
+            Text("Needs action (\(action.count))")
+            ForEach(action) { c in
+                Menu("\(Self.mark(c.kind))  \(c.title)  ·  \(c.reason)") {
+                    Button("Open") { ctl.open(c) }
+                    Button(ctl.elsewhereTitle(c)) { ctl.openElsewhere(c) }
+                    Divider()
+                    Button("Ignore until it changes") { ctl.ignore([c]) }
+                }
+            }
+            Button(action.count == 1 ? "Ignore it" : "Ignore all \(action.count)") { ctl.ignore(action) }
+            Button("Show all in Session Watch") { ctl.showNeedsAction() }
+            Divider()
+        }
+        let others = s.recent.filter { $0.kind == .working || $0.kind == .idle }
         if s.recent.isEmpty { Text("No chats yet") }
-        ForEach(s.recent.prefix(10)) { c in
+        ForEach(others.prefix(8)) { c in
             Button("\(Self.mark(c.kind))  \(c.title)  ·  \(c.reason)") { ctl.open(c) }
         }
+        if !s.ignored.isEmpty {
+            Button("Stop ignoring \(s.ignored.count) chat\(s.ignored.count == 1 ? "" : "s")") { prefs.unignoreAll() }
+        }
         Divider()
-        Picker("Character", selection: Binding(get: { ctl.prefs.style }, set: { ctl.prefs.style = $0 })) {
+        Menu("Clicking a chat opens") {
+            Picker("Terminal chats", selection: $prefs.terminalOpensIn) {
+                Text("Its terminal tab").tag(OpenTarget.native)
+                Text("Session Watch").tag(OpenTarget.sessionWatch)
+            }
+            Picker("Claude app chats", selection: $prefs.desktopOpensIn) {
+                Text("Its Claude app window").tag(OpenTarget.native)
+                Text("Session Watch").tag(OpenTarget.sessionWatch)
+            }
+        }
+        Picker("Character", selection: $prefs.style) {
             ForEach(BuddyStyle.allCases) { Text($0.title).tag($0) }
         }
         Button("Open Session Watch") { ctl.showApp() }
-        Button("Hide buddy") { ctl.prefs.showPet = false }
+        Button("Hide buddy") { prefs.showPet = false }
     }
     static func mark(_ k: BuddyChat.Kind) -> String {
         switch k { case .needsYou: "🙋"; case .error: "⚠️"; case .working: "⚙️"; case .idle: "💤" }

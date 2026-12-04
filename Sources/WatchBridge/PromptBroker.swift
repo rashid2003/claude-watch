@@ -13,7 +13,16 @@ public final class PromptBroker: @unchecked Sendable {
     /// Longest a terminal hook request is held, whatever it asks for.
     public static let hookMaxWait: TimeInterval = 600
     private let lock = NSLock()
-    private var pending: [String: (prompt: PendingPrompt, fd: Int32)] = [:]
+    private var pending: [String: Entry] = [:]
+
+    /// A request held open: the prompt shown to the phone, the asker's descriptor, and what an answer
+    /// needs to echo back (the tool input for questions and plans, the "always" rules for the hook).
+    private struct Entry {
+        var prompt: PendingPrompt
+        var fd: Int32
+        var input: [String: Any]?
+        var suggestions: [Any]?
+    }
     private var listenFD: Int32 = -1
     /// Chat title and profile for a desktop session id.
     public var describe: ((String) -> (title: String, profileId: String)?)?
@@ -90,12 +99,21 @@ public final class PromptBroker: @unchecked Sendable {
         }
         let d = describe?(sessionId)
         let detail = (obj["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let tool = obj["toolName"] as? String ?? "tool"
+        let input = obj["input"] as? [String: Any]
+        let suggestions = (obj["suggestions"] as? [Any]).flatMap { $0.isEmpty ? nil : $0 }
+        let question = Self.isQuestion(tool)
+        let questions = tool == "AskUserQuestion" ? input.flatMap(PromptQuestion.parse) : nil
+        // A question needs its input echoed back with the answer; one that came without it can't be answered here.
+        let answerable = !question || (input != nil && (tool != "AskUserQuestion" || questions != nil))
         let prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
                                    profileId: d?.profileId ?? "", chatTitle: d?.title ?? "Chat",
-                                   toolName: obj["toolName"] as? String ?? "tool",
+                                   toolName: tool,
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
-                                   source: .headless, at: Date(), canAllowAlways: false)
-        lock.withLock { pending[prompt.id] = (prompt, fd) }
+                                   source: .headless, kind: question ? .question : .permission, at: Date(),
+                                   canAllowAlways: hook && !question && suggestions != nil,
+                                   viewOnly: question ? !answerable : nil, questions: questions)
+        lock.withLock { pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions) }
         onChange?(prompts)
 
         let wait = hook ? min(Self.hookMaxWait, max(1, (obj["wait"] as? NSNumber)?.doubleValue ?? Self.hookMaxWait)) : Self.timeout
@@ -116,12 +134,66 @@ public final class PromptBroker: @unchecked Sendable {
         }
     }
 
+    /// Tools that ask the user something rather than ask to run.
+    public static func isQuestion(_ tool: String) -> Bool { tool == "AskUserQuestion" || tool == "ExitPlanMode" }
+
     /// Answers a pending prompt. False if it's gone.
     @discardableResult
     public func answer(id: String, allow: Bool, message: String? = nil) -> Bool {
         var reply: [String: Any] = ["decision": allow ? "allow" : "deny"]
         if let message { reply["message"] = message }
         return finish(id: id, reply: reply)
+    }
+
+    /// Answers a pending prompt with the phone's decision: questions get their answers, plans their
+    /// approval, and "always" the rules Claude Code suggested. Fails with a reason the phone can show.
+    public func answer(id: String, decision: PromptDecision, answers: [String: String]?) -> Result<Void, PromptAnswerError> {
+        guard let e = lock.withLock({ pending[id] }) else { return .failure(.gone) }
+        let reply: [String: Any]
+        switch Self.reply(tool: e.prompt.toolName, input: e.input, suggestions: e.suggestions, decision: decision, answers: answers) {
+        case .success(let r): reply = r
+        case .failure(let err): return .failure(err)
+        }
+        return finish(id: id, reply: reply) ? .success(()) : .failure(.gone)
+    }
+
+    public enum PromptAnswerError: Error, Equatable {
+        case gone, noAnswers, notAnswerable
+        public var message: String {
+            switch self {
+            case .gone: "Prompt no longer pending"
+            case .noAnswers: "Pick an answer first"
+            case .notAnswerable: "This question can't be answered from the phone. Answer it on the Mac"
+            }
+        }
+    }
+
+    /// The broker's reply line for a decision (pure, for tests).
+    public static func reply(tool: String, input: [String: Any]?, suggestions: [Any]?, decision: PromptDecision,
+                             answers: [String: String]?) -> Result<[String: Any], PromptAnswerError> {
+        if decision == .deny {
+            let message: String
+            switch tool {
+            case "ExitPlanMode": message = "The user wants you to keep planning. Ask what to change before trying again."
+            case "AskUserQuestion": message = "The user skipped this question from their phone."
+            default: message = "Denied from the phone"
+            }
+            return .success(["decision": "deny", "message": message])
+        }
+        switch tool {
+        case "AskUserQuestion":
+            guard var input else { return .failure(.notAnswerable) }
+            guard let answers, !answers.isEmpty else { return .failure(.noAnswers) }
+            input["answers"] = answers
+            return .success(["decision": "allow", "updatedInput": input])
+        case "ExitPlanMode":
+            guard let input else { return .failure(.notAnswerable) }
+            return .success(["decision": "allow", "updatedInput": input])
+        default:
+            var r: [String: Any] = ["decision": "allow"]
+            if decision == .allowAlways, let suggestions { r["updatedPermissions"] = suggestions }
+            return .success(r)
+        }
     }
 
     /// Hands a terminal hook prompt back to the terminal (its own prompt decides). False if it's gone.

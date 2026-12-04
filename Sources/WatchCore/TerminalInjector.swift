@@ -1,4 +1,5 @@
 import Foundation
+import WatchProtocol
 
 /// Types a reply into the terminal a chat is open in, so the phone can answer a live `claude` without a
 /// second writer on the transcript. Tries tmux, then iTerm2, then Terminal.app, matching by the tty of
@@ -43,7 +44,166 @@ public struct TerminalInjector: Sendable {
         deliver("\u{1B}", bracketed: false, session: session, dataDir: dataDir)
     }
 
-    private func deliver(_ body: String, bracketed: Bool, session: SessionInfo, dataDir: URL) -> Result<String, RetryError> {
+    /// A key that answers the prompt Claude Code shows in a terminal.
+    public enum PromptKey: Equatable, Sendable {
+        case option(Int)   // 1-based: the digit picks that row of the prompt's list
+        case escape        // declines (No / skip / keep planning)
+        var text: String { switch self { case .option(let n): String(n); case .escape: "\u{1B}" } }
+        var tmuxName: String { switch self { case .option(let n): String(n); case .escape: "Escape" } }
+    }
+
+    /// Answers the prompt showing in the chat's terminal by pressing one key, as you would.
+    public func press(_ key: PromptKey, session: SessionInfo, dataDir: URL) -> Result<String, RetryError> {
+        if case .option(let n) = key, !(1...9).contains(n) {
+            return .failure(RetryError(message: "That option can't be picked by key", permanent: true))
+        }
+        guard let e = Self.entry(for: session, in: dataDir) else {
+            return .failure(RetryError(message: "That terminal chat isn't running any more", permanent: true))
+        }
+        guard let tty = tty(pid: e.pid) else {
+            return .failure(RetryError(message: "Couldn't find that chat's terminal", permanent: true))
+        }
+        // Only press when the prompt is really on screen: a stray digit or Esc would type into the chat or stop it.
+        let notShowing = RetryError(message: "The prompt isn't showing in the terminal any more", permanent: true)
+        if let pane = tmuxPane(tty: tty), let tmux = tmuxPath {
+            let screen = exec(tmux, ["capture-pane", "-p", "-t", pane])
+            guard screen.status == 0, Self.showsPrompt(screen.out) else { return .failure(notShowing) }
+            return self.key(tmux: pane, key.tmuxName)
+        }
+        for app in [Self.iTerm, Self.terminalApp] where appRunning(app.process) {
+            let screen = exec("/usr/bin/osascript", ["-e", Self.contentsScript(app: app), tty])
+            let text = screen.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if screen.status != 0 {
+                return .failure(RetryError(message: text.contains("-1743") || text.contains("not allowed")
+                    ? "Allow Session Watch to control \(app.name) in System Settings → Privacy & Security → Automation"
+                    : "\(app.name) refused: \(text)"))
+            }
+            if text == "none" { continue }
+            guard Self.showsPrompt(screen.out) else { return .failure(notShowing) }
+            let arg = key == .escape ? "esc" : key.text
+            let r = exec("/usr/bin/osascript", ["-e", Self.keyScript(app: app), tty, arg])
+            let out = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if r.status == 0, out == "ok" { return .success("Pressed \(key == .escape ? "Esc" : key.text) in \(app.name)") }
+            return .failure(RetryError(message: out.contains("1002") || out.contains("not allowed to send keystrokes")
+                ? "Session Watch needs Accessibility permission to press keys in \(app.name)"
+                : "\(app.name) refused the key: \(out)"))
+        }
+        return .failure(RetryError(message: Self.unsupportedMessage, permanent: true))
+    }
+
+    /// Whether a terminal screen ends with one of Claude Code's choice prompts (permission, question,
+    /// plan): a numbered row under the cursor mark and the "Esc to cancel" footer.
+    static func showsPrompt(_ screen: String) -> Bool {
+        let lines = screen.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(40)
+        let footer = lines.suffix(6).contains { $0.contains("Esc to cancel") }
+        let rows = lines.contains { $0.range(of: #"^(❯\s*)?1\.\s"#, options: .regularExpression) != nil }
+        return footer && rows
+    }
+
+    /// The visible text of the tab/session on a tty ("none" when the app has no such tab).
+    static func contentsScript(app: App) -> String {
+        if app == iTerm {
+            return """
+            on run argv
+              set theTTY to item 1 of argv
+              tell application "iTerm2"
+                repeat with w in windows
+                  repeat with t in tabs of w
+                    repeat with s in sessions of t
+                      if tty of s is theTTY then return contents of s
+                    end repeat
+                  end repeat
+                end repeat
+              end tell
+              return "none"
+            end run
+            """
+        }
+        return """
+        on run argv
+          set theTTY to item 1 of argv
+          tell application "Terminal"
+            repeat with w in windows
+              repeat with t in tabs of w
+                if tty of t is theTTY then return contents of t
+              end repeat
+            end repeat
+          end tell
+          return "none"
+        end run
+        """
+    }
+
+    /// Presses one key in the tab on a tty, without a Return: iTerm2 writes it to the session;
+    /// Terminal.app (whose `do script` always adds Return) fronts the tab and types it through System Events.
+    static func keyScript(app: App) -> String {
+        if app == iTerm {
+            return """
+            on run argv
+              set theTTY to item 1 of argv
+              set k to item 2 of argv
+              if k is "esc" then set k to (ASCII character 27)
+              tell application "iTerm2"
+                repeat with w in windows
+                  repeat with t in tabs of w
+                    repeat with s in sessions of t
+                      if tty of s is theTTY then
+                        tell s to write text k newline NO
+                        return "ok"
+                      end if
+                    end repeat
+                  end repeat
+                end repeat
+              end tell
+              return "none"
+            end run
+            """
+        }
+        return """
+        on run argv
+          set theTTY to item 1 of argv
+          set k to item 2 of argv
+          tell application "Terminal"
+            repeat with w in windows
+              repeat with t in tabs of w
+                if tty of t is theTTY then
+                  set selected tab of w to t
+                  set index of w to 1
+                  activate
+                  delay 0.3
+                  tell application "System Events"
+                    if k is "esc" then
+                      key code 53
+                    else
+                      keystroke k
+                    end if
+                  end tell
+                  return "ok"
+                end if
+              end repeat
+            end repeat
+          end tell
+          return "none"
+        end run
+        """
+    }
+
+    /// The key that gives a decision on a terminal permission prompt: row 1 is always "Yes", Esc is
+    /// always "No". Row 2 is only sometimes "don't ask again", so "always" needs the prompt hook.
+    /// Questions: the chosen option's row; only one single-choice question can be answered by key.
+    public static func key(for decision: PromptDecision, prompt: PendingPrompt, answers: [String: String]?) -> PromptKey? {
+        if decision == .deny { return .escape }
+        switch prompt.kind {
+        case .permission: return decision == .allowAlways ? nil : .option(1)
+        case .question:
+            guard !prompt.isPlan, let qs = prompt.questions, qs.count == 1, let q = qs.first, !q.multiSelect,
+                  let label = answers?[q.question], let i = q.options.firstIndex(where: { $0.label == label }) else { return nil }
+            return .option(i + 1)
+        }
+    }
+
+    private func deliver(_ body: String, bracketed: Bool, tmuxKey: String = "Escape",
+                         session: SessionInfo, dataDir: URL) -> Result<String, RetryError> {
         guard let e = Self.entry(for: session, in: dataDir) else {
             return .failure(RetryError(message: "That terminal chat isn't running any more. Try again", permanent: false))
         }
@@ -51,7 +211,7 @@ public struct TerminalInjector: Sendable {
             return .failure(RetryError(message: "Couldn't find that chat's terminal", permanent: true))
         }
         if let pane = tmuxPane(tty: tty) {
-            return bracketed ? paste(tmux: pane, body) : key(tmux: pane, "Escape")
+            return bracketed ? paste(tmux: pane, body) : key(tmux: pane, tmuxKey)
         }
         for app in [Self.iTerm, Self.terminalApp] where appRunning(app.process) {
             switch type(app: app, tty: tty, body, bracketed: bracketed) {
@@ -87,10 +247,11 @@ public struct TerminalInjector: Sendable {
         return nil
     }
 
-    private func key(tmux pane: String, _ name: String) -> Result<String, RetryError> {
+    func key(tmux pane: String, _ name: String) -> Result<String, RetryError> {
         guard let tmux = tmuxPath else { return .failure(RetryError(message: Self.unsupportedMessage, permanent: true)) }
         let r = exec(tmux, ["send-keys", "-t", pane, name])
-        return r.status == 0 ? .success("Interrupted in tmux") : .failure(RetryError(message: "tmux refused: \(r.out)"))
+        return r.status == 0 ? .success(name == "Escape" ? "Pressed Esc in tmux" : "Pressed \(name) in tmux")
+                             : .failure(RetryError(message: "tmux refused: \(r.out)"))
     }
 
     private func paste(tmux pane: String, _ body: String) -> Result<String, RetryError> {

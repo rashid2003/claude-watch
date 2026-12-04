@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import WatchProtocol
 
 /// Serialises everything that drives a desktop window (retries, remote actions): two at once would
 /// type into the wrong place.
@@ -39,6 +40,67 @@ public enum DesktopActions {
                 return .success("Pressed “\(buttons[i].title)”")
             }
         }
+    }
+
+    /// Answers an `AskUserQuestion` in the chat's window: presses each chosen option's button (several
+    /// for a multi-choice question), then the submit button if the window shows one.
+    public static func answerQuestions(_ answers: [String: String], questions: [PromptQuestion],
+                                       session: SessionInfo, profile: Profile) -> Result<String, RetryError> {
+        let picks = questionPicks(answers, questions: questions)
+        guard !picks.isEmpty else {
+            return .failure(RetryError(message: "Typed answers can't be given in the \(profile.name) window. Pick one of the options", permanent: true))
+        }
+        return UILock.run {
+            withChat(session, profile) { _, win in
+                // Every pick must be on screen before anything is pressed: no half-answered questions.
+                let all = buttons(in: win)
+                var targets: [Button] = []
+                for label in picks {
+                    let hits = all.filter { optionMatches($0.title, label: label) }
+                    guard hits.count == 1, let b = hits.first else {
+                        return .failure(RetryError(message: hits.isEmpty ? "Couldn't find “\(label)” in the \(profile.name) window"
+                                                                         : "“\(label)” matches more than one button. Answer it on the Mac",
+                                                   permanent: true))
+                    }
+                    targets.append(b)
+                }
+                var pressed: [String] = []
+                for b in targets {
+                    guard AXUIElementPerformAction(b.el, kAXPressAction as CFString) == .success else {
+                        return .failure(RetryError(message: "Couldn't press “\(b.title)”"))
+                    }
+                    pressed.append(b.title)
+                    usleep(250_000)
+                }
+                if let submit = buttons(in: win).first(where: { isSubmit($0.title) }) {
+                    _ = AXUIElementPerformAction(submit.el, kAXPressAction as CFString)
+                }
+                return .success("Picked " + pressed.map { "“\($0)”" }.joined(separator: ", "))
+            }
+        }
+    }
+
+    /// The option labels to press, in question order; empty if an answer isn't one of the options.
+    static func questionPicks(_ answers: [String: String], questions: [PromptQuestion]) -> [String] {
+        var out: [String] = []
+        for q in questions {
+            guard let a = answers[q.question] else { continue }
+            let labels = q.multiSelect ? a.components(separatedBy: ", ") : [a]
+            for l in labels {
+                guard q.options.contains(where: { $0.label == l }) else { return [] }
+                out.append(l)
+            }
+        }
+        return out
+    }
+
+    static func optionMatches(_ title: String, label: String) -> Bool {
+        let t = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), l = label.lowercased()
+        return t == l || t.hasPrefix(l + "\n") || t.hasPrefix(l + " ") || t.hasPrefix(l + ",") || t.hasPrefix(l + ".")
+    }
+
+    static func isSubmit(_ title: String) -> Bool {
+        ["submit", "submit answers"].contains(title.lowercased().trimmingCharacters(in: .whitespaces))
     }
 
     /// Interrupts a running turn: presses a Stop button if there is one, otherwise sends Esc.
@@ -203,7 +265,7 @@ public enum DesktopActions {
                 return ["allow", "allow once", "allow this time", "yes", "approve", "accept", "run", "run once"].contains(t)
                     || t.hasPrefix("allow ") || t.hasPrefix("yes,") || t.hasPrefix("yes ")
             case .deny:
-                return ["deny", "no", "reject", "decline", "don't allow"].contains(t)
+                return ["deny", "no", "reject", "decline", "don't allow", "keep planning", "skip"].contains(t)
                     || t.hasPrefix("deny ") || t.hasPrefix("no,") || t.hasPrefix("no ") || t.hasPrefix("don't allow")
             }
         }

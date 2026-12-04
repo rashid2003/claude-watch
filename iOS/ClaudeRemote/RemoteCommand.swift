@@ -38,10 +38,11 @@ struct RemoteCommand: Sendable {
         return .init("/v1/replies/\(seg(id))/send-now", b, requestId: b.requestId, key: Keys.queued(id), label: "Send now")
     }
 
-    static func answer(chatId: String, promptId: String, decision: PromptDecision) -> RemoteCommand {
-        let b = PromptAnswerBody(promptId: promptId, decision: decision)
+    static func answer(chatId: String, promptId: String, decision: PromptDecision,
+                       answers: [String: String]? = nil) -> RemoteCommand {
+        let b = PromptAnswerBody(promptId: promptId, decision: decision, answers: answers)
         return .init("/v1/chats/\(seg(chatId))/prompt", b, requestId: b.requestId, key: Keys.prompt(promptId),
-                     label: decision == .deny ? "Deny" : decision == .allowAlways ? "Always allow" : "Allow")
+                     label: answers != nil ? "Answer" : decision == .deny ? "Deny" : decision == .allowAlways ? "Always allow" : "Allow")
     }
 
     static func stop(chatId: String) -> RemoteCommand {

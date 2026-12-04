@@ -213,7 +213,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         guard !extra.isEmpty else { return m }
         // A terminal prompt the phone can answer (through the hook) replaces its view-only copy.
         let answerable = Set(extra.map(\.chatId))
-        m.prompts.removeAll { $0.viewOnly == true && answerable.contains($0.chatId) }
+        m.prompts.removeAll { $0.source != .headless && answerable.contains($0.chatId) }
         m.prompts += extra
         let waiting = Set(extra.map(\.chatId))
         for a in m.accounts.indices {
@@ -388,9 +388,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .reply(let id, _):
             guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
             if s.info.openInTerminal == true, s.activity == .waiting { return (409, TerminalInjector.waitingMessage) }
-        case .answer(_, let pid, _):
+        case .answer(_, let pid, _, _):
             guard let p = snapshot()?.prompts.first(where: { $0.id == pid }) else { return (409, "That prompt is no longer pending") }
-            if p.viewOnly == true { return (409, Self.answerInTerminal) }
+            if !p.isAnswerable { return (409, p.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal) }
         case .sendNow(let rid):
             guard replies.all.contains(where: { $0.id == rid }) else { return (404, "That message was already sent") }
         case .stop(let id):
@@ -422,7 +422,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     func perform(_ command: BridgeCommand, device: Device, done: @escaping (JobStatus, String?) -> Void) {
         switch command {
-        case .reply(let id, _), .answer(let id, _, _), .stop(let id): lock.withLock { touched[id] = Date() }
+        case .reply(let id, _), .answer(let id, _, _, _), .stop(let id): lock.withLock { touched[id] = Date() }
         default: break
         }
         if case .reply(let id, _) = command, drafts.clear(chatId: id) { draftsChanged() }   // the draft was sent
@@ -521,15 +521,36 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             republish()
             return (.done, nil)
 
-        case .answer(let chatId, let promptId, let decision):
+        case .answer(let chatId, let promptId, let decision, let answers):
             guard let prompt = snapshot()?.prompts.first(where: { $0.id == promptId }) else { return (.failed, "Prompt no longer pending") }
             if prompt.source == .headless {
-                return broker.answer(id: promptId, allow: decision != .deny) ? (.done, nil) : (.failed, "Prompt no longer pending")
+                switch broker.answer(id: promptId, decision: decision, answers: answers) {
+                case .success: return (.done, nil)
+                case .failure(let e): return (.failed, e.message)
+                }
             }
-            guard prompt.kind == .permission else { return (.failed, "Answer this question on the Mac") }
+            guard prompt.isAnswerable else {
+                return (.failed, prompt.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal)
+            }
             guard let s = session(chatId), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
-            if prompt.viewOnly == true || s.info.isTerminalChat { return (.failed, Self.answerInTerminal) }
-            let r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
+            if prompt.kind == .question, !prompt.isPlan, decision != .deny, answers?.isEmpty != false {
+                return (.failed, "Pick an answer first")
+            }
+            let r: Result<String, RetryError>
+            if s.info.isTerminalChat {
+                // A live terminal: press the key you would press there.
+                guard s.info.openInTerminal == true,
+                      let key = TerminalInjector.key(for: decision, prompt: prompt, answers: answers) else {
+                    return (.failed, decision == .allowAlways
+                            ? "“Always” works in a terminal once the prompt hook is on (Session Watch → Settings)"
+                            : Self.answerInTerminal)
+                }
+                r = TerminalInjector().press(key, session: s.info, dataDir: p.dataDir)
+            } else if prompt.kind == .question, !prompt.isPlan, decision != .deny, let answers, let qs = prompt.questions {
+                r = DesktopActions.answerQuestions(answers, questions: qs, session: s.info, profile: p)
+            } else {
+                r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
+            }
             guard case .success = r else { return result(r) }
             // Pressed: confirm the prompt went away.
             for _ in 0..<10 {
@@ -538,7 +559,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 usleep(300_000)
                 if snapshot()?.prompts.contains(where: { $0.id == promptId }) != true { return (.done, nil) }
             }
-            return (.failed, "Pressed the button, but the prompt is still showing on the Mac")
+            return (.failed, s.info.isTerminalChat ? "Pressed the key, but the prompt is still showing in the terminal"
+                                                   : "Pressed the button, but the prompt is still showing on the Mac")
 
         case .stop(let id):
             if runner.stop(sessionId: id) { return (.done, "Stopped the background run") }

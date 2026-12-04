@@ -30,6 +30,8 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     @Published var chatsProfile: String?     // account picked when opening the All chats window
     @Published var bridgeTick = 0             // bumps when paired devices / pairing change
     @Published var section: MainSection? = .overview
+    /// A chat to scroll to and highlight in the chat list (a click set to open in Session Watch).
+    @Published var focusChatId: String?
     /// Mirror of config.json; edit it with `updateConfig` so the file and the Monitor follow.
     @Published private(set) var config = Config() {
         didSet { if config.showInDock != oldValue.showInDock { applyActivationPolicy() } }
@@ -187,7 +189,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
                                 withCompletionHandler done: @escaping () -> Void) {
         let info = r.notification.request.content.userInfo
         if let sid = info["session"] as? String, let pid = info["profile"] as? String {
-            open(sessionId: sid, profileId: pid)
+            DispatchQueue.main.async { BuddyOpen.open(sessionId: sid, profileId: pid, model: self) }
         }
         done()
     }
@@ -252,6 +254,13 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(MainWindow.id) == true && $0.canBecomeMain }
+    }
+
+    /// Shows one chat in Session Watch's own window: the chat list, scrolled to it and highlighted.
+    func reveal(chatId: String) {
+        focusChatId = nil
+        showMain(.chats)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.focusChatId = chatId }
     }
 
     /// Opens (or fronts) the main window, optionally on a section. Works in `.accessory` mode too.
@@ -811,6 +820,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The bundled CLI (prompt tool, headless replies) must use the same data folder as this build.
         if Paths.isSideBySide { setenv("CLAUDE_WATCH_DATA_FOLDER", Paths.dataFolder, 1) }
         LoginItem.registerOnFirstLaunch()
+        // Terminal prompts answerable from the phone out of the box (the hook does nothing when no phone is paired).
+        if model.config.bridgeEnabled { DispatchQueue.global(qos: .utility).async { TerminalHookItem.applyDefault() } }
         Task { @MainActor in BuddyController.shared.start(self.model) }
         // SwiftUI opens the main window as the first scene; make sure it's in front, also as an accessory app.
         DispatchQueue.main.async { self.model.showMain() }

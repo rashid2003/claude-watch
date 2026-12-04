@@ -67,11 +67,42 @@ public enum OlderCursor: Hashable, Sendable {
 
 public enum PromptDecision: String, Codable, Sendable, CaseIterable { case allow, deny, allowAlways }
 
+/// One of the questions an `AskUserQuestion` prompt asks, with the options Claude offers.
+public struct PromptQuestion: Codable, Hashable, Sendable {
+    public struct Option: Codable, Hashable, Sendable {
+        public var label: String
+        public var description: String?
+        public init(label: String, description: String? = nil) { self.label = label; self.description = description }
+    }
+    public var question: String
+    public var header: String?
+    public var options: [Option]
+    public var multiSelect: Bool
+
+    public init(question: String, header: String? = nil, options: [Option], multiSelect: Bool = false) {
+        self.question = question; self.header = header; self.options = options; self.multiSelect = multiSelect
+    }
+
+    /// The questions of an `AskUserQuestion` tool input (`{"questions":[{question, header, options, multiSelect}]}`).
+    public static func parse(_ input: [String: Any]) -> [PromptQuestion]? {
+        guard let raw = input["questions"] as? [[String: Any]] else { return nil }
+        let qs = raw.compactMap { q -> PromptQuestion? in
+            guard let text = q["question"] as? String else { return nil }
+            let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { o -> Option? in
+                (o["label"] as? String).map { Option(label: $0, description: o["description"] as? String) }
+            }
+            return PromptQuestion(question: text, header: q["header"] as? String, options: opts,
+                                  multiSelect: q["multiSelect"] as? Bool ?? false)
+        }
+        return qs.isEmpty ? nil : qs
+    }
+}
+
 public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     public enum Source: String, Codable, Sendable { case desktop, headless }
     public enum Kind: String, Codable, Sendable {
         case permission   // a tool waiting for Allow / Deny
-        case question     // AskUserQuestion / ExitPlanMode: answer it on the Mac
+        case question     // AskUserQuestion (pick options) / ExitPlanMode (approve the plan or keep planning)
     }
     public var id: String
     public var chatId: String
@@ -84,17 +115,26 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     public var kind: Kind
     public var at: Date
     public var canAllowAlways: Bool
-    /// Shown for information only: it can't be answered from the phone (a terminal chat's prompt
-    /// without the prompt hook). Nil from older Macs.
+    /// Shown for information only: it can't be answered from the phone. Permissions: nil (older
+    /// Macs) means answerable. Questions: only `false` means answerable (older Macs never set it, and
+    /// they could only answer questions on the Mac).
     public var viewOnly: Bool? = nil
+    /// An `AskUserQuestion` prompt's questions and options. Nil for other prompts and from older Macs.
+    public var questions: [PromptQuestion]? = nil
 
     public init(id: String, chatId: String, profileId: String, chatTitle: String, toolName: String,
                 summary: String, detail: String? = nil, source: Source, kind: Kind = .permission,
-                at: Date, canAllowAlways: Bool = false, viewOnly: Bool? = nil) {
+                at: Date, canAllowAlways: Bool = false, viewOnly: Bool? = nil, questions: [PromptQuestion]? = nil) {
         self.id = id; self.chatId = chatId; self.profileId = profileId; self.chatTitle = chatTitle
         self.toolName = toolName; self.summary = summary; self.detail = detail; self.source = source
         self.kind = kind; self.at = at; self.canAllowAlways = canAllowAlways; self.viewOnly = viewOnly
+        self.questions = questions
     }
+
+    /// Whether the phone can answer it.
+    public var isAnswerable: Bool { kind == .permission ? viewOnly != true : viewOnly == false }
+    /// An `ExitPlanMode` prompt: allow approves the plan, deny keeps Claude planning.
+    public var isPlan: Bool { toolName == "ExitPlanMode" }
 }
 
 /// A push's `aps.category`: picks the action buttons the phone shows on the notification.
@@ -110,7 +150,7 @@ public enum PushCategory {
 
     public static var prompts: [String] { [prompt, promptAlways, promptShell, promptShellAlways] }
 
-    /// Questions and view-only prompts are answered on the Mac, so they get the plain chat actions.
+    /// Questions and view-only prompts open the app, so they get the plain chat actions.
     public static func of(_ p: PendingPrompt) -> String {
         guard p.kind == .permission, p.viewOnly != true else { return chat }
         switch (p.toolName == "Bash", p.canAllowAlways) {
@@ -161,8 +201,12 @@ public struct PromptAnswerBody: Codable, Sendable {
     public var requestId: String
     public var promptId: String
     public var decision: PromptDecision
-    public init(requestId: String = UUID().uuidString, promptId: String, decision: PromptDecision) {
-        self.requestId = requestId; self.promptId = promptId; self.decision = decision
+    /// An `AskUserQuestion` answer (decision `allow`): question text → the chosen label, several
+    /// labels joined with ", ", or the user's own text. Older Macs ignore it.
+    public var answers: [String: String]?
+    public init(requestId: String = UUID().uuidString, promptId: String, decision: PromptDecision,
+                answers: [String: String]? = nil) {
+        self.requestId = requestId; self.promptId = promptId; self.decision = decision; self.answers = answers
     }
 }
 

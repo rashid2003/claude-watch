@@ -3,7 +3,7 @@
 The aim is for the phone to feel like the Claude app itself. You see what every chat is doing, answer it from anywhere, and never lose what you typed.
 
 Status: ✅ shipped · 🧪 on `next`, being tested in Session Watch Next · 🚧 in progress · 📋 planned.
-Last updated: 2026-10-09.
+Last updated: 2026-12-05.
 
 ## How work lands
 
@@ -22,6 +22,29 @@ Last updated: 2026-10-09.
 | ✅ | Faster chat loading | Mac `TranscriptCache`; phone `MessageCache` (300 messages × 40 chats) and preloads the 6 most recent chats |
 | ✅ | Fold tool calls | Two or more in a row fold into one row. Menu: hide tool calls / collapse all |
 | ✅ | Recover from a dead relay listener; no reconnect storms | Phone build 202610080636. Pull to refresh only skips the backoff wait |
+
+## 🚧 Mac 0.5.0 + iPhone — answer everywhere (`feat/answer-everywhere`, in TestFlight testing)
+
+| | Item | Notes |
+|---|---|---|
+| 🚧 | Terminal prompts answerable from the phone | Prompt hook on by default in every `~/.claude*`; chats started before it get the key pressed in Terminal / iTerm2 / tmux (`1`, option digit, Esc). Verified live on Claude Code 2.1.337 |
+| 🚧 | Questions and plans from the phone | `AskUserQuestion` options / multi / typed answer, `ExitPlanMode` approve / keep planning; "always" uses Claude Code's own suggestions |
+| 🚧 | Buddy: everything that needs action | Right-click + menu bar list with Open / Ignore / Ignore all; × on the bubble; ignored chats return when they change |
+| 🚧 | Where a click opens | Terminal chats → terminal tab or Session Watch; Claude app chats → window or Session Watch. Mac notifications follow it |
+
+## 📋 Next, in order (detail: [plans/2026-12-05-asks-backlog.md](plans/2026-12-05-asks-backlog.md))
+
+| # | Phase | Contents |
+|---|---|---|
+| 1 | Daily-use fixes | Usage "no data" bug · accounts sorted by activity (idle/not running last) · remove / re-add accounts · limit-hit actions + hide composer when typing can't work · Mac app lightweight budget |
+| 2 | Updates + announcements | Remote manifest: forced update (min version), soft update banner, in-app announcement pages · Mac self-updater (appcast) · anonymous usage counts |
+| 3 | New chat | Account picker, terminal/desktop accounts per mode · pre-flight check · open a terminal and type commands |
+| 4 | Lock screen | Live Activity with the needs-action list and Approve / Deny / answer buttons · push for every needs-action chat (APNs key on the Mac) |
+| 5 | Many Macs, many devices | Phone, Watch and every Mac manage every paired Mac and account; local tunnel or our relay |
+| 6 | Apple Watch app | Needs-you list, answer, limits, complication |
+| 7 | SaaS dashboard | Downloads, actives, versions, relay vs local traffic, licences, revenue |
+| 8 | Launch | Landing, onboarding, subscription, policies (with a lawyer), App Store, Product Hunt; Google Play only if an Android app is built |
+| 9 | All agents | Codex, Gemini CLI, Cursor, Aider… |
 
 ## On `next` (testing in Session Watch Next)
 

@@ -79,9 +79,9 @@ struct SessionRowView: View {
     private func detail(prompt: PendingPrompt?) -> (String, Color)? {
         if let prompt {
             if prompt.viewOnly == true { return ("◆ \(prompt.toolName): \(prompt.summary) · answer in terminal", Theme.clay) }
-            return prompt.kind == .permission
-                ? ("◆ \(prompt.toolName): \(prompt.summary)", Theme.clay)
-                : ("◆ question · answer on mac", Theme.clay)
+            if prompt.kind == .permission { return ("◆ \(prompt.toolName): \(prompt.summary)", Theme.clay) }
+            if !prompt.isAnswerable { return ("◆ question · answer on mac", Theme.clay) }
+            return (prompt.isPlan ? "◆ plan ready · approve or keep planning" : "◆ asks: \(prompt.summary)", Theme.clay)
         }
         if session.isWorking, let line = session.work?.line {
             return ("↳ " + line, .secondary)

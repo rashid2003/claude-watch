@@ -114,37 +114,80 @@ final class BuddyMenuBar: NSObject, NSMenuDelegate {
         head.isEnabled = false
         menu.addItem(head)
         let s = ctl.state
-        for (title, chats) in [("Needs you", s.needsYou), ("Errors", s.errors), ("Working", s.working)] where !chats.isEmpty {
+        for (title, chats) in [("Needs you", s.needsYou), ("Errors", s.errors)] where !chats.isEmpty {
             menu.addItem(.separator())
-            let h = NSMenuItem(title: title, action: nil, keyEquivalent: ""); h.isEnabled = false
-            menu.addItem(h)
-            for c in chats.prefix(8) { menu.addItem(chatItem(c)) }
+            menu.addItem(header(title))
+            for c in chats { menu.addItem(actionItem(c)) }
+        }
+        if !s.needsAction.isEmpty {
+            menu.addItem(item(s.needsAction.count == 1 ? "Ignore it" : "Ignore all \(s.needsAction.count)", #selector(ignoreAll)))
+        }
+        if !s.working.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(header("Working"))
+            for c in s.working.prefix(8) { menu.addItem(chatItem(c)) }
         }
         let idle = s.recent.filter { $0.kind == .idle }.prefix(5)
         if !idle.isEmpty {
             menu.addItem(.separator())
-            let h = NSMenuItem(title: "Recent", action: nil, keyEquivalent: ""); h.isEnabled = false
-            menu.addItem(h)
+            menu.addItem(header("Recent"))
             for c in idle { menu.addItem(chatItem(c)) }
         }
+        if !s.ignored.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(item("Stop ignoring \(s.ignored.count) chat\(s.ignored.count == 1 ? "" : "s")", #selector(unignore)))
+        }
         menu.addItem(.separator())
-        let app = NSMenuItem(title: "Open Session Watch", action: #selector(openApp), keyEquivalent: "")
-        app.target = self
-        menu.addItem(app)
+        menu.addItem(item("Open Session Watch", #selector(openApp)))
+    }
+
+    private func header(_ title: String) -> NSMenuItem {
+        let h = NSMenuItem(title: title, action: nil, keyEquivalent: ""); h.isEnabled = false
+        return h
+    }
+
+    private func item(_ title: String, _ action: Selector, _ chatId: String? = nil) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        i.target = self
+        i.representedObject = chatId
+        return i
     }
 
     private func chatItem(_ c: BuddyChat) -> NSMenuItem {
-        let i = NSMenuItem(title: "\(c.title) — \(c.reason)", action: #selector(openChat(_:)), keyEquivalent: "")
-        i.target = self
-        i.representedObject = c.id
+        let i = item("\(c.title) — \(c.reason)", #selector(openChat(_:)), c.id)
         i.indentationLevel = 1
         return i
     }
 
+    /// A chat that needs you: click opens it; its submenu also opens it elsewhere or ignores it.
+    private func actionItem(_ c: BuddyChat) -> NSMenuItem {
+        let i = chatItem(c)
+        let sub = NSMenu()
+        sub.addItem(item("Open", #selector(openChat(_:)), c.id))
+        sub.addItem(item(ctl.elsewhereTitle(c), #selector(openElsewhere(_:)), c.id))
+        sub.addItem(.separator())
+        sub.addItem(item("Ignore until it changes", #selector(ignoreChat(_:)), c.id))
+        i.submenu = sub
+        return i
+    }
+
     @objc private func openChat(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, let c = ctl.state.recent.first(where: { $0.id == id }) else { return }
+        guard let id = sender.representedObject as? String, let c = ctl.chat(id: id) else { return }
         ctl.open(c)
     }
+
+    @objc private func openElsewhere(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let c = ctl.chat(id: id) else { return }
+        ctl.openElsewhere(c)
+    }
+
+    @objc private func ignoreChat(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let c = ctl.chat(id: id) else { return }
+        ctl.ignore([c])
+    }
+
+    @objc private func ignoreAll() { ctl.ignore(ctl.state.needsAction) }
+    @objc private func unignore() { ctl.prefs.unignoreAll() }
 
     @objc private func openApp() { ctl.showApp() }
 }

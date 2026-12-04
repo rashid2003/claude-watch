@@ -10,7 +10,11 @@ public enum PromptTool {
     public struct Answer: Equatable {
         public var allow: Bool
         public var message: String?
-        public init(allow: Bool, message: String?) { self.allow = allow; self.message = message }
+        /// The tool's input as the phone answered it (a question's answers); nil keeps it as it was.
+        public var updatedInput: NSDictionary?
+        public init(allow: Bool, message: String?, updatedInput: NSDictionary? = nil) {
+            self.allow = allow; self.message = message; self.updatedInput = updatedInput
+        }
     }
     public typealias Ask = (_ toolName: String, _ input: [String: Any], _ toolUseId: String?) -> Answer
 
@@ -37,7 +41,7 @@ public enum PromptTool {
             let args = ((req["params"] as? [String: Any])?["arguments"] as? [String: Any]) ?? [:]
             let input = args["input"] as? [String: Any] ?? [:]
             let a = ask(args["tool_name"] as? String ?? "tool", input, args["tool_use_id"] as? String)
-            let decision: [String: Any] = a.allow ? ["behavior": "allow", "updatedInput": input]
+            let decision: [String: Any] = a.allow ? ["behavior": "allow", "updatedInput": a.updatedInput ?? input as NSDictionary]
                                                   : ["behavior": "deny", "message": a.message ?? "Denied from the phone"]
             let text = (try? JSONSerialization.data(withJSONObject: decision)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return reply(["content": [["type": "text", "text": text]]])
@@ -63,20 +67,21 @@ public enum PromptTool {
     }
 
     public static func ask(socketPath: String, sessionId: String, tool: String, input: [String: Any], toolUseId: String?) -> Answer {
-        let fields = input.compactMapValues { $0 as? String }
         let info = SessionInfo(id: sessionId, cliSessionId: nil, priorCliSessionIds: [], profileId: "", accountUuid: "",
                                title: "", cwd: "", model: nil, permissionMode: nil, lastActivityAt: Date(),
                                isArchived: false, desktopError: nil, desktopErrorAt: nil, hasPendingPermission: true)
         let p = PromptDetector.prompt(for: info, tool: OpenToolUse(id: toolUseId ?? UUID().uuidString, name: tool,
-                                                                    fields: fields, at: Date()), source: .headless)
-        let req: [String: Any] = ["sessionId": sessionId, "toolName": tool, "toolUseId": toolUseId ?? "",
+                                                                    input: input, at: Date()), source: .headless)
+        var req: [String: Any] = ["sessionId": sessionId, "toolName": tool, "toolUseId": toolUseId ?? "",
                                   "summary": p.summary, "detail": p.detail ?? ""]
+        if tool == "AskUserQuestion" || tool == "ExitPlanMode" { req["input"] = input }
         guard let body = try? JSONSerialization.data(withJSONObject: req) else { return Answer(allow: false, message: "bad request") }
         guard let line = UnixSocket.request(path: socketPath, line: body, timeout: 600) else {
             return Answer(allow: false, message: "Couldn't reach ClaudeWatch to ask for approval")
         }
         let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
-        return Answer(allow: obj?["decision"] as? String == "allow", message: obj?["message"] as? String)
+        return Answer(allow: obj?["decision"] as? String == "allow", message: obj?["message"] as? String,
+                      updatedInput: (obj?["updatedInput"] as? [String: Any]).map { NSDictionary(dictionary: $0) })
     }
 }
 
