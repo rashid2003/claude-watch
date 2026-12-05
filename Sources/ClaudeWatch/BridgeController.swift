@@ -240,7 +240,22 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         m.drafts = drafts.all
         m.scheduled = schedule.all
         m.newChat = newChatSupport()
+        // One identity per prompt: once the phone answered a hook/headless prompt, the transcript's copy of the same
+        // tool call stays hidden until the transcript moves on (it used to come back with fresh buttons for up to a
+        // poll: "the question again").
+        let before = m.prompts
+        m.prompts = broker.removingAnswered(before)
         let extra = broker.prompts
+        // A chat whose only prompt was hidden that way reads "working" (Claude goes on), not "waiting".
+        if m.prompts.count != before.count {
+            let hidden = Set(before.map(\.chatId)).subtracting(m.prompts.map(\.chatId)).subtracting(extra.map(\.chatId))
+            for a in m.accounts.indices {
+                for i in m.accounts[a].sessions.indices
+                where hidden.contains(m.accounts[a].sessions[i].id) && m.accounts[a].sessions[i].activity == .waiting {
+                    m.accounts[a].sessions[i].activity = .working
+                }
+            }
+        }
         guard !extra.isEmpty else { return m }
         // A terminal prompt the phone can answer (through the hook) replaces its view-only copy.
         let answerable = Set(extra.map(\.chatId))
