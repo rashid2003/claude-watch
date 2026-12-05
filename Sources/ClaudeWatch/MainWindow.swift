@@ -151,6 +151,7 @@ struct OverviewView: View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    UpdateNotices()
                     if let s = model.snapshot {
                         content(s, now: ctx.date)
                     } else {

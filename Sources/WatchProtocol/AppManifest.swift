@@ -172,6 +172,9 @@ public struct Announcement: Codable, Sendable, Equatable, Identifiable {
         return []
     }
 
+    /// True when the page has more than the summary (blocks or a body).
+    public var hasOwnContent: Bool { !(blocks ?? []).isEmpty || !(body ?? "").isEmpty }
+
     public func isFor(_ p: AppPlatform) -> Bool {
         guard let platforms, !platforms.isEmpty else { return true }
         return platforms.contains { $0.lowercased() == p.rawValue }
