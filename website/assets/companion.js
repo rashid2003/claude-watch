@@ -146,6 +146,7 @@
     store(HIDE_KEY, "1");
     hideNote();
     clearTimeout(st.noteTimer);
+    stopMotion();
     seatInstant();
   });
 
@@ -218,9 +219,10 @@
     requestAnimationFrame(tick);
   }
 
-  /* ---------- seat: filled in by Task 8 ---------- */
+  /* ---------- seat: straight in ---------- */
   function seatInstant() {
     st.mode = "seated";
+    st.drag = null;
     layer.classList.remove("on");
     pet.style.transform = "";
     mySeat.host.appendChild(pet);
@@ -249,16 +251,194 @@
   function start() {
     requestAnimationFrame(tick);            // always: tick idles while disabled, and widening later needs it
     st.homeX = vw() - petSize() - 40;
-    if (!enabled()) { seatInstant(); return; }
+    st.ratio = seatsRatio();
+    /* Disabled, or a load already part-way down with the seats in view: it is simply home. */
+    if (!enabled() || st.ratio >= 0.5) { seatInstant(); return; }
     mySeat.el.classList.add("is-away");
     place(st.homeX);
     layer.classList.add("on");
     scheduleNote(5000);
+    /* A #fragment smooth-scrolls the page just after load: crossfade, never a walk. */
+    if (location.hash) jumpStarted();
+    decide();
   }
-  start();
 
-  /* Exposed for Task 8 (same file) */
-  window.__swCompanion = { st: st, layer: layer, pet: pet, petHost: petHost, mySeat: mySeat, place: place,
-    setMood: setMood, face: face, hideNote: hideNote, scheduleNote: scheduleNote, seatInstant: seatInstant,
-    wave: wave, enabled: enabled, petSize: petSize, BOTTOM: BOTTOM, reduced: reduced, wide: wide };
+  /* ---------- seat: arrive and leave ---------- */
+  var gen = 0;                       // bumped to cancel whatever walk, hop or crossfade is in flight
+  function stopMotion() {
+    gen++;
+    layer.classList.remove("fade");
+    pet.style.transition = ""; pet.style.opacity = "";
+  }
+
+  function animate(ms, step, done) {
+    var g = gen, t0 = performance.now();
+    (function f(now) {
+      if (g !== gen) return;
+      var p = Math.min(1, Math.max(0, (now - t0) / ms));   // rAF time can be a little before t0
+      step(p);
+      if (p < 1) requestAnimationFrame(f); else done();
+    })(t0);
+  }
+  function ease(p) { return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+
+  /* How much of the seats row is in view (what the observer reports, but available synchronously). */
+  function seatsRatio() {
+    var r = seatsEl.getBoundingClientRect();
+    return r.height ? Math.max(0, Math.min(r.bottom, vh()) - Math.max(r.top, 0)) / r.height : 0;
+  }
+
+  /* Where the layer must be, and how much the 96px pet must scale, to fill the 150px seat exactly. */
+  function seatTarget() {
+    var r = mySeat.spot.getBoundingClientRect(), w = petSize();
+    return { x: r.left + r.width / 2 - w / 2, y: r.bottom - (vh() - BOTTOM), scale: r.width / w };
+  }
+
+  /* Show the layer at once: the pet is already visible when it steps out of its seat. */
+  function showLayerNow() {
+    layer.style.transition = "none";
+    layer.classList.add("on");
+    void layer.offsetWidth;
+    layer.style.transition = "";
+  }
+
+  function crossfade(fn) {
+    var g = gen;
+    st.mode = "walking";
+    layer.classList.add("fade");
+    pet.style.transition = "opacity .2s"; pet.style.opacity = "0";
+    setTimeout(function () {
+      if (g !== gen) return;
+      fn();
+      getComputedStyle(pet).opacity;   // the pet just changed parent: settle opacity 0 there so the fade-in runs
+      requestAnimationFrame(function () {
+        if (g !== gen) return;
+        layer.classList.remove("fade");
+        pet.style.opacity = "";
+        setTimeout(function () { if (g === gen) pet.style.transition = ""; }, 250);
+      });
+    }, 200);
+  }
+
+  function seatIn() {
+    seatInstant();
+    mySeat.el.classList.add("say");
+    B.setPose(petHost, "sit");
+    setTimeout(function () { if (st.mode === "seated") wave(); }, 500);
+    setTimeout(function () { mySeat.el.classList.remove("say"); }, 1700);
+    decide();
+  }
+
+  function seatOut() {
+    st.mode = "out";
+    if (pet.parentNode !== layer) layer.insertBefore(pet, closeBtn);
+    mySeat.el.classList.add("is-away");
+    mySeat.el.classList.remove("say");
+    layer.classList.add("on");
+    st.homeX = C.clamp(st.homeX, minX(), maxX());
+    st.offset = 0; st.phase = 0;
+    place(st.homeX);
+    B.setPose(petHost, null);
+    setMood(document.hidden ? "sleeping" : "busy");
+    scheduleNote();
+    decide();
+  }
+
+  function walkHome() {
+    st.mode = "walking";
+    setMood("busy");
+    var x0 = st.x;
+    face(st.homeX < x0);
+    B.setPose(petHost, "walk");
+    animate(C.walkDuration(st.homeX - x0), function (p) { place(C.lerp(x0, st.homeX, ease(p))); }, seatOut);
+  }
+
+  function arrive() {
+    hideNote();
+    clearTimeout(st.noteTimer);
+    st.drag = null;
+    if (quick() || reduced.matches) { crossfade(seatIn); return; }
+    st.mode = "walking";
+    setMood("busy");
+    var from = st.x, tgt = seatTarget();
+    face(tgt.x < from);
+    B.setPose(petHost, "walk");
+    animate(C.walkDuration(tgt.x - from), function (p) {
+      place(C.lerp(from, seatTarget().x, ease(p)), 0, 1);
+    }, function () {
+      /* The visitor scrolled on while it walked: don't hop into a seat that is off screen. */
+      if (seatsRatio() < 0.15) { walkHome(); return; }
+      var x0 = st.x;
+      animate(520, function (p) {
+        var t = seatTarget();          // re-read every frame: the page may scroll mid-hop
+        place(C.lerp(x0, t.x, p), C.lerp(0, t.y, ease(p)) - Math.sin(Math.PI * p) * 46, C.lerp(1, t.scale, ease(p)));
+      }, seatIn);
+    });
+  }
+
+  function leave() {
+    var r = pet.getBoundingClientRect();
+    var offscreen = r.bottom < 0 || r.top > vh();
+    if (quick() || reduced.matches || offscreen) { crossfade(seatOut); return; }
+    st.mode = "walking";
+    var w = petSize(), sx = r.left + r.width / 2 - w / 2, sy = r.bottom - (vh() - BOTTOM), ss = r.width / w;
+    layer.insertBefore(pet, closeBtn);
+    place(sx, sy, ss);
+    showLayerNow();
+    mySeat.el.classList.add("is-away");
+    mySeat.el.classList.remove("say");
+    B.setPose(petHost, null);
+    animate(480, function (p) {
+      place(sx, C.lerp(sy, 0, ease(p)) - Math.sin(Math.PI * p) * 40, C.lerp(ss, 1, ease(p)));
+    }, walkHome);
+  }
+
+  function decide() {
+    if (!enabled() || st.mode === "walking") return;
+    var a = C.seatAction(st.mode, st.ratio);
+    if (a === "arrive") arrive(); else if (a === "leave") leave();
+  }
+
+  /* Scroll speed and anchor jumps decide walk vs crossfade. A speed only counts while it is fresh;
+     a jump (anchor or #fragment, smooth-scrolled by the page CSS) lasts until the scrolling settles. */
+  var lastY = window.scrollY, lastT = performance.now(), jumpTimer = 0;
+  function jumpStarted() {
+    st.jumped = true;
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(function () { st.jumped = false; }, 1200);   // in case it never scrolls
+  }
+  window.addEventListener("scroll", function () {
+    var now = performance.now();
+    st.velocity = Math.abs(window.scrollY - lastY) / Math.max(1, now - lastT);
+    lastY = window.scrollY; lastT = now;
+    if (st.jumped) { clearTimeout(jumpTimer); jumpTimer = setTimeout(function () { st.jumped = false; }, 250); }
+  }, { passive: true });
+  function quick() { return st.jumped || (performance.now() - lastT < 300 && C.isFastScroll(st.velocity)); }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest('a[href^="#"]')) jumpStarted();
+  });
+
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(function (es) {
+      es.forEach(function (e) { st.ratio = e.intersectionRatio; });
+      decide();
+    }, { threshold: [0, 0.15, 0.3, 0.5, 0.75, 1] }).observe(seatsEl);
+  }
+
+  /* Crossing 700px: phones get no companion. */
+  wide.addEventListener("change", function () {
+    if (!wide.matches) {
+      hideNote(); clearTimeout(st.noteTimer);
+      if (st.mode !== "seated") { stopMotion(); seatInstant(); }
+      return;
+    }
+    if (st.dismissed) return;
+    st.ratio = seatsRatio();
+    if (st.mode === "seated" && st.ratio < 0.15) seatOut();
+  });
+
+  /* Reduced motion switched off mid-visit: automatic bubbles come back. */
+  reduced.addEventListener("change", function () { if (st.mode === "out") scheduleNote(); });
+
+  start();
 })();
