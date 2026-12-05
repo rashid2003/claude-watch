@@ -14,7 +14,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { RelayMetrics, type Counter, type Counts } from "./metrics";
 import { appManifest } from "./app";
-import { offlineReason, parseAway, type Away } from "./presence";
+import { macGoneClose, offlineReason, parseAway, type Away, type Presence } from "./presence";
+import { frameSizeBucket } from "./sizes";
 import MANIFEST from "../app/manifest.json";
 
 export { RelayMetrics };
@@ -82,6 +83,7 @@ interface Attachment {
   attached?: boolean; // phone: the Mac's data socket has joined
   pending?: string[]; // phone: base64 frames sent before the Mac joined
   ended?: boolean;    // phone: counted in streams_closed
+  detailed?: boolean; // phone: understands the long offline reason (?presence=1)
 }
 
 /** One per Mac. Holds the Mac's control socket and pairs phone streams with Mac data sockets. */
@@ -138,7 +140,7 @@ export class MacRoom extends DurableObject<Env> {
     const sid = randomHex(8);
     const [client, server] = pair();
     this.ctx.acceptWebSocket(server, ["p", `p:${sid}`]);
-    server.serializeAttachment({ role: "p", sid, opened: now, attached: false, pending: [] } satisfies Attachment);
+    server.serializeAttachment({ role: "p", sid, opened: now, attached: false, pending: [], detailed } satisfies Attachment);
     ctrl.send(JSON.stringify({ t: "open", sid }));
     this.wakeAt(now + ATTACH_TIMEOUT_MS);
     return upgrade(client);
@@ -175,12 +177,15 @@ export class MacRoom extends DurableObject<Env> {
       // Pings are answered by the auto-response and never get here; the only other frame is the Mac's goodbye.
       const why = parseAway(msg);
       if (!why) return;
-      await this.ctx.storage.put("away", { why, at: Date.now() } satisfies Away);
-      return this.drop(ws, att, 1000, "away");
+      const away = { why, at: Date.now() } satisfies Away;
+      await this.ctx.storage.put("away", away);
+      this.drop(ws, att, 1000, "away");
+      return this.closeStreams({ away });
     }
     const peer = this.ctx.getWebSockets(`${att.role === "p" ? "m" : "p"}:${att.sid}`)[0];
     if (peer) {
       peer.send(msg);
+      if (att.role === "m") this.counts[frameSizeBucket(size)] = (this.counts[frameSizeBucket(size)] ?? 0) + 1;
       return this.relayed(att.role === "p" ? "bytes_phone_to_mac" : "bytes_mac_to_phone", size);
     }
     if (att.role === "m") return this.drop(ws, att, 1000, "phone gone");
@@ -207,11 +212,29 @@ export class MacRoom extends DurableObject<Env> {
     if (att.role === "ctrl") await this.macLeft(ws);
   }
 
-  /** The control socket closed: remember when, unless the Mac said why it left (or a newer socket took over). */
+  /**
+   * The control socket closed: remember when, unless the Mac said why it left (or a newer socket took over), and
+   * close the room's phone streams at once: nothing can serve them any more.
+   */
   private async macLeft(ws: WebSocket) {
     if (this.ctx.getWebSockets("ctrl").some((w) => w !== ws && w.readyState === WebSocket.READY_STATE_OPEN)) return;
-    if (await this.ctx.storage.get("away")) return;
-    await this.ctx.storage.put("lastSeen", Date.now());
+    const away = await this.ctx.storage.get<Away>("away");
+    if (away) return this.closeStreams({ away });
+    const lastSeen = Date.now();
+    await this.ctx.storage.put("lastSeen", lastSeen);
+    this.closeStreams({ lastSeen });
+  }
+
+  /** Closes every phone stream (4404 + the offline reason) and the Mac's data sockets. No storage, no wake-ups. */
+  private closeStreams(presence: Presence) {
+    for (const ws of this.ctx.getWebSockets("p")) {
+      const att = ws.deserializeAttachment() as Attachment;
+      if (!att.ended) this.count("streams_closed_mac_gone");
+      this.endStream(ws, att);
+      const { code, reason } = macGoneClose(presence, att.detailed === true);
+      safeClose(ws, code, reason);
+    }
+    for (const ws of this.ctx.getWebSockets("m")) safeClose(ws, 1001, "mac gone");
   }
 
   /** Phone streams whose Mac never joined, and the metrics batch. */

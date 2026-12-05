@@ -7,6 +7,16 @@ The relay is a dumb pipe:
 - Every stream is end-to-end encrypted by the apps (X25519 + ChaCha20-Poly1305). The key is pinned through the pairing QR.
 - The Worker sees only ciphertext, a random room id per Mac, and a hash of that Mac's secret.
 
+Liveness and presence:
+
+- Any socket may send the plain text frame `{"t":"ping"}`; the Durable Object's auto-response answers `{"t":"pong"}`
+  without waking up. The Mac pings its control socket every 20 s; a phone may ping its stream (every 10 s) to check
+  its leg to the relay cheaply. Tunnel frames are always binary, so both ends skip these text frames
+  (`RelayPipe.isRelayControl`). Whether the Mac itself is there is checked inside the tunnel (wire protocol 5 `hb`).
+- When the Mac's control socket closes (or the Mac says `away` before sleeping), every phone stream of its room is
+  closed at once with 4404 and the offline reason (`src/presence.ts`), instead of each phone finding out from its own
+  heartbeat.
+
 ## Deploy
 
 ```bash
@@ -34,7 +44,7 @@ RELAY_URL=ws://127.0.0.1:8787 swift test --filter RelayLiveTests
 
 The relay counts what it does, never what it carries: no payloads, room ids, secrets, stream ids or IPs.
 
-- Counted: Mac connects and replacements, auth failures, streams opened / answered / closed, frames and ciphertext bytes each way, and errors by kind (`err_mac_offline`, `err_rate_limited`, `err_too_many_streams`, `err_no_such_stream`, `err_stream_taken`, `err_attach_timeout`, `err_frame_too_large`, `err_mac_not_ready`, `err_socket_error`). Gauges: active Mac rooms and open streams.
+- Counted: Mac connects and replacements, auth failures, streams opened / answered / closed, frames and ciphertext bytes each way, Mac → phone frame sizes as a histogram (`mac_to_phone_le_256` … `mac_to_phone_gt_64k`, `src/sizes.ts`), streams closed because their Mac left (`streams_closed_mac_gone`), and errors by kind (`err_mac_offline`, `err_rate_limited`, `err_too_many_streams`, `err_no_such_stream`, `err_stream_taken`, `err_attach_timeout`, `err_frame_too_large`, `err_mac_not_ready`, `err_socket_error`). Gauges: active Mac rooms and open streams.
 - Each `MacRoom` adds to in-memory counters and sends them in one batch 5 s later (its alarm) to a single `RelayMetrics` Durable Object, so relaying a frame costs two additions. Counters are kept in total and per deployment (Worker version id, last 10). Best effort: a batch can be lost if a room is evicted before it flushes.
 - Workers Analytics Engine wasn't used: reading it needs a Cloudflare API token and the SQL API, and it can't hold a gauge like active rooms.
 

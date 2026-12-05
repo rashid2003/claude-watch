@@ -37,3 +37,12 @@ export function offlineReason(p: Presence, detailed: boolean): string {
   if (p.lastSeen) return `${base};since=${secs(p.lastSeen)};why=gone`;
   return base;
 }
+
+/**
+ * The close a phone stream gets when its Mac's control socket goes away (the Mac slept, quit or lost the network):
+ * at once, with the same code and reason a new connect would get, instead of leaving the phone to find out from its
+ * own heartbeat 25–55 s later.
+ */
+export function macGoneClose(p: Presence, detailed: boolean): { code: number; reason: string } {
+  return { code: 4404, reason: offlineReason(p, detailed) };
+}
