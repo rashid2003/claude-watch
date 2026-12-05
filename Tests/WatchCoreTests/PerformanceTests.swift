@@ -229,4 +229,44 @@ final class PerformanceTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(BuddyPacing.menuBarFrame(.sleeping), BuddyPacing.menuBarFrame(m))
         }
     }
+
+    func testProcessIdentityIsReadOncePerProcessLife() {
+        var cache = ProcIdentityCache()
+        var reads = 0
+        let start = Date(timeIntervalSince1970: 1000), now = Date(timeIntervalSince1970: 2000)
+        let read = { () -> ProcIdentity in reads += 1; return ProcIdentity(path: "/bin/p\(reads)", name: "p\(reads)", responsible: nil) }
+        let p = ProcessTree.Proc(pid: 42, ppid: 1, startedAt: start)
+        XCTAssertEqual(cache.get(p, now: now, read: read).name, "p1")
+        XCTAssertEqual(cache.get(p, now: now.addingTimeInterval(60), read: read).name, "p1", "same process: cached")
+        XCTAssertEqual(reads, 1)
+        let reused = ProcessTree.Proc(pid: 42, ppid: 1, startedAt: start.addingTimeInterval(5))
+        XCTAssertEqual(cache.get(reused, now: now.addingTimeInterval(61), read: read).name, "p2", "a reused pid is read again")
+        XCTAssertEqual(cache.get(reused, now: now.addingTimeInterval(61 + ProcIdentityCache.maxAge), read: read).name, "p3",
+                       "and again after maxAge, in case it exec'd")
+        cache.keep([])
+        XCTAssertEqual(cache.count, 0, "gone processes are forgotten")
+    }
+
+    func testProcessScanStillReadsPathsAndNames() {
+        let me = ProcessScan().sample().first { $0.0.pid == getpid() }?.0
+        XCTAssertNotNil(me)
+        XCTAssertFalse(me!.path.isEmpty)
+        XCTAssertEqual(me!.name, (me!.path as NSString).lastPathComponent)
+    }
+
+    func testLauncherScriptIsDecompiledOnlyWhenItChanges() {
+        touch("A.app/main.scpt")
+        let script = dir.appendingPathComponent("A.app/main.scpt").path
+        let cache = LauncherScriptCache()
+        var runs = 0
+        let src = "set dataDir to \"/Users/r/Claude-Profiles/.engines/x\"\nset d to \"/Users/r/Claude-Profiles/claude-2\""
+        let decompile = { (_: String) -> String? in runs += 1; return src }
+        XCTAssertEqual(cache.profileId(script: script, decompile: decompile), "claude-2", "skips the hidden .engines path")
+        XCTAssertEqual(cache.profileId(script: script, decompile: decompile), "claude-2")
+        XCTAssertEqual(runs, 1)
+        bump("A.app/main.scpt")
+        _ = cache.profileId(script: script, decompile: decompile)
+        XCTAssertEqual(runs, 2, "an edited launcher is read again")
+        XCTAssertNil(cache.profileId(script: script + ".missing", decompile: decompile))
+    }
 }

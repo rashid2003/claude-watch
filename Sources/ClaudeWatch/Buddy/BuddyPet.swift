@@ -79,6 +79,9 @@ final class BuddyPet {
         p.hidesOnDeactivate = false
         let host = NSHostingView(rootView: BuddyPetView(ctl: ctl, walk: walk))
         host.frame = CGRect(origin: .zero, size: Self.size)
+        // The panel is sized by `step`; without this every animation frame also recomputed the
+        // hosting view's constraints and the window's min/max size.
+        host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         p.contentView = host
         panel = p
@@ -126,7 +129,10 @@ final class BuddyPet {
         let x = min(max(home.x + offset, vf.minX), vf.maxX - size.width)
         let y = max(home.y, vf.minY - 4)
         let f = CGRect(x: x, y: y, width: size.width, height: size.height)
-        if abs(p.frame.minX - f.minX) > 0.1 || abs(p.frame.minY - f.minY) > 0.1 || p.frame.size != size { p.setFrame(f, display: true) }
+        // Walking only moves the window: `setFrameOrigin` leaves its content alone, where
+        // `setFrame(_:display: true)` laid out and redrew the SwiftUI view on every step.
+        if p.frame.size != size { p.setFrame(f, display: true) }
+        else if abs(p.frame.minX - f.minX) > 0.1 || abs(p.frame.minY - f.minY) > 0.1 { p.setFrameOrigin(f.origin) }
     }
 }
 

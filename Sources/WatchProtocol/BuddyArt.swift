@@ -206,7 +206,7 @@ enum BuddyArt {
 
     // MARK: Pixel: a retro critter on a 16×16 grid
 
-    private static let pixelBody: [String] = [
+    static let pixelBody: [String] = [
         "................",
         "...O........O...",
         "...OO......OO...",
@@ -223,6 +223,24 @@ enum BuddyArt {
         "................",
     ]
 
+    /// The pixel critter's cells (`pixelBody`, cell size 5) as paths from its top-left corner, by color;
+    /// the feet (rows 12 and below) swing sideways per side, so they are split left and right.
+    struct PixelCells {
+        var body = Path(), shade = Path(), footL = Path(), footR = Path()
+        static let shared = PixelCells(pixelBody, unit: 5)
+
+        init(_ rows: [String], unit u: CGFloat) {
+            for (r, row) in rows.enumerated() {
+                for (col, ch) in row.enumerated() where ch == "O" {
+                    let cell = CGRect(x: CGFloat(col) * u, y: CGFloat(r) * u, width: u + 0.4, height: u + 0.4)
+                    if r >= 12 { col < 8 ? footL.addRect(cell) : footR.addRect(cell) }
+                    else if r >= 10 || col == 1 || col == 14 { shade.addRect(cell) }
+                    else { body.addRect(cell) }
+                }
+            }
+        }
+    }
+
     static func pixel(_ c: inout GraphicsContext, _ p: BuddyPose, _ mood: BuddyMood) {
         let body = Color(red: 1.0, green: 0.55, blue: 0.62)
         let shade = Color(red: 0.86, green: 0.36, blue: 0.5)
@@ -232,12 +250,17 @@ enum BuddyArt {
         var g = c
         g.translateBy(x: 50 + p.x, y: 92 - p.y); g.rotate(by: .degrees(p.lean * 0.6)); g.translateBy(x: -50 - p.x, y: -92 + p.y)
         g.translateBy(x: 50 + p.x, y: 92 - p.y); g.scaleBy(x: sq, y: 2 - sq); g.translateBy(x: -50 - p.x, y: -92 + p.y)
-        for (r, row) in pixelBody.enumerated() {
-            for (col, ch) in row.enumerated() where ch == "O" {
-                var cell = CGRect(x: ox + CGFloat(col) * u, y: oy + CGFloat(r) * u, width: u + 0.4, height: u + 0.4)
-                if r >= 12 { cell.origin.x += CGFloat(col < 8 ? -1 : 1) * p.feet * 3 }
-                g.fill(Path(cell), with: .color(r >= 10 || col == 1 || col == 14 ? shade : body))
-            }
+        // Four fills of prebuilt paths: filling each of the ~150 cells on its own cost the main thread
+        // several milliseconds a frame (one draw call per cell).
+        let cells = PixelCells.shared
+        var at = g
+        at.translateBy(x: ox, y: oy)
+        at.fill(cells.body, with: .color(body))
+        at.fill(cells.shade, with: .color(shade))
+        for (path, side) in [(cells.footL, -1.0), (cells.footR, 1.0)] {
+            var f = at
+            f.translateBy(x: CGFloat(side) * p.feet * 3, y: 0)
+            f.fill(path, with: .color(shade))
         }
         // arms are pixel stubs
         let shoulderY = oy + 7 * u
@@ -294,11 +317,17 @@ enum BuddyArt {
     static func extras(_ c: inout GraphicsContext, _ mood: BuddyMood, _ t: Double) {
         switch mood {
         case .sleeping:
+            // Laid out once a frame and scaled: laying out three Texts was most of a sleeping frame.
+            let z = c.resolve(Text("z").font(.system(size: 18, weight: .heavy, design: .rounded))
+                .foregroundColor(BuddyPalette.accent(.sleeping)))
             for i in 0..<3 {
                 let ph = fmod(t * 0.5 + Double(i) / 3, 1)
-                let text = Text("z").font(.system(size: 9 + CGFloat(ph) * 9, weight: .heavy, design: .rounded))
-                    .foregroundColor(BuddyPalette.accent(.sleeping).opacity(1 - ph))
-                c.draw(text, at: CGPoint(x: 70 + CGFloat(ph) * 14, y: 34 - CGFloat(ph) * 20))
+                var g = c
+                g.opacity = 1 - ph
+                g.translateBy(x: 70 + CGFloat(ph) * 14, y: 34 - CGFloat(ph) * 20)
+                let k = (9 + CGFloat(ph) * 9) / 18
+                g.scaleBy(x: k, y: k)
+                g.draw(z, at: .zero)
             }
         case .needsYou:
             let pulse = 1 + 0.18 * sin(t * 9)

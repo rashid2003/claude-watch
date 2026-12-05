@@ -20,6 +20,7 @@ public final class SystemWatch: @unchecked Sendable {
     private var history: [HealthPoint] = []
     private var claudeNames: [Int32: String] = [:]
     private var claudeNamesAt = Date.distantPast
+    private var appInfo: [Int32: (path: String?, name: String?)] = [:]
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
     private var _latest: SystemHealth?
@@ -103,10 +104,23 @@ public final class SystemWatch: @unchecked Sendable {
             claudeNamesAt = now
         }
         var appPids: [String: Int32] = [:], appNames: [String: String] = [:]
-        for app in NSWorkspace.shared.runningApplications {
-            guard let path = app.bundleURL?.standardizedFileURL.path else { continue }
-            appPids[path] = appPids[path] ?? app.processIdentifier
-            if let n = app.localizedName { appNames[path] = n }
+        // `bundleURL` asks LaunchServices over XPC each time; an app's bundle and name don't change
+        // while it runs, so each pid is asked once.
+        let running = NSWorkspace.shared.runningApplications
+        for app in running {
+            let pid = app.processIdentifier
+            let known = appInfo[pid] ?? {
+                let info = (path: app.bundleURL?.standardizedFileURL.path, name: app.localizedName)
+                appInfo[pid] = info
+                return info
+            }()
+            guard let path = known.path else { continue }
+            appPids[path] = appPids[path] ?? pid
+            if let n = known.name { appNames[path] = n }
+        }
+        if appInfo.count > running.count {
+            let live = Set(running.map(\.processIdentifier))
+            appInfo = appInfo.filter { live.contains($0.key) }
         }
         let myUid = getuid(), me = getpid()
         let apps = AppGrouper.group(scan.sample(), appPid: { appPids[$0] }, appName: { appNames[$0] },

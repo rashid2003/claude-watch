@@ -21,6 +21,7 @@ final class BuddyDock {
         guard on else { tile.contentView = nil; tile.badgeLabel = nil; tile.display(); return }
         let h = NSHostingView(rootView: view())
         h.frame = CGRect(origin: .zero, size: tile.size)
+        h.sizingOptions = []   // no constraint pass per frame
         tile.contentView = h
         host = h
         update()
