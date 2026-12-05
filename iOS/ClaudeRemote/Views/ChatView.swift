@@ -22,9 +22,18 @@ struct ChatView: View {
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
 
-    private var session: SessionStatus? { store.snapshot?.session(chatId) }
-    private var prompts: [PendingPrompt] { store.snapshot?.prompts(forChat: chatId) ?? [] }
+    /// Read through the chat's own model: a change to this chat redraws this screen, other chats' changes don't.
+    private var session: SessionStatus? { store.session(chatId) }
+    /// The Mac's prompts for this chat as the phone shows them (one being answered stays, collapsed).
+    private var prompts: [PendingPrompt] { store.visiblePrompts(forChat: chatId) }
+    /// Prompts still waiting for an answer (not the collapsed ones on their way).
+    private var openPrompts: [PendingPrompt] {
+        prompts.filter { if case .sent = store.card(for: $0) { false } else { true } }
+    }
     private var queued: [QueuedReply] { store.snapshot?.replies(forChat: chatId) ?? [] }
+    /// This phone's replies the transcript doesn't show yet.
+    private var bubbles: [OutboxEntry] { store.replyBubbles(chat: chatId) }
+    private var stopping: Bool { store.isStopping(chatId) }
 
     /// A transcript line: a message, or a run of tool calls folded into one row.
     private enum Line: Identifiable {
@@ -110,7 +119,8 @@ struct ChatView: View {
     }
 
     private func activityColor(_ s: SessionStatus) -> Color {
-        if !prompts.isEmpty || s.activity == .waiting { return Theme.clay }
+        if !openPrompts.isEmpty || s.activity == .waiting { return Theme.clay }
+        if store.shown(chat: chatId, working: s.isWorking) == .working { return Theme.yellow }
         switch s.activity {
         case .working: return Theme.yellow
         case .failed: return Theme.red
@@ -120,16 +130,13 @@ struct ChatView: View {
 
     private var stopButton: some View {
         Button {
+            Haptics.deny()
             Task { await store.perform(.stop(chatId: chatId)) }
         } label: {
-            if store.isPending(Keys.stop(chatId)) {
-                ProgressView()
-            } else {
-                Text("■").font(Theme.mono).foregroundStyle(Theme.red)
-            }
+            Text(stopping ? "□" : "■").font(Theme.mono).foregroundStyle(stopping ? Color.secondary : Theme.red)
         }
-        .disabled(!store.canSend(chatId) || store.isPending(Keys.stop(chatId)))
-        .accessibilityLabel("Stop")
+        .disabled(!store.canSend(chatId) || stopping)
+        .accessibilityLabel(stopping ? "Stopping" : "Stop")
     }
 
     private var menu: some View {
@@ -284,6 +291,17 @@ struct ChatView: View {
                                        sendNow: { Task { await store.perform(.sendNow(id: r.id)) } })
                         .transition(.opacity)
                     }
+                    // Sent from here: shows the moment it's tapped; the transcript line takes its place.
+                    ForEach(bubbles) { e in
+                        if case .reply(_, let text) = e.effect {
+                            LocalReplyRow(entry: e, text: text,
+                                          retry: { store.retry(e.cid) },
+                                          edit: { editReply(e.cid) },
+                                          remove: { store.dismiss(e.cid) })
+                            .id("local:" + e.cid)
+                            .transition(.opacity)
+                        }
+                    }
                     if store.messagesStale && store.connection(for: chatId) == .connected {
                         Text("refreshing…").font(Theme.monoTiny).foregroundStyle(.secondary).padding(.horizontal, 8)
                     }
@@ -305,6 +323,10 @@ struct ChatView: View {
             .onChange(of: queued.map(\.id)) { _, _ in
                 if atBottom { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
+            .onChange(of: bubbles.map(\.cid)) { old, new in
+                // Your own message always scrolls into view.
+                if new.count > old.count || atBottom { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
         }
     }
 
@@ -321,7 +343,7 @@ struct ChatView: View {
                 LimitCard(session: s, onContinue: { send(LimitPolicy.continueText) })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            if session?.isWorking == true {
+            if session?.isWorking == true || store.shown(chat: chatId, working: false) == .working {
                 workingBar.transition(.opacity)
             }
             if let block = composerBlock {
@@ -345,18 +367,19 @@ struct ChatView: View {
     private var workingBar: some View {
         HStack(spacing: 8) {
             BusyGlyph(color: Theme.yellow)
-            Text(session?.currentTask ?? "working…")
+            Text(stopping ? "stopping…" : session?.currentTask ?? "working…")
                 .foregroundStyle(Theme.yellow)
                 .lineLimit(1)
+                .contentTransition(.opacity)
             Spacer(minLength: 4)
-            if session?.info.openInTerminal != true {
-                Button("■ stop") {
+            if session?.info.openInTerminal != true, session?.isWorking == true {
+                Button(stopping ? "stopping…" : "■ stop") {
                     Haptics.deny()
                     Task { await store.perform(.stop(chatId: chatId)) }
                 }
                 .buttonStyle(OutlineButtonStyle(color: Theme.red))
                 .fixedSize()
-                .disabled(!store.canSend(chatId) || store.isPending(Keys.stop(chatId)))
+                .disabled(!store.canSend(chatId) || stopping)
             }
         }
         .font(Theme.monoSmall)
@@ -365,7 +388,7 @@ struct ChatView: View {
     /// Why the composer is hidden, or nil while typing can work. Nothing is decided before the first snapshot.
     private var composerBlock: ComposerPolicy.Block? {
         guard store.snapshot != nil else { return nil }
-        return ComposerPolicy.block(chat: session, prompts: prompts)
+        return ComposerPolicy.block(chat: session, prompts: openPrompts)
     }
 
     /// One line in place of the composer, with a way to the Mac when the answer is there.
@@ -387,49 +410,45 @@ struct ChatView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var sending: Bool { store.isPending(Keys.reply(chatId)) }
     /// Claude is mid-turn (or waiting on a prompt), so a reply is queued on the Mac.
-    private var busy: Bool { session?.isWorking == true || session?.activity == .waiting || !prompts.isEmpty || queued.contains { $0.error == nil } }
+    private var busy: Bool {
+        session?.isWorking == true || session?.activity == .waiting || !prompts.isEmpty || queued.contains { $0.error == nil }
+            || store.shown(chat: chatId, working: false) == .working
+    }
+    /// Paired with the chat's Mac: the composer works even offline (the reply waits and goes when it's back).
+    private var canCompose: Bool { store.mac(for: chatId) != nil }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .center, spacing: 0) {
                     Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold)
-                    TextField(store.canSend(chatId) ? (busy ? "queue a message" : "reply") : Theme.label(store.connection(for: chatId)) + "…",
+                    TextField(store.canSend(chatId) ? (busy ? "queue a message" : "reply") : "reply · sends when the Mac is back",
                               text: $draft, axis: .vertical)
                         .lineLimit(1...6)
                         .focused($composerFocused)
-                        .disabled(!store.canSend(chatId))
+                        .disabled(!canCompose)
                         .submitLabel(.send)
                 }
                 .fieldBox(focused: composerFocused)
-                if sending {
-                    BusyGlyph()
-                        .font(Theme.monoTitle)
-                        .frame(width: 46, height: 44)
-                        .accessibilityLabel("Sending")
-                } else {
-                    Button {
-                        send(draft)
-                    } label: {
-                        Text("↵").font(Theme.monoTitle).frame(width: 18)
-                    }
-                    .buttonStyle(.clay)
-                    .disabled(!store.canSend(chatId) || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("Send")
+                Button {
+                    send(draft)
+                } label: {
+                    Text("↵").font(Theme.monoTitle).frame(width: 18)
                 }
+                .buttonStyle(.clay)
+                .disabled(!canCompose || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Send")
             }
             if let p = prefilled, draft == p, let at = prefilledAt {
                 Text("from Mac · " + Fmt.relativeAgo(at)).font(Theme.monoTiny).foregroundStyle(.secondary).transition(.opacity)
             }
-            if sending {
-                Text(busy ? "queueing…" : "sending…").font(Theme.monoTiny).foregroundStyle(.secondary).transition(.opacity)
+            if !store.canSend(chatId), !draft.isEmpty {
+                Text("offline · sends when the Mac is back").font(Theme.monoTiny).foregroundStyle(.secondary).transition(.opacity)
             } else if busy, !draft.isEmpty {
                 Text("sends when Claude finishes this turn").font(Theme.monoTiny).foregroundStyle(.secondary).transition(.opacity)
             }
         }
-        .animation(.snappy, value: sending)
         .onAppear(perform: restoreDraft)
         .onDisappear { saveDraft(post: true) }
         .onChange(of: draft) { _, new in draftEdited(new) }
@@ -489,19 +508,21 @@ struct ChatView: View {
         saveDraft(post: false)
     }
 
+    /// The reply shows as a bubble in the same frame (sending → sent → delivered); nothing typed is lost: a reply that
+    /// doesn't go through stays as a red bubble with retry and edit, and one typed offline waits for the Mac.
     private func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         Haptics.send()
-        let before = draft
         if text == draft { draft = "" } else { postedDraft = "" }   // the Mac drops its copy on any reply
-        Task {
-            let job = await store.perform(.reply(chatId: chatId, text: t))
-            // Put the text back if the Mac never took it, so nothing typed is lost.
-            if job == nil || job?.status == .failed || job?.status == .blocked, draft.isEmpty, text == before {
-                draft = before
-            }
-        }
+        Task { await store.perform(.reply(chatId: chatId, text: t)) }
+    }
+
+    /// Takes a failed or waiting reply back into the composer (sending it again makes a new command).
+    private func editReply(_ cid: String) {
+        guard let text = store.edit(cid) else { return }
+        draft = text
+        composerFocused = true
     }
 }
 

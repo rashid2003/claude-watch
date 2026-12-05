@@ -3,6 +3,10 @@ import WatchProtocol
 
 /// A pending prompt: a permission (allow / always / deny), a question (pick options or type an answer)
 /// or a plan (approve / keep planning). One the Mac can't answer for the phone is view-only.
+///
+/// Answering collapses it in the same frame as the tap ("✓ allowed", with a small sending → sent → delivered glyph),
+/// without waiting for the Mac; the Mac's next state takes it away. If the answer doesn't go through, the card comes
+/// back with the reason and its buttons.
 struct PromptCard: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
@@ -12,7 +16,43 @@ struct PromptCard: View {
     @State private var typed: [String: String] = [:]      // question → own answer
 
     var body: some View {
+        switch store.card(for: prompt) {
+        case .sent(let label, let denied, let state):
+            collapsed(label, denied: denied, state: state)
+                .transition(.opacity)
+        case .failed(let reason, _):
+            full(failure: reason)
+        case .normal:
+            full(failure: nil)
+        }
+    }
+
+    /// The answered card: one line, until the Mac's state drops the prompt.
+    private func collapsed(_ label: String, denied: Bool, state: OutboxEntry.State) -> some View {
+        HStack(spacing: 6) {
+            Text(denied ? "✕" : "✓").foregroundStyle(denied ? Theme.red : Theme.green).fixedSize()
+            Text(label).fontWeight(.semibold).fixedSize()
+            Text("· " + (prompt.isPlan ? "plan" : prompt.kind == .question ? prompt.summary : prompt.toolName))
+                .foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 4)
+            DeliveryGlyph(state: state)
+        }
+        .font(Theme.monoSmall)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.background))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func full(failure: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let failure {
+                Text("✕ didn't go through · " + failure)
+                    .font(Theme.monoSmall)
+                    .foregroundStyle(Theme.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 Text("◆").foregroundStyle(Theme.clay).fixedSize()
                 Text(prompt.kind == .permission ? "needs you" : prompt.isPlan ? "plan" : "question").fontWeight(.semibold).fixedSize()
@@ -59,8 +99,7 @@ struct PromptCard: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.background))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.clay, lineWidth: 1))
-        .animation(.snappy, value: sending)
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(failure == nil ? Theme.clay : Theme.red, lineWidth: 1))
     }
 
     private func code(_ text: String, lines: Int?) -> some View {
@@ -73,8 +112,6 @@ struct PromptCard: View {
             .background(RoundedRectangle(cornerRadius: 4).fill(Theme.code))
     }
 
-    private var sending: Bool { store.isPending(Keys.prompt(prompt.id)) }
-
     // MARK: Plans and questions
 
     /// The plan Claude wrote, then approve / keep planning.
@@ -85,19 +122,15 @@ struct PromptCard: View {
             Button(showDetail ? "less" : "more") { withAnimation(.snappy) { showDetail.toggle() } }
                 .buttonStyle(LinkButtonStyle(color: .secondary))
         }
-        if sending {
-            LoadingLine(text: "sending…").frame(minHeight: 44)
-        } else {
-            HStack(spacing: 8) {
-                Button("approve plan") { answer(.allow) }.buttonStyle(.clay).fixedSize()
-                Spacer(minLength: 8)
-                Button { answer(.deny) } label: {
-                    Text("keep planning").frame(minHeight: 36, alignment: .trailing)
-                }
-                .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
+        HStack(spacing: 8) {
+            Button("approve plan") { answer(.allow) }.buttonStyle(.clay).fixedSize()
+            Spacer(minLength: 8)
+            Button { answer(.deny) } label: {
+                Text("keep planning").frame(minHeight: 36, alignment: .trailing)
             }
-            .disabled(!store.canSend(prompt.chatId))
+            .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
         }
+        .disabled(!store.canSend(prompt.chatId))
     }
 
     /// Each question with its options as buttons (several for multi-choice), an own-answer field,
@@ -138,20 +171,16 @@ struct PromptCard: View {
                 }
             }
         }
-        if sending {
-            LoadingLine(text: "sending…").frame(minHeight: 44)
-        } else {
-            HStack(spacing: 8) {
-                Button("answer") { submit(qs) }.buttonStyle(.clay).fixedSize()
-                    .disabled(answers(qs) == nil)
-                Spacer(minLength: 8)
-                Button { answer(.deny) } label: {
-                    Text("skip").frame(minWidth: 56, minHeight: 36, alignment: .trailing)
-                }
-                .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
+        HStack(spacing: 8) {
+            Button("answer") { submit(qs) }.buttonStyle(.clay).fixedSize()
+                .disabled(answers(qs) == nil)
+            Spacer(minLength: 8)
+            Button { answer(.deny) } label: {
+                Text("skip").frame(minWidth: 56, minHeight: 36, alignment: .trailing)
             }
-            .disabled(!store.canSend(prompt.chatId))
+            .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
         }
+        .disabled(!store.canSend(prompt.chatId))
     }
 
     private func toggle(_ q: PromptQuestion, _ label: String) {
@@ -176,31 +205,24 @@ struct PromptCard: View {
     private func submit(_ qs: [PromptQuestion]) {
         guard let a = answers(qs) else { return }
         Haptics.allow()
-        Task { await store.perform(.answer(chatId: prompt.chatId, promptId: prompt.id, decision: .allow, answers: a)) }
+        Task { await store.answer(prompt, decision: .allow, answers: a) }
     }
 
-    @ViewBuilder private var buttons: some View {
-        if sending {
-            LoadingLine(text: "sending…")
-                .frame(minHeight: 44)
-                .transition(.opacity)
-        } else {
-            HStack(spacing: 8) {
-                Button("allow") { answer(.allow) }.buttonStyle(.clay).fixedSize()
-                if prompt.canAllowAlways {
-                    Button("always") { answer(.allowAlways) }.buttonStyle(.outline).fixedSize()
-                }
-                Spacer(minLength: 8)
-                Button { answer(.deny) } label: {
-                    Text("deny").frame(minWidth: 56, minHeight: 36, alignment: .trailing)
-                }
-                .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono))
-                .fixedSize()
-                .padding(.trailing, 4)
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            Button("allow") { answer(.allow) }.buttonStyle(.clay).fixedSize()
+            if prompt.canAllowAlways {
+                Button("always") { answer(.allowAlways) }.buttonStyle(.outline).fixedSize()
             }
-            .disabled(!store.canSend(prompt.chatId))
-            .transition(.opacity)
+            Spacer(minLength: 8)
+            Button { answer(.deny) } label: {
+                Text("deny").frame(minWidth: 56, minHeight: 36, alignment: .trailing)
+            }
+            .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono))
+            .fixedSize()
+            .padding(.trailing, 4)
         }
+        .disabled(!store.canSend(prompt.chatId))
     }
 
     private func answer(_ d: PromptDecision) {
@@ -209,7 +231,7 @@ struct PromptCard: View {
             if d != .deny, prompt.toolName == "Bash",
                !(await lock.confirm("Allow “\(prompt.summary.prefix(60))”")) { return }
             if d == .deny { Haptics.deny() } else { Haptics.allow() }
-            await store.perform(.answer(chatId: prompt.chatId, promptId: prompt.id, decision: d))
+            await store.answer(prompt, decision: d)
         }
     }
 }

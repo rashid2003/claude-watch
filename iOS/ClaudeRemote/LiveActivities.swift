@@ -15,7 +15,8 @@ import WidgetKit
 @MainActor @Observable
 final class LiveActivities {
     private static let enabledKey = "liveActivity.enabled"
-    private static let localInterval: TimeInterval = 20
+    /// Changes while the app runs are merged over this long (a trailing update, so the last change always lands).
+    private static let localInterval: TimeInterval = 1
     private static let widgetInterval: TimeInterval = 60
     /// How long the app must be cut off from the Mac before the activity says so (rides out quick reconnects).
     private static let offlineGrace: TimeInterval = 30
@@ -36,6 +37,11 @@ final class LiveActivities {
     @ObservationIgnored var register: ((DeviceRegistration) async -> Bool)?
     @ObservationIgnored private var latest: (limits: LiveLimits, macName: String)?
     @ObservationIgnored private var lastLocal: (state: LiveLimits, at: Date)?
+    /// The last value handed to `localUpdates` (it may still be waiting for its trailing call).
+    @ObservationIgnored private var lastSubmitted: LiveLimits?
+    @ObservationIgnored private lazy var localUpdates = TrailingCoalescer<LiveLimits>(interval: Self.localInterval) { [weak self] l in
+        self?.pushLocal(l)
+    }
     @ObservationIgnored private var lastWidget: (state: LiveLimits, at: Date)?
     @ObservationIgnored private var sentTokens: [String: String] = [:]   // what the Mac already has, by field
     @ObservationIgnored private var watched: Set<String> = []
@@ -90,15 +96,24 @@ final class LiveActivities {
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetShare.kind)
         }
         guard enabled, allowed else { return }
-        if let current = LimitsActivity.activities.first(where: { $0.activityState == .active }) {
-            guard lastLocal.map({ $0.state.comparable != limits.comparable && now.timeIntervalSince($0.at) > Self.localInterval
-                || now.timeIntervalSince($0.at) > 600 }) ?? true else { return }
-            lastLocal = (limits, now)
-            markedOffline = false
-            Task { await current.update(content(limits, now)) }
+        if LimitsActivity.activities.contains(where: { $0.activityState == .active }) {
+            // Every change goes, merged over a second (it used to be dropped for 20 s, leaving the activity stale).
+            let changed = lastSubmitted.map { $0.comparable != limits.comparable } ?? true
+            let old = lastLocal.map { now.timeIntervalSince($0.at) > 600 } ?? true
+            guard changed || old || markedOffline else { return }
+            lastSubmitted = limits
+            localUpdates.submit(limits, now: now)
         } else {
             Task { await apply() }
         }
+    }
+
+    private func pushLocal(_ limits: LiveLimits) {
+        guard enabled, allowed, let current = LimitsActivity.activities.first(where: { $0.activityState == .active }) else { return }
+        let now = Date()
+        lastLocal = (limits, now)
+        markedOffline = false
+        Task { await current.update(content(limits, now)) }
     }
 
     /// Follows the app's own connection to the Mac. Lost for `offlineGrace` while the app is in front, the activity
@@ -109,6 +124,8 @@ final class LiveActivities {
             armOfflineTimer()
             guard markedOffline else { return }
             lastLocal = nil   // the next snapshot clears the mark, without waiting out the throttle
+            lastSubmitted = nil
+            localUpdates.reset()
             if let latest { update(latest.limits, macName: latest.macName) }
         } else if lostAt == nil {
             lostAt = Date()

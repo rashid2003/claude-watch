@@ -44,13 +44,13 @@ struct RootView: View {
             switch p {
             case .active:
                 ConnectionLog.shared.add("app opened")
-                store.start()
+                store.enterForeground()   // sockets kept through a quick app switch get a 2 s liveness check
                 if store.isPaired { Task { await lock.unlock() } }
             case .background:
-                ConnectionLog.shared.add("app in the background, streams closed")
+                ConnectionLog.shared.add("app in the background, streams kept for \(Int(RemoteStore.graceSeconds)) s")
                 ConnectionLog.shared.flush()
                 lock.lockIfEnabled()
-                store.stop()
+                store.enterBackground()
             default: break
             }
         }

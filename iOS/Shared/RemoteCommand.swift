@@ -3,6 +3,8 @@ import WatchProtocol
 
 /// One command for the Mac, encoded once so a resend carries the same `requestId` (the bridge then
 /// returns the original job instead of running it twice — which is also how a job's status is re-read).
+/// The `requestId` is a ULID (`LiveID`): the same id is the live protocol's `cid`, so a command sent over the socket,
+/// over REST or from the Lock Screen is one command to the Mac however often it is resent.
 ///
 /// Ids come as the phone's lists show them, tagged with their Mac when the phone has several (`MacScope`): the path
 /// and body carry them as the Mac knows them, and `mac` says which pairing gets the command (nil: the first Mac).
@@ -15,15 +17,28 @@ struct RemoteCommand: Sendable {
     let label: String
     /// The pairing (`Credentials.key`) the command goes to; nil = the first Mac.
     private(set) var mac: String?
+    /// What the phone draws at once while the command travels (ids as the Mac knows them).
+    let effect: OutboxEffect
 
-    private init<B: Encodable>(_ path: String, _ body: B, requestId: String, key: String, label: String,
-                               ids: [String?] = []) {
+    private init<B: Encodable>(_ path: String, _ body: B, requestId _: String, key: String, label: String,
+                               ids: [String?] = [], effect: OutboxEffect = .other) {
+        // Every body's `requestId` becomes a fresh ULID, whatever the body type defaulted it to.
+        let id = LiveID.make()
+        var json = (try? JSONValue(encoding: body)) ?? .object([:])
+        if case .object(var o) = json { o["requestId"] = .string(id); json = .object(o) }
         self.path = path
-        self.body = (try? WireCoder.encoder.encode(body)) ?? Data("{}".utf8)
-        self.requestId = requestId
+        self.body = (try? json.data()) ?? Data("{}".utf8)
+        self.requestId = id
         self.key = key
         self.label = label
         self.mac = ids.lazy.compactMap { $0.flatMap(MacScope.mac) }.first
+        self.effect = effect
+    }
+
+    /// The same command for the live socket (`cmd`): its `cid` is the `requestId`.
+    var liveCommand: LiveCommand {
+        LiveCommand(cid: requestId, method: "POST", path: path,
+                    body: try? WireCoder.decoder.decode(JSONValue.self, from: body))
     }
 
     /// The same command for the Mac with this pairing key: for commands without an id of their own (the Mac's
@@ -44,7 +59,8 @@ struct RemoteCommand: Sendable {
 
     static func reply(chatId: String, text: String) -> RemoteCommand {
         let b = ReplyBody(text: text)
-        return .init("/v1/chats/\(seg(chatId))/reply", b, requestId: b.requestId, key: Keys.reply(chatId), label: "Reply", ids: [chatId])
+        return .init("/v1/chats/\(seg(chatId))/reply", b, requestId: b.requestId, key: Keys.reply(chatId), label: "Reply", ids: [chatId],
+                     effect: .reply(chatId: raw(chatId), text: text))
     }
 
     static func cancelReply(id: String) -> RemoteCommand {
@@ -60,14 +76,18 @@ struct RemoteCommand: Sendable {
     static func answer(chatId: String, promptId: String, decision: PromptDecision,
                        answers: [String: String]? = nil) -> RemoteCommand {
         let b = PromptAnswerBody(promptId: raw(promptId), decision: decision, answers: answers)
+        let chat = raw(chatId), prompt = raw(promptId)
+        // A prompt id `chatId:toolUseId` (protocol 5) names its tool use: a copy of the same question hides with it.
+        let toolUse = prompt.hasPrefix(chat + ":") && prompt.count > chat.count + 1 ? String(prompt.dropFirst(chat.count + 1)) : nil
         return .init("/v1/chats/\(seg(chatId))/prompt", b, requestId: b.requestId, key: Keys.prompt(promptId),
                      label: answers != nil ? "Answer" : decision == .deny ? "Deny" : decision == .allowAlways ? "Always allow" : "Allow",
-                     ids: [chatId, promptId])
+                     ids: [chatId, promptId], effect: .answer(chatId: chat, promptId: prompt, toolUseId: toolUse))
     }
 
     static func stop(chatId: String) -> RemoteCommand {
         let b = PlainCommand()
-        return .init("/v1/chats/\(seg(chatId))/stop", b, requestId: b.requestId, key: Keys.stop(chatId), label: "Stop", ids: [chatId])
+        return .init("/v1/chats/\(seg(chatId))/stop", b, requestId: b.requestId, key: Keys.stop(chatId), label: "Stop", ids: [chatId],
+                     effect: .stop(chatId: raw(chatId)))
     }
 
     /// Copies a limited chat to another account (nil: the Mac picks the one with most room) and continues it there.

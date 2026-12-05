@@ -1,6 +1,6 @@
 import Foundation
 
-// Tests for the phone's live-sync logic that doesn't need UIKit (iOS/ClaudeRemote/Live/*): run on macOS by
+// Tests for the phone's live-sync logic that doesn't need UIKit (iOS/Shared/LiveCore.swift, iOS/ClaudeRemote/Live/*): run on macOS by
 // iOS/Tests/run-live-tests.sh, compiled in one module with Sources/WatchProtocol (the Xcode project has no test
 // target). A tiny harness instead of XCTest so plain `swiftc` builds it.
 

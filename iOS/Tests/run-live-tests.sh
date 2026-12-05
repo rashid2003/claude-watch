@@ -9,7 +9,7 @@ rm -rf "$out"; mkdir -p "$out"
 sed '/^@testable import WatchProtocol/d; /^import WatchProtocol/d' "$root/Tests/WatchProtocolTests/LiveFixtures.swift" > "$out/LiveFixtures.swift"
 swiftc -parse-as-library -swift-version 5 -Onone -module-name LiveTests -o "$out/live-tests" \
   "$root"/Sources/WatchProtocol/*.swift \
-  "$root"/iOS/ClaudeRemote/Live/LiveCore.swift "$root"/iOS/ClaudeRemote/Live/Overlay.swift \
+  "$root"/iOS/Shared/LiveCore.swift "$root"/iOS/ClaudeRemote/Live/Overlay.swift \
   "$root"/iOS/ClaudeRemote/Live/Coalescer.swift \
   "$out/LiveFixtures.swift" "$root"/iOS/Tests/LiveTests/*.swift
 "$out/live-tests"

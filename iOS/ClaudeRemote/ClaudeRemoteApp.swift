@@ -21,6 +21,14 @@ struct ClaudeRemoteApp: App {
     }
 }
 
+/// Keys a protocol-5 Mac adds to a prompt push's `userInfo` (all strings): the prompt's JSON and the live `epoch` /
+/// `seq` of the change that added it.
+enum PushLive {
+    static let prompt = "livePrompt"
+    static let epoch = "liveEpoch"
+    static let seq = "liveSeq"
+}
+
 /// Owns the store (so push callbacks and notification actions can reach it) and handles push registration.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// `-demo` (a launch argument, e.g. in the scheme or `simctl launch … -demo`) shows the preview fixtures
@@ -114,7 +122,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if notification.request.content.userInfo["scoped"] as? Bool != true {   // not this app's own failure notes
             ConnectionLog.shared.add("push: \(notification.request.content.title)", detail: "app open")
         }
+        await takePushedPrompt(notification.request.content.userInfo)
         return [.banner, .list, .sound]
+    }
+
+    /// A prompt push from a Mac on protocol 5 carries the prompt itself (`livePrompt`, its JSON) and the `seq` of the
+    /// change that added it (`liveSeq`, `liveEpoch`): the chat shows it straight away, before the socket is back up.
+    private nonisolated func takePushedPrompt(_ info: [AnyHashable: Any]) async {
+        guard let json = info[PushLive.prompt] as? String,
+              let p = try? WireCoder.decoder.decode(PendingPrompt.self, from: Data(json.utf8)) else { return }
+        let device = info[PushKey.device] as? String
+        let epoch = info[PushLive.epoch] as? String
+        let seq = (info[PushLive.seq] as? String).flatMap(UInt64.init) ?? (info[PushLive.seq] as? NSNumber)?.uint64Value
+        await MainActor.run { store.pushedPrompt(p, device: device, epoch: epoch, seq: seq) }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -135,16 +155,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case Notifications.Action.allow, Notifications.Action.always, Notifications.Action.deny:
             // The same command PromptCard sends; may run with the app launched in the background, no UI.
             guard let chatId, let promptId, let decision = Notifications.decision(for: action) else { return }
-            _ = await Notifications.runInBackground(.answer(chatId: chatId, promptId: promptId, decision: decision),
-                                                    chatId: chatId)
+            if await Notifications.runInBackground(.answer(chatId: chatId, promptId: promptId, decision: decision),
+                                                   chatId: chatId) {
+                // Opening the app right after shows it answered, even if the Mac's state still lists it for a moment.
+                await MainActor.run { store.answeredElsewhere(promptId: promptId, chatId: chatId) }
+            }
         case Notifications.Action.cont:
             guard let chatId else { return }
             _ = await Notifications.runInBackground(.reply(chatId: chatId, text: "continue"), chatId: chatId)
         case _ where action.hasPrefix("OPTION_"):
             // One of a question's options (buttons the notification service added).
             guard let answer = QuickAnswer(actionId: action), let chatId, let promptId else { return }
-            await Notifications.answerInBackground(answer, chatId: chatId, promptId: promptId, info: info)
+            if await Notifications.answerInBackground(answer, chatId: chatId, promptId: promptId, info: info) {
+                await MainActor.run { store.answeredElsewhere(promptId: promptId, chatId: chatId) }
+            }
         default:   // OPEN or a tap on the notification
+            await takePushedPrompt(info)
             await MainActor.run {
                 if let chatId { store.deepLink = .chat(chatId) } else if let profileId { store.deepLink = .account(profileId) }
             }

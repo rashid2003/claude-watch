@@ -1,11 +1,15 @@
 import Foundation
 import WatchProtocol
 
-/// Each Mac's last snapshot on disk (Application Support), so the app opens instantly with something to show.
+/// Each Mac's last snapshot on disk (Application Support), so the app opens instantly with something to show. For a Mac
+/// on protocol 5 the live state (`epoch`, `seq`, entities) is kept too, so even a cold launch resumes with only the
+/// changes since (design doc 4.4 rule 5).
 enum SnapshotCache {
     struct Entry: Codable {
         var receivedAt: Date
         var snapshot: Snapshot
+        /// The live state the snapshot was derived from; nil for a Mac without `/v1/live` (and older builds' files).
+        var live: LiveState?
     }
 
     private static var dir: URL? {
@@ -28,8 +32,9 @@ enum SnapshotCache {
         return nil
     }
 
-    static func save(_ snapshot: Snapshot, receivedAt: Date, key: String) {
-        guard let url = url(key), let data = try? WireCoder.encoder.encode(Entry(receivedAt: receivedAt, snapshot: snapshot)) else { return }
+    static func save(_ snapshot: Snapshot, live: LiveState? = nil, receivedAt: Date, key: String) {
+        guard let url = url(key),
+              let data = try? WireCoder.encoder.encode(Entry(receivedAt: receivedAt, snapshot: snapshot, live: live)) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 

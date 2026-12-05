@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WatchProtocol
 
 struct Toast: Identifiable, Equatable {
@@ -17,6 +18,15 @@ enum DeepLink: Equatable {
         guard let id = AppLink.chatId(url) else { return nil }
         self = .chat(id)
     }
+}
+
+/// One chat, observed on its own: a row or the chat screen reads its chat here, so a change to one chat (its tail,
+/// work, tasks, tokens: the fields that move while Claude works) redraws only that chat's views, not every list.
+@Observable @MainActor
+final class ChatModel {
+    let id: String
+    fileprivate(set) var status: SessionStatus?
+    init(id: String, status: SessionStatus?) { self.id = id; self.status = status }
 }
 
 /// Everything the screens show, fed by one WebSocket per paired Mac (`MacLink`) plus a few REST calls. The Macs'
@@ -39,8 +49,16 @@ final class RemoteStore {
             rebuild()
         }
     }
-    /// The Macs' snapshots merged (only `macFilter`'s when one is picked).
-    private(set) var snapshot: Snapshot?
+    /// The Macs' snapshots merged (only `macFilter`'s when one is picked). Reading it observes the lists' view of it:
+    /// a change only to a chat's fast fields (tail, work, tasks, tokens, last activity) doesn't redraw its readers;
+    /// those fields are read through `chat(_:)`.
+    var snapshot: Snapshot? {
+        _ = snapshotVersion
+        return _snapshot
+    }
+    @ObservationIgnored private var _snapshot: Snapshot?
+    private var snapshotVersion = 0
+    @ObservationIgnored private var chatModels: [String: ChatModel] = [:]
     /// When the newest snapshot on screen arrived (from a Mac, or from the disk cache).
     var lastUpdated: Date? { shown.compactMap(\.lastUpdated).max() }
     /// The best link among the Macs on screen: connected while any of them is.
@@ -82,8 +100,34 @@ final class RemoteStore {
     @ObservationIgnored private var cacheSave: Task<Void, Never>?
     @ObservationIgnored private var prefetching: Set<String> = []
 
-    private(set) var jobs: [String: Job] = [:]
-    private var pending: [String: RemoteCommand] = [:]    // by requestId
+    @ObservationIgnored private(set) var jobs: [String: Job] = [:]
+    private var pending: [String: RemoteCommand] = [:]    // by requestId; commands without a drawn effect
+
+    /// The phone's own actions on their way (design doc section 5), drawn over the Macs' state: collapsed prompt cards,
+    /// reply bubbles, "stopping…". Effects carry ids as their Mac knows them; `mac` is the pairing key.
+    private(set) var outbox = Outbox()
+    /// Answered prompts kept hidden a while after their outbox entry is done, per pairing key.
+    private(set) var tombstones: [String: [PromptTombstone]] = [:]
+    /// Prompts the phone learned from a push before its Mac's state had them (tapping the notification opens the chat
+    /// already showing it), with the Mac's `seq` that will carry them.
+    private var pushed: [PushedPrompt] = []
+    @ObservationIgnored private var answered: [String: PendingPrompt] = [:]   // cid → the prompt, as tapped
+    @ObservationIgnored private var waiters: [String: [CheckedContinuation<Job?, Never>]] = [:]
+    @ObservationIgnored private var inFlight: Set<String> = []
+    @ObservationIgnored private var toasted: Set<String> = []
+    @ObservationIgnored private var lastReread: [String: Date] = [:]
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var outboxSave: Task<Void, Never>?
+    @ObservationIgnored private var grace: Task<Void, Never>?
+    @ObservationIgnored private var graceTask = UIBackgroundTaskIdentifier.invalid
+
+    struct PushedPrompt: Equatable {
+        var prompt: PendingPrompt   // ids as the lists know them
+        var mac: String
+        var epoch: String?
+        var seq: UInt64?
+        var at: Date
+    }
     var toast: Toast?
     var deepLink: DeepLink? {
         didSet {
@@ -109,6 +153,12 @@ final class RemoteStore {
         macFilter = UserDefaults.standard.string(forKey: Self.macFilterKey)
         for (i, c) in list.enumerated() { attach(MacLink(credentials: c, cachedFirst: i == 0)) }
         if let f = macFilter, !macs.contains(where: { $0.key == f }) { macFilter = nil }
+        if let saved = OutboxStore.load() {
+            outbox = saved.outbox
+            tombstones = saved.tombstones
+            for e in outbox.entries where !macs.contains(where: { $0.key == e.mac }) { outbox.dismiss(e.cid) }
+        }
+        NetworkWatch.shared.start()
         rebuild()
         // "try demo" was chosen last time and nothing has been paired since.
         if list.isEmpty, UserDefaults.standard.bool(forKey: Self.demoModeKey) { enterDemo() }
@@ -191,7 +241,10 @@ final class RemoteStore {
     private func attach(_ m: MacLink) {
         m.onSnapshot = { [weak self] m in self?.didUpdate(m) }
         m.onEvent = { [weak self] m, e in self?.handle(e, from: m) }
-        m.onConnect = { [weak self] m, s in self?.didConnect(m, s) }
+        m.onConnect = { [weak self] m in self?.didConnect(m) }
+        m.onDisconnect = { [weak self] m in self?.didDisconnect(m) }
+        m.onLiveChange = { [weak self] m, r in self?.didChange(m, r) }
+        m.onAck = { [weak self] m, a in self?.didAck(m, a) }
         m.onConnection = { [weak self] m in
             guard let self, m === macs.first else { return }
             live.reachable(m.connection == .connected)   // the Live Activity shows when the Mac is lost
@@ -212,7 +265,66 @@ final class RemoteStore {
     private func rebuild() {
         let ks = keys
         let parts = shown.compactMap { m in m.snapshot?.scoped(MacRoute.tag(for: m.key, keys: ks)) }
-        snapshot = Snapshot.merged(parts)
+        setSnapshot(parts.isEmpty ? nil : Snapshot.merged(parts))
+    }
+
+    private func setSnapshot(_ new: Snapshot?) {
+        let quiet = Self.sameShape(_snapshot, new)
+        _snapshot = new
+        updateChatModels()
+        if !quiet { snapshotVersion &+= 1 }
+    }
+
+    /// The chat with this id (as the lists know it), observed on its own.
+    func chat(_ id: String) -> ChatModel {
+        if let m = chatModels[id] { return m }
+        let m = ChatModel(id: id, status: _snapshot?.session(id))
+        chatModels[id] = m
+        return m
+    }
+
+    /// The chat's latest state; reading it observes only this chat.
+    func session(_ id: String) -> SessionStatus? { chat(id).status }
+
+    private func updateChatModels() {
+        guard !chatModels.isEmpty else { return }
+        var byId: [String: SessionStatus] = [:]
+        for a in _snapshot?.accounts ?? [] { for s in a.sessions where byId[s.id] == nil { byId[s.id] = s } }
+        for (id, m) in chatModels where m.status != byId[id] { m.status = byId[id] }
+    }
+
+    /// The same snapshot for the lists: equal but for chats' fast fields (tail beyond "hit a limit", work, tasks,
+    /// tokens, last activity) and `at`.
+    static func sameShape(_ a: Snapshot?, _ b: Snapshot?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return Shape(a) == Shape(b)
+    }
+
+    private struct Shape: Equatable {
+        var accounts: [AccountStatus]
+        var meta: LiveMeta
+        var prompts: [PendingPrompt]
+        var replies: [QueuedReply]
+        var drafts: [String: ChatDraft]
+
+        init(_ s: Snapshot) {
+            accounts = s.accounts.map { a in
+                var a = a
+                a.sessions = a.sessions.map { c in
+                    var q = c
+                    q.tasks = []; q.tokens5h = 0; q.tokens7d = 0; q.work = nil
+                    q.info.lastActivityAt = .distantPast
+                    q.tail = TranscriptTail(last: c.tail.last == .rateLimited ? .rateLimited : .none,
+                                            lastRateLimit: c.tail.lastRateLimit)
+                    return q
+                }
+                return a
+            }
+            meta = LiveMeta(queue: s.queue, engineOwner: s.engineOwner, scanning: s.scanning, moves: s.moves,
+                            locations: s.locations, profiles: s.profiles, systemLevel: s.systemLevel,
+                            hiddenAccounts: s.hiddenAccounts, scheduled: s.scheduled, newChat: s.newChat)
+            prompts = s.prompts; replies = s.replies; drafts = s.drafts
+        }
     }
 
     private func saveList() {
@@ -245,6 +357,8 @@ final class RemoteStore {
         olderCursor = nil
         pending = [:]
         jobs = [:]
+        outbox = Outbox()
+        tombstones = [:]
         var snap = Fixtures.snapshot
         snap.systemLevel = Fixtures.system.level
         let c = Credentials(baseURLs: [URL(string: "http://demo-mac.local:7433")!], token: "demo",
@@ -266,18 +380,26 @@ final class RemoteStore {
         isPreview = false
         for m in macs { m.shutdown() }
         macs = []
-        snapshot = nil
+        setSnapshot(nil)
         messages = []
         openChatId = nil
         pending = [:]
         jobs = [:]
+        outbox = Outbox()
+        tombstones = [:]
         toast = nil
         macFilter = nil
     }
 
     var isPaired: Bool { !macs.isEmpty }
     var canSend: Bool { connection == .connected }
-    var prompts: [PendingPrompt] { snapshot?.prompts ?? [] }
+    /// Every prompt the lists show: the Macs' minus the ones this phone answered.
+    var prompts: [PendingPrompt] {
+        let all = snapshot?.prompts ?? []
+        guard !outbox.entries.isEmpty || !tombstones.isEmpty else { return all }
+        let chats = Set(all.map(\.chatId))
+        return all.filter { p in chats.contains(p.chatId) && visiblePrompts(forChat: p.chatId).contains { $0.id == p.id } }
+    }
 
     func isPending(_ key: String) -> Bool { pending.values.contains { $0.key == key } }
     func isPending(prefix: String) -> Bool { pending.values.contains { $0.key.hasPrefix(prefix) } }
@@ -286,14 +408,55 @@ final class RemoteStore {
 
     func start() {
         running = true
+        endGrace()
         for m in macs { m.start() }
     }
 
     func stop() {
         running = false
+        endGrace()
         if isPreview { return }
         for m in macs { m.stop() }
         RelayProxy.resetAll()
+        saveOutbox(now: true)
+    }
+
+    /// The app went to the background: keep the sockets for `graceSeconds` (a quick app switch then resumes nothing at
+    /// all), inside a background task, then stop them.
+    static let graceSeconds: TimeInterval = 25
+
+    func enterBackground() {
+        guard running, !isPreview else { return stop() }
+        saveOutbox(now: true)
+        endGrace()
+        graceTask = UIApplication.shared.beginBackgroundTask(withName: "Keep the Mac connection") { [weak self] in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+        grace = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.graceSeconds))
+            guard !Task.isCancelled, let self else { return }
+            ConnectionLog.shared.add("still in the background after \(Int(Self.graceSeconds)) s, streams closed")
+            stop()
+        }
+    }
+
+    /// Back in front: within the grace the sockets are still up; check each answers within 2 s.
+    func enterForeground() {
+        let kept = grace != nil
+        endGrace()
+        running = true
+        for m in macs {
+            if kept { m.checkAlive() } else { m.start() }
+        }
+    }
+
+    private func endGrace() {
+        grace?.cancel()
+        grace = nil
+        if graceTask != .invalid {
+            UIApplication.shared.endBackgroundTask(graceTask)
+            graceTask = .invalid
+        }
     }
 
     /// Retry now instead of waiting out the backoff (pull to refresh, the retry buttons). An attempt
@@ -329,6 +492,8 @@ final class RemoteStore {
             openChatId = nil
             pending = [:]
             jobs = [:]
+            outbox = Outbox()
+            tombstones = [:]
         }
         let oldFirst = macs.first?.key
         if let i = MacRoute.replaced(by: c.identity, in: macs.map(\.credentials.identity)) {
@@ -381,6 +546,8 @@ final class RemoteStore {
         macs.remove(at: i)
         SnapshotCache.clear(key: m.key)
         UserDefaults.standard.removeObject(forKey: Self.registeredTokenKey + "." + m.key)
+        mutateOutbox { box in for e in box.entries where e.mac == m.key { box.dismiss(e.cid) } }
+        tombstones[m.key] = nil
         if macFilter == m.key || macs.count < 2 { macFilter = nil }
         jobs = [:]
         if macs.isEmpty {
@@ -391,7 +558,8 @@ final class RemoteStore {
             UserDefaults.standard.removeObject(forKey: Self.registeredTokenKey)
             live.paired(nil)
             pending = [:]
-            snapshot = nil
+            setSnapshot(nil)
+            OutboxStore.clear()
             return
         }
         saveList()
@@ -426,16 +594,33 @@ final class RemoteStore {
 
     // MARK: Stream events
 
-    private func didConnect(_ m: MacLink, _ s: StreamSocket) {
+    private func didConnect(_ m: MacLink) {
         lastError = nil
-        if let id = openChatId, mac(for: id) === m {
-            Task { try? await s.send(WSClientMessage(type: .subscribe, chatId: MacScope.raw(id), cursors: true)) }
-        }
+        flush(m)
         Task {
-            await m.refreshStatus()
+            await m.refreshStatus(ifOlderThan: 300)
             await registerPush(m)
             await prefetchRecent(m)
         }
+    }
+
+    /// The socket went down: commands written without an ack go back to be resent (same cid), replies wait offline.
+    private func didDisconnect(_ m: MacLink) {
+        mutateOutbox { $0.disconnected(mac: m.key) }
+    }
+
+    /// A live frame changed a Mac's state (its snapshot is already rebuilt): the outbox follows in the same turn, so an
+    /// overlay goes in the very frame that brings the real state.
+    private func didChange(_ m: MacLink, _ r: LiveApplyResult) {
+        let tag = self.tag(m)
+        if case .applied(let c) = r { for j in c.jobs { record(j.scoped(tag)) } }
+        if case .reset(let c) = r { for j in c.jobs { record(j.scoped(tag)) } }
+        mutateOutbox { $0.apply(r) }
+        if case .reset = r { flush(m) }
+    }
+
+    private func didAck(_ m: MacLink, _ a: LiveAck) {
+        mutateOutbox { $0.apply(ack: a) }
     }
 
     private func handle(_ e: WSServerMessage, from m: MacLink) {
@@ -453,11 +638,13 @@ final class RemoteStore {
             }
             messagesLoaded = true
             saveOpenChat(after: reset ? 0 : 2)
+            outboxChanged()   // a reply's transcript line replaces its bubble
         case .work(let raw, let w):
             guard MacScope.scope(raw, tag) == openChatId else { return }
             work = w
         case .job(let j):
             record(j.scoped(tag))
+            mutateOutbox { $0.apply(job: j) }
         case .snapshot, .system, .pong:
             break
         }
@@ -498,14 +685,15 @@ final class RemoteStore {
             messagesStale = false
         }
         rebuildIndex()
-        mac(for: id)?.send(WSClientMessage(type: .subscribe, chatId: MacScope.raw(id), cursors: true))
+        for m in macs where m !== mac(for: id) { m.subscribe(chat: nil) }
+        mac(for: id)?.subscribe(chat: MacScope.raw(id))
     }
 
     func close(chat id: String) {
         guard openChatId == id else { return }
         if !isPreview, !isDemo, !messagesStale { saveOpenChat(after: 0) }
         openChatId = nil
-        mac(for: id)?.send(WSClientMessage(type: .unsubscribe, chatId: MacScope.raw(id)))
+        mac(for: id)?.subscribe(chat: nil)
     }
 
     func loadOlder() async {
@@ -579,50 +767,314 @@ final class RemoteStore {
 
     // MARK: Commands
 
-    /// Sends a command to its Mac (`RemoteCommand.mac`) and waits for its final job. Nothing is queued while offline.
+    /// Sends a command to its Mac (`RemoteCommand.mac`) and returns its final job. It shows at once: an answered prompt
+    /// collapses, a reply appears as a bubble, a stop shows "stopping…" (`Overlay`), drawn over the Mac's state until
+    /// the Mac's own state shows the same. Over the live socket on a protocol-5 Mac, else REST. Offline, replies wait
+    /// and go when the Mac is back; other commands are refused as before. `prompt`: the prompt an answer is for.
     @discardableResult
-    func perform(_ c: RemoteCommand) async -> Job? {
-        if isPreview { return await simulate(c) }
+    func perform(_ c: RemoteCommand, prompt: PendingPrompt? = nil) async -> Job? {
+        if isPreview { return await simulate(c, prompt: prompt) }
         guard let m = mac(key: c.mac) else {
             toast = Toast(message: "That Mac isn't paired with this iPhone any more.", isError: true)
             return nil
         }
-        guard let client = m.client, m.canSend else {
+        guard m.client != nil, m.canSend || c.effect.waitsOffline else {
             toast = Toast(message: (hasSeveralMacs ? m.name : "Your Mac") + " is offline — nothing was sent.", isError: true)
             return nil
         }
-        let tag = self.tag(m)
-        pending[c.requestId] = c
+        let cmd = c.liveCommand
+        if let prompt { answered[cmd.cid] = prompt }
+        if case .answer(_, let pid, _) = c.effect { Task { await Notifications.clear(promptIds: [pid]) } }
+        if c.effect == .other { pending[c.requestId] = c }
         defer { pending[c.requestId] = nil }
-        do {
-            let job = try await client.perform(c).scoped(tag)
-            record(job)
-            let final = await waitForFinal(job, c, on: m)
-            if final.status == .failed || final.status == .blocked {
-                toast = Toast(message: final.reason ?? "\(c.label) failed.", isError: true)
+        mutateOutbox { $0.add(cmd, effect: c.effect, mac: m.key, online: m.canSend) }
+        flush(m)
+        return await finalJob(cmd.cid)
+    }
+
+    /// Answers a prompt (the card collapses in the same frame).
+    func answer(_ p: PendingPrompt, decision: PromptDecision, answers: [String: String]? = nil) async {
+        // A failed earlier answer to it is replaced by this one.
+        if case .failed(_, let old) = card(for: p) { dismiss(old) }
+        await perform(.answer(chatId: p.chatId, promptId: p.id, decision: decision, answers: answers), prompt: p)
+    }
+
+    /// Writes what waits in the outbox for this Mac: over the socket (live), or as REST posts (older Macs).
+    private func flush(_ m: MacLink) {
+        guard m.canSend, let client = m.client else { return }
+        for e in outbox.toSend(mac: m.key) where !inFlight.contains(e.cid) {
+            inFlight.insert(e.cid)
+            if m.speaksLive {
+                Task {
+                    let ok = await m.send(command: e.command)
+                    inFlight.remove(e.cid)
+                    if ok { mutateOutbox { $0.markSent(e.cid) } }
+                }
+            } else {
+                mutateOutbox { $0.markSent(e.cid) }
+                Task {
+                    defer { inFlight.remove(e.cid) }
+                    await post(e, client: client, on: m)
+                }
             }
-            return final
-        } catch RemoteError.unauthorized {
-            lostPairing(m)
-            return nil
-        } catch {
-            show(error)
-            return nil
         }
     }
 
-    /// Demo mode: pretend the Mac did it after a moment.
-    private func simulate(_ c: RemoteCommand) async -> Job {
-        pending[c.requestId] = c
-        try? await Task.sleep(for: .seconds(1))
-        pending[c.requestId] = nil
+    /// One outbox entry over REST (a Mac without `/v1/live`): 202 → accepted; the job event or a re-read finishes it.
+    private func post(_ e: OutboxEntry, client: RemoteClient, on m: MacLink) async {
+        do {
+            let job = try await client.perform(path: e.command.path, body: e.command.bodyData())
+            record(job.scoped(tag(m)))
+            mutateOutbox { $0.apply(job: job) }
+        } catch RemoteError.unauthorized {
+            lostPairing(m)
+        } catch RemoteError.server(_, let message) {
+            mutateOutbox { $0.apply(ack: LiveAck(cid: e.cid, st: .failed, reason: message)) }
+        } catch {
+            // Transport: it stays sent; a dropped stream puts it back, or it times out as unconfirmed.
+        }
+    }
+
+    /// Waits for the command's entry to finish (done or failed); nil when it was dismissed first.
+    private func finalJob(_ cid: String) async -> Job? {
+        if let j = finished(cid) { return j }
+        guard outbox[cid] != nil else { return nil }
+        return await withCheckedContinuation { c in waiters[cid, default: []].append(c) }
+    }
+
+    private func finished(_ cid: String) -> Job? {
+        guard let e = outbox[cid], e.state == .done || e.state == .failed else { return nil }
+        if let id = e.job, let j = jobs.values.first(where: { $0.requestId == cid }) ?? jobs[id] { return j }
+        return Job(id: e.job ?? cid, requestId: cid, command: e.command.path, target: nil,
+                   status: e.state == .done ? .done : .failed, reason: e.reason, at: e.stateAt)
+    }
+
+    /// Changes the outbox, and only then (an unchanged outbox doesn't redraw anything) follows up.
+    private func mutateOutbox(_ f: (inout Outbox) -> Void) {
+        var box = outbox
+        f(&box)
+        guard box != outbox else { return }
+        outbox = box
+        outboxChanged()
+    }
+
+    /// After any change: wake waiters, toast failed plain commands, clear finished overlays, save, keep ticking.
+    private func outboxChanged(now: Date = Date()) {
+        for (cid, list) in waiters {
+            if let j = finished(cid) {
+                waiters[cid] = nil
+                list.forEach { $0.resume(returning: j) }
+            } else if outbox[cid] == nil {
+                waiters[cid] = nil
+                list.forEach { $0.resume(returning: nil) }
+            }
+        }
+        var box = outbox
+        for e in box.entries where e.state == .failed && e.effect == .other {
+            if toasted.insert(e.cid).inserted {
+                toast = Toast(message: e.reason ?? "That didn't go through.", isError: true)
+            }
+            box.dismiss(e.cid)
+        }
+        var tombs = tombstones
+        for m in macs {
+            let entries = box.entries.filter { $0.mac == m.key }
+            guard entries.contains(where: { $0.state == .done }) else { continue }
+            let open = openChatId.flatMap { mac(for: $0) === m ? MacScope.raw($0) : nil }
+            let sweep = Overlay.sweep(entries, openChat: open, messages: messages, queued: m.snapshot?.replies ?? [],
+                                      prompt: { [answered] cid in answered[cid].map(Self.raw) }, now: now)
+            for cid in sweep.dismiss { box.dismiss(cid); answered[cid] = nil; lastReread[cid] = nil }
+            if !sweep.tombstones.isEmpty { tombs[m.key, default: []].append(contentsOf: sweep.tombstones) }
+        }
+        if tombs != tombstones { tombstones = tombs }
+        if box != outbox { outbox = box }
+        saveOutbox(now: false)
+        ensureTicker()
+    }
+
+    private func ensureTicker() {
+        guard ticker == nil, !outbox.entries.isEmpty || !tombstones.isEmpty || !pushed.isEmpty else { return }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.tick() else { break }
+            }
+            self?.ticker = nil
+        }
+    }
+
+    /// Timeouts (no ack in 30 s, a prompt still open 10 s after its answer was taken), re-reads of older Macs' jobs, and
+    /// expiry of tombstones and pushed prompts. False once there is nothing left to watch.
+    private func tick(now: Date = Date()) -> Bool {
+        var box = outbox
+        for m in macs {
+            let entries = box.entries.filter { $0.mac == m.key }
+            var state: LiveState?
+            if entries.contains(where: { e in if e.state == .accepted, case .answer = e.effect { true } else { false } }) {
+                state = m.mode == .live ? m.live : m.snapshot.map { LiveState(epoch: "v4", seq: 0, entities: LiveEntities(snapshot: $0)) }
+            }
+            box.tick(now: now, state: state, mac: m.key)
+            if m.mode != .live, m.canSend, let client = m.client {
+                for e in entries where e.state == .accepted && now.timeIntervalSince(lastReread[e.cid] ?? e.stateAt) >= 5 {
+                    lastReread[e.cid] = now
+                    Task { await post(e, client: client, on: m) }   // same requestId: reports the job
+                }
+            }
+        }
+        if box != outbox { outbox = box; outboxChanged(now: now) }
+        let tombs = tombstones.compactMapValues { list -> [PromptTombstone]? in
+            let live = list.filter { now.timeIntervalSince($0.at) < Overlay.tombstoneLifetime }
+            return live.isEmpty ? nil : live
+        }
+        if tombs != tombstones { tombstones = tombs }
+        let fresh = pushed.filter { now.timeIntervalSince($0.at) < 60 && !caughtUp($0) }
+        if fresh != pushed { pushed = fresh }
+        return !outbox.entries.isEmpty || !tombstones.isEmpty || !pushed.isEmpty
+    }
+
+    private func saveOutbox(now: Bool) {
+        guard !isPreview else { return }
+        let saved = OutboxStore.Saved(outbox: outbox, tombstones: tombstones)
+        outboxSave?.cancel()
+        outboxSave = Task.detached(priority: .utility) {
+            if !now { try? await Task.sleep(for: .milliseconds(500)) }
+            guard !Task.isCancelled else { return }
+            OutboxStore.save(saved)
+        }
+    }
+
+    private static func raw(_ p: PendingPrompt) -> PendingPrompt {
+        var p = p
+        p.id = MacScope.raw(p.id)
+        p.chatId = MacScope.raw(p.chatId)
+        return p
+    }
+
+    // MARK: Overlays (what the screens draw)
+
+    /// A chat's prompts as the phone shows them: the Mac's, minus the ones answered from here (an answer on its way
+    /// keeps its prompt, drawn collapsed), plus one a push brought before the Mac's state had it.
+    func visiblePrompts(forChat id: String) -> [PendingPrompt] {
+        let all = snapshot?.prompts(forChat: id) ?? []
+        guard let m = mac(for: id) else { return all }
+        let entries = outbox.entries.filter { $0.mac == m.key }
+        var out = all
+        if !entries.isEmpty || !(tombstones[m.key] ?? []).isEmpty {
+            let keep = Set(Overlay.visible(all.map(Self.raw), entries: entries, tombstones: tombstones[m.key] ?? [],
+                                           prompt: { [answered] cid in answered[cid].map(Self.raw) }, now: Date()).map(\.id))
+            out = all.filter { keep.contains(MacScope.raw($0.id)) }
+        }
+        for p in pushed where p.prompt.chatId == id && !all.contains(where: { $0.id == p.prompt.id }) && !caughtUp(p) {
+            let tomb = (tombstones[m.key] ?? []).contains { $0.promptId == MacScope.raw(p.prompt.id) }
+            if !tomb, Overlay.answerEntry(for: Self.raw(p.prompt), in: entries)?.state != .done { out.append(p.prompt) }
+        }
+        return out
+    }
+
+    /// How a prompt's card draws: normal, collapsed ("✓ allowed") while the answer travels, or failed.
+    func card(for p: PendingPrompt) -> Overlay.Card {
+        guard let m = mac(for: p.id) ?? mac(for: p.chatId) else { return .normal }
+        return Overlay.card(for: Self.raw(p), in: outbox.entries.filter { $0.mac == m.key })
+    }
+
+    /// Reply bubbles to draw after a chat's transcript, oldest first.
+    func replyBubbles(chat id: String) -> [OutboxEntry] {
+        guard let m = mac(for: id) else { return [] }
+        let entries = outbox.entries.filter { $0.mac == m.key }
+        guard !entries.isEmpty else { return [] }
+        return Overlay.bubbles(chat: MacScope.raw(id), entries: entries, messages: id == openChatId ? messages : [],
+                               queued: m.snapshot?.replies ?? [])
+    }
+
+    /// The chat's activity with this phone's actions on top ("stopping…", "working" after an answer).
+    func shown(chat id: String, working: Bool) -> Overlay.Shown {
+        guard !outbox.entries.isEmpty, let m = mac(for: id) else { return .mac }
+        return Overlay.shown(chat: MacScope.raw(id), working: working, entries: outbox.entries.filter { $0.mac == m.key })
+    }
+
+    func isStopping(_ chatId: String) -> Bool { shown(chat: chatId, working: true) == .stopping }
+
+    /// Retry a failed command with the same cid (the Mac runs it at most once).
+    func retry(_ cid: String) {
+        guard let e = outbox[cid], let m = mac(key: e.mac) else { return }
+        toasted.remove(cid)
+        mutateOutbox { $0.retry(cid, online: m.canSend) }
+        flush(m)
+    }
+
+    /// Forget a failed or waiting command.
+    func dismiss(_ cid: String) {
+        answered[cid] = nil
+        mutateOutbox { $0.dismiss(cid) }
+    }
+
+    /// Edit a failed or waiting reply: it is taken back (a new command with a new cid goes when sent again) and its
+    /// text returned for the composer.
+    func edit(_ cid: String) -> String? {
+        guard let e = outbox[cid], case .reply(_, let text) = e.effect else { return nil }
+        dismiss(cid)
+        return text
+    }
+
+    /// A prompt from a push (`livePrompt`), shown before the Mac's state has it. `device`: the push's device id.
+    func pushedPrompt(_ p: PendingPrompt, device: String?, epoch: String?, seq: UInt64?) {
+        let scoped = PendingPrompt(id: scopedId(p.id, device), chatId: scopedId(p.chatId, device), profileId: scopedId(p.profileId, device),
+                                   chatTitle: p.chatTitle, toolName: p.toolName, summary: p.summary, detail: p.detail,
+                                   source: p.source, kind: p.kind, at: p.at, canAllowAlways: p.canAllowAlways,
+                                   viewOnly: p.viewOnly, questions: p.questions)
+        guard let m = mac(for: scoped.chatId) else { return }
+        let entry = PushedPrompt(prompt: scoped, mac: m.key, epoch: epoch, seq: seq, at: Date())
+        guard !caughtUp(entry) else { return }
+        pushed.removeAll { $0.prompt.id == scoped.id }
+        pushed.append(entry)
+        ensureTicker()
+    }
+
+    private func scopedId(_ raw: String, _ device: String?) -> String { MacRoute.scope(raw, device: device, keys: keys) }
+
+    /// The Mac's state has caught up with a pushed prompt: it is connected and at (or past) the push's seq.
+    private func caughtUp(_ p: PushedPrompt) -> Bool {
+        guard let m = mac(key: p.mac), m.canSend else { return false }
+        guard m.mode == .live else { return true }   // an older Mac's snapshot is complete
+        guard let seq = p.seq, p.epoch == m.live.epoch else { return m.live.isLoaded }
+        return m.live.seq >= seq
+    }
+
+    /// A Lock Screen answer to a prompt went through: keep it hidden in the app until the Mac's state drops it.
+    func answeredElsewhere(promptId: String, chatId: String) {
+        guard let m = mac(for: chatId) else { return }
+        let p = snapshot?.prompts.first { $0.id == promptId }
+        tombstones[m.key, default: []].append(PromptTombstone(
+            chatId: MacScope.raw(chatId), promptId: MacScope.raw(promptId), toolUseId: Overlay.toolUseId(promptId: promptId, chatId: chatId),
+            question: p?.kind == .question, toolName: p?.toolName ?? "", summary: p?.summary ?? "",
+            promptAt: p?.at ?? Date(), at: Date()))
+        ensureTicker()
+    }
+
+    /// Demo mode: pretend the Mac did it after a moment, with the same overlays as the real thing.
+    private func simulate(_ c: RemoteCommand, prompt: PendingPrompt? = nil) async -> Job {
         let m = mac(key: c.mac)
         let tag = m.map(self.tag)
+        let cmd = c.liveCommand
+        if c.effect != .other, let m {
+            if let prompt { answered[cmd.cid] = prompt }
+            mutateOutbox { $0.add(cmd, effect: c.effect, mac: m.key, online: true); $0.markSent(cmd.cid) }
+            try? await Task.sleep(for: .milliseconds(250))
+            mutateOutbox { $0.apply(ack: LiveAck(cid: cmd.cid, job: "demo-" + cmd.cid, st: .running)) }
+        } else {
+            pending[c.requestId] = c
+        }
+        try? await Task.sleep(for: .seconds(1))
+        pending[c.requestId] = nil
         // An answered prompt goes away, as it would once the Mac passed the answer on.
         if c.key.hasPrefix("prompt:"), let m, var s = m.snapshot {
             let id = MacScope.raw(String(c.key.dropFirst("prompt:".count)))
             s.prompts.removeAll { $0.id == id }
             m.setPreview(snapshot: s)
+        }
+        // A reply shows up in the open transcript, replacing its bubble.
+        if case .reply(let chat, let text) = c.effect, let open = openChatId, MacScope.raw(open) == chat {
+            upsert([ChatMessage(id: "demo-" + cmd.cid, kind: .user, at: Date(), text: text)])
         }
         // A hidden account leaves the lists (and comes back), as the Mac would do it.
         if c.key.hasPrefix("account:"), let b = try? WireCoder.decoder.decode(AccountVisibilityBody.self, from: c.body),
@@ -636,26 +1088,10 @@ final class RemoteStore {
             }
             m.setPreview(snapshot: s.ordered())
         }
+        mutateOutbox { $0.apply(LiveChange(causes: [cmd.cid])) }
         if isDemo { toast = Toast(message: "demo · \(c.label.lowercased()) simulated, nothing was sent", isError: false) }
         return Job(id: "demo-" + c.requestId, requestId: c.requestId, command: c.label, target: nil, status: .done, at: Date())
             .scoped(tag ?? nil)
-    }
-
-    /// Final status arrives over the WebSocket; the command is also resent now and then (same requestId,
-    /// so the bridge just reports the job) in case that event was lost in a reconnect.
-    private func waitForFinal(_ start: Job, _ c: RemoteCommand, on m: MacLink) async -> Job {
-        var job = start
-        var waited: Double = 0, sinceResend: Double = 0
-        while !job.status.isFinal && waited < 600 {
-            try? await Task.sleep(for: .milliseconds(250))
-            waited += 0.25; sinceResend += 0.25
-            if let j = jobs[job.id] { job = j }
-            if !job.status.isFinal, m.canSend, sinceResend >= (waited < 30 ? 5 : 15), let client = m.client {
-                sinceResend = 0
-                if let j = try? await client.perform(c).scoped(tag(m)) { record(j); job = j }
-            }
-        }
-        return job
     }
 
     private func record(_ j: Job) {
