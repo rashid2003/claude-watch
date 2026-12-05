@@ -22,7 +22,12 @@ ordered by what unblocks the most.
   tab or Session Watch; Claude app chats → their window or Session Watch. Mac notifications follow it.
   Session Watch scrolls to and highlights the chat; "needs you" rows get ignore buttons.
 
-## Batch 2 — what blocks daily use
+## Batch 2 — what blocks daily use (built, merged on `feat/answer-everywhere`, Mac 0.6.0 + iOS 202612051536)
+
+Done: relay watchdog + jittered backoff; live usage (OAuth usage API, statusline cache fallback, reasons
+shown); `ProfileOrder` everywhere + hide/show accounts (Mac and iPhone); limit actions (other account,
+continue at reset, retry, open) + `ComposerPolicy`; perf pass 1 (26% → ~17% idle CPU; pass 2 running).
+
 
 0. **Bug: the Mac doesn't reconnect to the relay after a relay deploy.** Seen 2026-12-05: after
    `wrangler deploy` the Mac had no socket for 100 s+ and only came back on an app restart
