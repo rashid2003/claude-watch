@@ -12,7 +12,7 @@ support.html    where to write, what to include, what to expect
 terms.html      terms + the 14-day refund policy
 privacy.html    what is read, what is stored, what is never sent
 thanks.html     post-checkout (noindex)
-assets/         site.css · landing.js · billing.js · buddy.js · companion.js · companion-core.js · ui.js · og.png · og.svg · icon.svg
+assets/         site.css · landing.js · billing.js · buddy.js (+ buddy/ sprite sheets) · companion.js · companion-core.js · ui.js · og.png · og.svg · icon.svg
                 (terminal.js: the old hero animation, no longer loaded by any page)
 ```
 
@@ -89,8 +89,12 @@ The copy is agent-first: Claude Code and the Claude desktop app are supported to
 Cursor appear only as "coming soon" (hero agent row) and "on the roadmap" (FAQ). `scripts/site-check.sh`
 enforces that.
 
-**Buddy** (`assets/buddy.js`) is rebuilt in SVG from `Sources/WatchProtocol/BuddyArt.swift`: Blobby, Pixel and
-Bolt, five moods, plus walk/sit/wave poses. On the landing page `assets/companion.js` (logic in
+**Buddy** (`assets/buddy.js`) is the app's own art: `scripts/render-buddy/render.sh` renders
+`BuddyView` (`Sources/WatchProtocol/BuddyArt.swift`) with SwiftUI into one lossless WebP strip per character
+and mood (`assets/buddy/`, 200px frames, loop lengths in `frames.json`), and buddy.js plays them. Blobby,
+Pixel and Bolt, five moods, plus walk (busy, faster), sit (a squash) and wave (celebrating) poses. Re-run the
+script after any change to BuddyArt.swift; `Tests/website/buddy-poses.html?still` shows frame 0 of every
+sheet next to `render-buddy compare`. On the landing page `assets/companion.js` (logic in
 `assets/companion-core.js`, tests in `Tests/website/`) puts one of them, chosen at random per visit, at the
 bottom of the screen:
 - it wanders and shows the app's notifications, each linking to its feature
