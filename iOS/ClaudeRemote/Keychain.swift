@@ -15,7 +15,7 @@ struct Credentials: Codable, Equatable, Sendable {
     var via: ConnectVia?
 }
 
-/// Direct = Tailscale / local network to the Mac's bridge; relay = through relay.sessionwatch.lajward.co.
+/// Direct = Tailscale / local network to the Mac's bridge; relay = through relay.swatch.lajward.dev.
 enum ConnectVia: String, Codable, CaseIterable, Sendable {
     case relay, auto, direct
 

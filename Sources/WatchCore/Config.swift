@@ -143,7 +143,10 @@ public struct Config: Codable, Sendable, Equatable {
     public var requireTailnetOwner: Bool = true
     /// Also reachable through the Session Watch relay, so phones need no Tailscale. End-to-end encrypted.
     public var relayEnabled: Bool = true
-    public var relayURL: String = "wss://relay.sessionwatch.lajward.co"
+    public var relayURL: String = Config.relayDefault
+    public static let relayDefault = "wss://relay.swatch.lajward.dev"
+    /// The relay's first address; a config that still holds it moves to `relayDefault`.
+    public static let relayOld = "wss://relay.sessionwatch.lajward.co"
     /// Mac app appearance: the menu bar item and the Dock icon (at least one stays on).
     public var showInMenuBar: Bool = true
     public var showInDock: Bool = true
@@ -173,6 +176,7 @@ public struct Config: Codable, Sendable, Equatable {
         requireTailnetOwner = try c.decodeIfPresent(Bool.self, forKey: .requireTailnetOwner) ?? d.requireTailnetOwner
         relayEnabled = try c.decodeIfPresent(Bool.self, forKey: .relayEnabled) ?? d.relayEnabled
         relayURL = try c.decodeIfPresent(String.self, forKey: .relayURL) ?? d.relayURL
+        if relayURL == Config.relayOld { relayURL = Config.relayDefault }
         showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? d.showInMenuBar
         showInDock = try c.decodeIfPresent(Bool.self, forKey: .showInDock) ?? d.showInDock
         system = try c.decodeIfPresent(SystemConfig.self, forKey: .system) ?? d.system

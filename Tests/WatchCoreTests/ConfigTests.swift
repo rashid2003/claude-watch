@@ -69,3 +69,13 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(partial.system.auto.afterSeconds, 120)
     }
 }
+
+final class RelayAddressTests: XCTestCase {
+    func testOldRelayAddressMovesToTheNewOne() throws {
+        let old = try JSONDecoder().decode(Config.self, from: Data(#"{"relayURL":"wss://relay.sessionwatch.lajward.co"}"#.utf8))
+        XCTAssertEqual(old.relayURL, "wss://relay.swatch.lajward.dev")
+        let own = try JSONDecoder().decode(Config.self, from: Data(#"{"relayURL":"wss://my.relay.example"}"#.utf8))
+        XCTAssertEqual(own.relayURL, "wss://my.relay.example", "a relay of your own is kept")
+        XCTAssertEqual(Config().relayURL, "wss://relay.swatch.lajward.dev")
+    }
+}

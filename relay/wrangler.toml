@@ -2,7 +2,12 @@ name = "session-watch-relay"
 main = "src/index.ts"
 compatibility_date = "2025-09-01"
 workers_dev = false
-routes = [{ pattern = "relay.sessionwatch.lajward.co", custom_domain = true }]
+# relay.swatch.lajward.dev is the address the apps use; the old one stays so phones paired
+# before the move can still connect and learn the new address from their Mac.
+routes = [
+  { pattern = "relay.swatch.lajward.dev", custom_domain = true },
+  { pattern = "relay.sessionwatch.lajward.co", custom_domain = true },
+]
 
 [observability]
 enabled = false
