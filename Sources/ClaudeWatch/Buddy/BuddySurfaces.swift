@@ -23,10 +23,19 @@ final class BuddyDock {
         h.frame = CGRect(origin: .zero, size: tile.size)
         tile.contentView = h
         host = h
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / 12, repeats: true) { [weak self] _ in
+        update()
+    }
+
+    /// 12 fps while something happens, 4 fps asleep, none while the displays sleep.
+    private func syncTimer() {
+        let want = enabled && ScreenState.shared.isAwake ? BuddyPacing.dockFrame(ctl.mood) : nil
+        guard want != timer?.timeInterval else { return }
+        timer?.invalidate(); timer = nil
+        guard let want else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: want, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.redraw() }
         }
-        update()
+        timer?.tolerance = want / 5   // lets macOS batch the wake-ups
     }
 
     private func view() -> DockBuddyView {
@@ -42,7 +51,9 @@ final class BuddyDock {
     func update() {
         guard enabled else { return }
         let n = ctl.state.needsYou.count + ctl.state.errors.count
-        NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
+        let badge = n > 0 ? String(n) : nil
+        if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
+        syncTimer()
     }
 }
 
@@ -83,24 +94,37 @@ final class BuddyMenuBar: NSObject, NSMenuDelegate {
             i.menu = m
             item = i
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / 8, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.redraw() }
-        }
         update()
     }
 
+    /// 8 fps while something happens; sleeping barely moves, so 4 fps; none while the displays sleep.
+    private func syncTimer() {
+        let want = item != nil && ScreenState.shared.isAwake ? BuddyPacing.menuBarFrame(ctl.mood) : nil
+        guard want != timer?.timeInterval else { return }
+        timer?.invalidate(); timer = nil
+        guard let want else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: want, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.redraw() }
+        }
+        timer?.tolerance = want / 5   // lets macOS batch the wake-ups
+    }
+
     func update() {
-        guard item != nil else { return }
-        item?.button?.toolTip = "Session Watch · \(ctl.mood.title)"
+        guard let button = item?.button else { return }
+        // Called every second: only touch the button when something on it changed.
+        let tip = "Session Watch · \(ctl.mood.title)"
+        if button.toolTip != tip { button.toolTip = tip }
         let n = ctl.state.needsYou.count
-        item?.button?.title = n > 0 ? " \(n)" : ""
-        item?.button?.imagePosition = n > 0 ? .imageLeading : .imageOnly
-        redraw()
+        let title = n > 0 ? " \(n)" : ""
+        if button.title != title { button.title = title }
+        let pos: NSControl.ImagePosition = n > 0 ? .imageLeading : .imageOnly
+        if button.imagePosition != pos { button.imagePosition = pos }
+        syncTimer()
+        if button.image == nil { redraw() }
     }
 
     private func redraw() {
         guard let button = item?.button else { return }
-        // Sleeping barely moves: redraw it rarely.
         let t = Date.timeIntervalSinceReferenceDate
         let r = ImageRenderer(content: BuddyView(style: ctl.prefs.style, mood: ctl.mood, t: t, speed: ctl.speed)
             .frame(width: 22, height: 22))

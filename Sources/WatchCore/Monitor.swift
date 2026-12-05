@@ -210,9 +210,7 @@ public final class Monitor {
         return finished
     }
 
-    private static func mtime(_ url: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-    }
+    private static func mtime(_ url: URL) -> Date? { FileStat.mtime(url.path) }
 
     private func samples(for p: Profile) -> [UsageSample] {
         let url = p.dataDir.appendingPathComponent("plan-usage-history.json")

@@ -86,7 +86,12 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         bridge?.systemWatch = system
         system.onSample = { [weak self] h in
             self?.bridge?.systemSample(h)
-            DispatchQueue.main.async { self?.health = h }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // Each change redraws every view watching the model (menu bar label included), every 5 s:
+                // with no window open only a change of level (the sidebar badge, alerts) is pushed.
+                if self.health?.level != h.level || Self.anyWindowOpen { self.health = h }
+            }
         }
         system.onAlert = { [weak self] level, h in
             self?.post(title: SystemText.title(level, reasons: h.reasons), body: SystemText.body(reasons: h.reasons, apps: h.apps))
@@ -251,6 +256,12 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         // Leaving the Dock deactivates the app; keep the window in front.
         if wasVisible { DispatchQueue.main.async { self.showMain() } }
     }
+
+    /// One of the app's own windows (main, chats, settings, pairing) is on screen.
+    static var anyWindowOpen: Bool { NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) } }
+
+    /// The newest system reading, now (a window showing it just opened).
+    func refreshHealth() { if let h = system.latest { health = h } }
 
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(MainWindow.id) == true && $0.canBecomeMain }
