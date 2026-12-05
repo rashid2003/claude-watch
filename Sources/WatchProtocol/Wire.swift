@@ -141,10 +141,12 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
 
     /// One answerable single-select question with 1–4 options: the only kind of question the Lock Screen
     /// (notification actions, Live Activity buttons) can answer with one tap. The answer is keyed by the
-    /// question's text, so very long ones (over 1,000 bytes) are left to the app.
+    /// question's text, so very long ones (over 1,000 bytes) are left to the app, and so are options over
+    /// 150 bytes (a push carries them whole and stays under APNs' 4 KB).
     public var singleChoice: (question: String, options: [String])? {
         guard kind == .question, !isPlan, isAnswerable, let qs = questions, qs.count == 1, let q = qs.first,
-              !q.multiSelect, (1...Self.maxQuickOptions).contains(q.options.count), q.question.utf8.count <= 1000
+              !q.multiSelect, (1...Self.maxQuickOptions).contains(q.options.count), q.question.utf8.count <= 1000,
+              q.options.allSatisfy({ $0.label.utf8.count <= 150 })
         else { return nil }
         return (q.question, q.options.map(\.label))
     }
