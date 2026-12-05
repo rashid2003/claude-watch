@@ -119,7 +119,9 @@ final class BuddyPet {
             phase += (1 / 30) * 0.7 * ctl.speed
             let reach = min(150, max(0, min(home.x - vf.minX, vf.maxX - wanted.width - home.x)) + 40)
             let target = CGFloat(sin(phase)) * reach
-            walk.facingLeft = cos(phase) < 0
+            // Only on a turn: every write to a @Published re-evaluates the whole pet view.
+            let left = cos(phase) < 0
+            if walk.facingLeft != left { walk.facingLeft = left }
             offset += (target - offset) * 0.25
         } else {
             offset *= 0.9
@@ -157,12 +159,10 @@ struct BuddyPetView: View {
                            closeHelp: ctl.bubbleCloseHelp, onClose: hover ? { ctl.closeBubble() } : nil)
                     .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
             }
-            TimelineView(.animation(minimumInterval: BuddyPacing.petFrame(ctl.mood), paused: walk.paused)) { tl in
-                BuddyView(style: prefs.style, mood: ctl.mood, t: tl.date.timeIntervalSinceReferenceDate,
-                          speed: ctl.speed, facingLeft: walk.facingLeft)
-                    .frame(width: side, height: side)
-                    .scaleEffect(hover ? 1.08 : 1, anchor: .bottom)
-            }
+            BuddyFrame(style: prefs.style, mood: ctl.mood, speed: ctl.speed, facingLeft: walk.facingLeft,
+                       frameInterval: walk.paused ? nil : BuddyPacing.petFrame(ctl.mood))
+                .frame(width: side, height: side)
+                .scaleEffect(hover ? 1.08 : 1, anchor: .bottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: ctl.bubble?.title)
