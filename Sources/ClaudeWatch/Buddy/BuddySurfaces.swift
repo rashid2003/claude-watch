@@ -10,7 +10,7 @@ final class BuddyDock {
     private unowned let ctl: BuddyController
     private var enabled = false
     private var timer: Timer?
-    private var host: NSHostingView<DockBuddyView>?
+    private var tileView: BuddyFrameView?
 
     init(_ ctl: BuddyController) { self.ctl = ctl }
 
@@ -18,13 +18,26 @@ final class BuddyDock {
         enabled = on
         timer?.invalidate(); timer = nil
         let tile = NSApp.dockTile
-        guard on else { tile.contentView = nil; tile.badgeLabel = nil; tile.display(); return }
-        let h = NSHostingView(rootView: view())
-        h.frame = CGRect(origin: .zero, size: tile.size)
-        h.sizingOptions = []   // no constraint pass per frame
-        tile.contentView = h
-        host = h
+        guard on else { tile.contentView = nil; tileView = nil; tile.badgeLabel = nil; tile.display(); return }
+        // Core Graphics, not a SwiftUI host: replacing a hosting view's root view every frame ran
+        // a whole SwiftUI update per frame.
+        let v = BuddyFrameView(frame: CGRect(origin: .zero, size: tile.size))
+        v.background = Self.drawBackground
+        tile.contentView = v
+        tileView = v
         update()
+        redraw()
+    }
+
+    /// The rounded square in the mood's color behind the buddy, inset like the old SwiftUI tile.
+    static func drawBackground(_ c: inout CGBuddyCanvas, _ size: CGSize, _ mood: BuddyMood) {
+        let accent = BuddyPalette.accent(mood)
+        let r = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
+        c.paint(Path(roundedRect: r, cornerRadius: min(96, r.width / 2, r.height / 2), style: .continuous),
+                with: .gradient([accent.opacity(0.95), accent.opacity(0.55)], start: CGPoint(x: r.midX, y: r.minY),
+                                end: CGPoint(x: r.midX, y: r.maxY)))
+        c.translateBy(x: 14, y: 14)   // the buddy is drawn in the square minus 14 pt on each side
+        c.scaleBy(x: (size.width - 28) / max(1, size.width), y: (size.height - 28) / max(1, size.height))
     }
 
     /// 12 fps while something happens, 4 fps asleep, none while the displays sleep.
@@ -39,13 +52,10 @@ final class BuddyDock {
         timer?.tolerance = want / 5   // lets macOS batch the wake-ups
     }
 
-    private func view() -> DockBuddyView {
-        DockBuddyView(style: ctl.prefs.style, mood: ctl.mood, t: Date.timeIntervalSinceReferenceDate, speed: ctl.speed)
-    }
-
     private func redraw() {
-        guard enabled, let host else { return }
-        host.rootView = view()
+        guard enabled, let v = tileView else { return }
+        v.style = ctl.prefs.style; v.mood = ctl.mood; v.speed = ctl.speed
+        v.needsDisplay = true
         NSApp.dockTile.display()
     }
 
@@ -55,19 +65,6 @@ final class BuddyDock {
         let badge = n > 0 ? String(n) : nil
         if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
         syncTimer()
-    }
-}
-
-struct DockBuddyView: View {
-    var style: BuddyStyle, mood: BuddyMood, t: Double, speed: Double
-    var body: some View {
-        let c = BuddyPalette.accent(mood)
-        ZStack {
-            RoundedRectangle(cornerRadius: 96, style: .continuous)
-                .fill(LinearGradient(colors: [c.opacity(0.95), c.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                .padding(8)
-            BuddyView(style: style, mood: mood, t: t, speed: speed).padding(14)
-        }
     }
 }
 
@@ -126,11 +123,16 @@ final class BuddyMenuBar: NSObject, NSMenuDelegate {
 
     private func redraw() {
         guard let button = item?.button else { return }
-        let t = Date.timeIntervalSinceReferenceDate
-        let r = ImageRenderer(content: BuddyView(style: ctl.prefs.style, mood: ctl.mood, t: t, speed: ctl.speed)
-            .frame(width: 22, height: 22))
-        r.scale = NSScreen.main?.backingScaleFactor ?? 2
-        if let img = r.nsImage { img.isTemplate = false; button.image = img }
+        // Drawn with Core Graphics when AppKit renders the image: an ImageRenderer ran SwiftUI every frame.
+        let (style, mood, speed, t) = (ctl.prefs.style, ctl.mood, ctl.speed, Date.timeIntervalSinceReferenceDate)
+        let img = NSImage(size: CGSize(width: 22, height: 22), flipped: true) { rect in
+            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            var c = CGBuddyCanvas(cg)
+            BuddyArt.render(&c, size: rect.size, style: style, mood: mood, t: t, speed: speed)
+            return true
+        }
+        img.isTemplate = false
+        button.image = img
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
