@@ -128,6 +128,31 @@ public final class RelayConnector: @unchecked Sendable {
         }
     }
 
+    /// Going to sleep (or otherwise away for a while): tells the relay why on the control socket, so phones that try
+    /// meanwhile hear "asleep since …" instead of a bare "offline", then stops like `stop()`. `done` runs once the
+    /// frame went out, or failed to (call `start()` to come back). Older relays ignore the frame.
+    public func goAway(_ why: String, done: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            let task = control
+            let connected = status == .connected
+            running = false
+            generation += 1
+            pipes.values.forEach { $0.close() }
+            pipes = [:]
+            status = .off
+            control = nil
+            guard let task, connected,
+                  let frame = try? JSONSerialization.data(withJSONObject: ["t": "away", "why": why]) else {
+                task?.cancel(with: .goingAway, reason: nil)
+                return done()
+            }
+            task.send(.string(String(decoding: frame, as: UTF8.self))) { _ in
+                task.cancel(with: .goingAway, reason: nil)
+                done()
+            }
+        }
+    }
+
     // MARK: Control socket
 
     private func request(_ url: URL) -> URLRequest {

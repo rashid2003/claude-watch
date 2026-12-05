@@ -44,6 +44,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     private var promptPushes = PromptPushLedger()
     private var firstSnapshot = true
     private var sleepAssertion: IOPMAssertionID = 0
+    /// Between willSleep and didWake: the relay stays off (it said "away") until the Mac is back.
+    private var asleep = false
     private let work = DispatchQueue(label: "claude-watch.remote-actions")
     /// CLI dirs and whether the `claude` CLI is found: looked up off the snapshot path, at most once a minute.
     private var cliInfo: (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)?
@@ -144,10 +146,21 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         // Delivered on the main thread; the system waits for observers, so the goodbye push gets out before sleep.
         powerObservers = [
             nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self] _ in
-                self?.macGoingOffline(LiveLimits.Offline.sleep)
+                guard let self else { return }
+                // Tell the relay first (phones then hear "asleep since …"), in parallel with the Live Activity pushes.
+                let away = DispatchGroup()
+                if let r = lock.withLock({ self.asleep = true; return self.relay }) {
+                    away.enter()
+                    r.goAway("sleep") { away.leave() }
+                }
+                macGoingOffline(LiveLimits.Offline.sleep)
+                _ = away.wait(timeout: .now() + 1)
             },
             nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
-                self?.macWoke()
+                guard let self else { return }
+                let r = lock.withLock { self.asleep = false; return self.relay }
+                r?.start()
+                macWoke()
             },
         ]
     }
@@ -170,7 +183,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         driveLiveActivities(merged)
         drainReplies(merged)
         fireScheduled(merged)
-        evaluateKeepAwake()
+        evaluateKeepAwake(merged)
         syncRelay()
     }
 
@@ -186,6 +199,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             r.stop()
             relay = nil
         }
+        // Back on after a sleep whose didWake went missing (start() does nothing when already running).
+        if want, let r = relay, !lock.withLock({ asleep }) { r.start() }
         guard want, relay == nil else { return }
         do {
             let r = try RelayConnector(url: cfg.relayURL, identity: RelayIdentity.loadOrCreate(at: Paths.relayIdentity),
@@ -1012,10 +1027,12 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                               macId: server.macId)
     }
 
-    private func evaluateKeepAwake() {
+    /// On every snapshot (and when devices change); the assertion itself only changes when the answer does.
+    private func evaluateKeepAwake(_ snap: Snapshot? = nil) {
         let cfg = monitor.config
         let onAC = (IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?) == kIOPMACPowerKey
-        setKeepAwake(cfg.keepAwakeWhenPaired && !server.devices.all.isEmpty && (onAC || !cfg.keepAwakeOnlyOnAC))
+        let reason = KeepAwake.reason(cfg, paired: !server.devices.all.isEmpty, onAC: onAC, snapshot: snap ?? snapshot())
+        setKeepAwake(reason != nil)
     }
 
     private func setKeepAwake(_ on: Bool) {
@@ -1023,7 +1040,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if on, sleepAssertion == 0 {
                 IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                                             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                            "ClaudeWatch: keep the Mac reachable from the paired iPhone" as CFString, &sleepAssertion)
+                                            "Session Watch: keep this Mac reachable from the paired iPhone while Claude works" as CFString, &sleepAssertion)
             } else if !on, sleepAssertion != 0 {
                 IOPMAssertionRelease(sleepAssertion)
                 sleepAssertion = 0

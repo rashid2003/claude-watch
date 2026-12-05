@@ -89,7 +89,7 @@ public enum RelayStream {
     /// Phone: dial the Mac through the relay and agree keys. Throws `RelayPipeError.closed("mac offline")`
     /// and similar when the relay turns the stream away.
     public static func dial(_ info: RelayInfo, session: URLSession, timeout: TimeInterval = 10) async throws -> (URLSessionWebSocketTask, RelayChannel) {
-        guard let url = info.phoneURL else { throw RelayPipeError.closed("Bad relay address.") }
+        guard let url = info.phonePresenceURL else { throw RelayPipeError.closed("Bad relay address.") }
         let hs = try RelayHandshake.Phone(macKey: info.macKey)
         let task = session.webSocketTask(with: url)
         task.maximumMessageSize = 2 << 20

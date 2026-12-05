@@ -12,6 +12,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(cfg.defaultRetryMode, .cli)
         XCTAssertEqual(cfg.retryMessage, "go on")
         XCTAssertEqual(cfg.bridgePort, 7433)
+        XCTAssertTrue(cfg.keepAwakeWhileChatsRun, "a config from before the setting keeps the Mac awake while chats run")
     }
 
     func testRoundTripThroughFile() throws {
@@ -33,6 +34,7 @@ final class ConfigTests: XCTestCase {
         cfg.requireTailnetOwner = false
         cfg.keepAwakeWhenPaired = true
         cfg.keepAwakeOnlyOnAC = false
+        cfg.keepAwakeWhileChatsRun = false
         cfg.profiles["p1"] = ProfileConfig(name: "Work", retryMode: .cli)
         try cfg.save(to: url)
 

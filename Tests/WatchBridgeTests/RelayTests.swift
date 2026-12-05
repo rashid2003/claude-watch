@@ -86,6 +86,7 @@ final class RelayLiveTests: XCTestCase {
             _ = try await RelayStream.dial(info, session: URLSession(configuration: .ephemeral), timeout: 5)
             XCTFail("dialled an offline Mac")
         } catch {
+            // A room no Mac ever joined: the bare reason, no time or cause.
             XCTAssertEqual((error as? RelayPipeError)?.errorDescription, "mac offline")
         }
     }

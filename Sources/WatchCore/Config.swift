@@ -145,6 +145,9 @@ public struct Config: Codable, Sendable, Equatable {
     /// Prevent idle sleep while a phone is paired, so it can reach the Mac.
     public var keepAwakeWhenPaired: Bool = false
     public var keepAwakeOnlyOnAC: Bool = true
+    /// Prevent idle sleep (the display may still sleep) while a phone is paired and a Claude chat is working or
+    /// waiting on an answer, on battery too: sleeping would pause the chat and cut the phone off.
+    public var keepAwakeWhileChatsRun: Bool = true
     /// Only accept phones signed into the same Tailscale account as this Mac (`tailscale whois`).
     public var requireTailnetOwner: Bool = true
     /// Also reachable through the Session Watch relay, so phones need no Tailscale. End-to-end encrypted.
@@ -188,6 +191,7 @@ public struct Config: Codable, Sendable, Equatable {
         bridgePort = try c.decodeIfPresent(Int.self, forKey: .bridgePort) ?? d.bridgePort
         keepAwakeWhenPaired = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeWhenPaired) ?? d.keepAwakeWhenPaired
         keepAwakeOnlyOnAC = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeOnlyOnAC) ?? d.keepAwakeOnlyOnAC
+        keepAwakeWhileChatsRun = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeWhileChatsRun) ?? d.keepAwakeWhileChatsRun
         requireTailnetOwner = try c.decodeIfPresent(Bool.self, forKey: .requireTailnetOwner) ?? d.requireTailnetOwner
         relayEnabled = try c.decodeIfPresent(Bool.self, forKey: .relayEnabled) ?? d.relayEnabled
         relayURL = try c.decodeIfPresent(String.self, forKey: .relayURL) ?? d.relayURL

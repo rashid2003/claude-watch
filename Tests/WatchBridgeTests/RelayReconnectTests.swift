@@ -123,6 +123,31 @@ final class RelayReconnectTests: XCTestCase {
         RunLoop.current.run(until: Date() + 1)
         XCTAssertEqual(relay.connectionCount, 1)
     }
+
+    /// Before sleep the Mac says why on the control socket, then stays off the relay until started again.
+    func testGoAwayTellsTheRelayAndStaysOff() throws {
+        try start { _ in .answer }
+        waitFor("connected") { connectedCount >= 1 }
+        let sent = expectation(description: "away sent")
+        connector.goAway("sleep") { sent.fulfill() }
+        wait(for: [sent], timeout: 5)
+        waitFor("the away frame") { !relay.received.isEmpty }
+        let frame = try XCTUnwrap(relay.received.first)
+        let obj = try XCTUnwrapJSON(frame)
+        XCTAssertEqual(obj["t"], "away")
+        XCTAssertEqual(obj["why"], "sleep")
+        XCTAssertEqual(connector.status, .off)
+        let count = relay.connectionCount
+        RunLoop.current.run(until: Date() + 0.5)   // several backoffs' worth: no redial while away
+        XCTAssertEqual(relay.connectionCount, count)
+
+        connector.start()
+        waitFor("reconnected after wake") { connectedCount >= 2 }
+    }
+
+    private func XCTUnwrapJSON(_ s: String) throws -> [String: String] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: String])
+    }
 }
 
 private final class Counter: @unchecked Sendable {
@@ -130,4 +155,5 @@ private final class Counter: @unchecked Sendable {
     private var n = 0
     var value: Int { lock.lock(); defer { lock.unlock() }; return n }
     func add() { lock.lock(); n += 1; lock.unlock() }
+
 }

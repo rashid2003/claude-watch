@@ -23,9 +23,12 @@ final class FakeRelay: @unchecked Sendable {
     private let queue = DispatchQueue(label: "fake.relay")
     private let modeFor: @Sendable (Int) -> Mode
     private var connections: [NWConnection] = []
+    private var texts: [String] = []
     private(set) var port: UInt16 = 0
 
     var connectionCount: Int { queue.sync { connections.count } }
+    /// Text frames other than pings, in the order they came (`{"t":"away",…}`).
+    var received: [String] { queue.sync { texts } }
 
     init(modeFor: @escaping @Sendable (Int) -> Mode) throws {
         self.modeFor = modeFor
@@ -64,6 +67,9 @@ final class FakeRelay: @unchecked Sendable {
         c.receiveMessage { [weak self] data, _, _, error in
             guard let self, error == nil else { return }
             var pings = pings
+            if let data, !data.isEmpty, String(decoding: data, as: UTF8.self) != #"{"t":"ping"}"# {
+                texts.append(String(decoding: data, as: UTF8.self))
+            }
             if let data, String(decoding: data, as: UTF8.self) == #"{"t":"ping"}"# {
                 pings += 1
                 switch mode {

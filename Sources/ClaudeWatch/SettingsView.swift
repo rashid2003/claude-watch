@@ -123,7 +123,12 @@ struct SettingsView: View {
                 if cfg.relayEnabled && cfg.bridgeEnabled {
                     LabeledContent("Relay") { relayStatus }
                 }
-                Toggle("Keep awake when paired", isOn: bind(\.keepAwakeWhenPaired))
+                Toggle("Keep awake while Claude works", isOn: bind(\.keepAwakeWhileChatsRun))
+                Text("While an iPhone is paired and a chat is working or waiting for your answer, the Mac doesn't "
+                     + "fall asleep on its own, on battery too, so the iPhone can still reach it. The screen can still "
+                     + "turn off; closing the lid still puts the Mac to sleep.")
+                    .font(Theme.monoSmall).foregroundStyle(.secondary)
+                Toggle("Always keep awake when paired", isOn: bind(\.keepAwakeWhenPaired))
                 Toggle("Only on AC power", isOn: bind(\.keepAwakeOnlyOnAC))
                     .disabled(!cfg.keepAwakeWhenPaired)
                 Toggle("Answer terminal prompts and questions from iPhone",
