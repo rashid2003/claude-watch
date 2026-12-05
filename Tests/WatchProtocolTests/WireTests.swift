@@ -32,6 +32,16 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(s.at, t)
     }
 
+    func testLimitForecastCarriesWhyThereIsNoData() throws {
+        let f = try roundTrip(LimitForecast(percent: nil, source: "statusline cache", error: "usage API: HTTP 401 token rejected"))
+        XCTAssertEqual(f.error, "usage API: HTTP 401 token rejected")
+        XCTAssertEqual(f.source, "statusline cache")
+        // From a Mac without the fields.
+        let old = try WireCoder.decoder.decode(LimitForecast.self, from: Data(#"{"percent":12,"resetsFirst":false}"#.utf8))
+        XCTAssertEqual(old.percent, 12)
+        XCTAssertNil(old.error)
+    }
+
     func testSnapshotWithoutNewerKeysDecodes() throws {
         let json = #"{"at":1790600000,"accounts":[],"queue":[],"engineOwner":false,"scanning":false}"#
         let s = try WireCoder.decoder.decode(Snapshot.self, from: Data(json.utf8))

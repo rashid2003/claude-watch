@@ -124,7 +124,7 @@ func render(_ snap: Snapshot, width: Int, detailed: Bool = true) -> String {
             var fc = Fmt.forecast(f, pace: a.tokensPerHourNow, now: now)
             if let h = f.hitsAt, !f.resetsFirst, h.timeIntervalSince(now) < 3600, (f.percent ?? 0) < 100 { fc = A.clay(fc) }
             else { fc = A.dim(fc) }
-            let age = f.sampleAt.map { A.dim("  sampled " + Fmt.ago($0, now: now)) } ?? ""
+            let age = f.sampleAt.map { A.dim("  sampled " + Fmt.ago($0, now: now) + (f.source.map { " · " + $0 } ?? "")) } ?? ""
             out.append("  " + A.dim(label) + "  " + bar(f.percent) + "  " + pct + " " + fc + (detailed ? age : ""))
         }
         let pace = a.tokensPerHourNow > 0 ? " · pace " + Fmt.tokens(a.tokensPerHourNow) + "/h" : ""

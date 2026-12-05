@@ -152,17 +152,24 @@ public struct SessionStatus: Codable, Hashable, Sendable, Identifiable {
 
 public struct LimitForecast: Codable, Hashable, Sendable {
     public var percent: Double?        // best estimate "now"
-    public var samplePercent: Double?  // last observed by the desktop app
+    public var samplePercent: Double?  // last observed (usage API, statusline cache or desktop app)
     public var sampleAt: Date?
     public var ratePerHour: Double?    // % per hour
     public var hitsAt: Date?           // projected time the cap is reached
     public var resetsAt: Date?
     public var resetsFirst: Bool       // the window resets before the cap is hit
+    /// Where the last sample came from ("usage API", "statusline cache", "desktop app"), with a note when
+    /// the primary source failed. Nil from Macs without it.
+    public var source: String?
+    /// Why there is no percentage (every usage source failed), shown instead of a bare "no data".
+    public var error: String?
 
     public init(percent: Double? = nil, samplePercent: Double? = nil, sampleAt: Date? = nil, ratePerHour: Double? = nil,
-                hitsAt: Date? = nil, resetsAt: Date? = nil, resetsFirst: Bool = false) {
+                hitsAt: Date? = nil, resetsAt: Date? = nil, resetsFirst: Bool = false,
+                source: String? = nil, error: String? = nil) {
         self.percent = percent; self.samplePercent = samplePercent; self.sampleAt = sampleAt
         self.ratePerHour = ratePerHour; self.hitsAt = hitsAt; self.resetsAt = resetsAt; self.resetsFirst = resetsFirst
+        self.source = source; self.error = error
     }
 }
 
