@@ -312,7 +312,9 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     // MARK: Moving chats
 
-    func profile(_ id: String) -> Profile? { snapshot?.profiles.first { $0.id == id } }
+    /// A desktop profile from the snapshot, or a terminal one (`terminal:claude-3`) from its CLI config dir:
+    /// terminal chats carry those ids, and without them a click couldn't find the chat's terminal.
+    func profile(_ id: String) -> Profile? { snapshot?.profiles.first { $0.id == id } ?? monitor.profile(id: id) }
 
     func source(of s: SessionInfo) -> ChatLocation? {
         let parts = s.folder.split(separator: "/").map(String.init)
