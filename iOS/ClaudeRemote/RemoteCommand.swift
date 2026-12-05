@@ -71,6 +71,13 @@ struct RemoteCommand: Sendable {
         return .init("/v1/accounts/\(seg(profileId))/mode", b, requestId: b.requestId, key: Keys.mode(profileId), label: "Retry mode")
     }
 
+    /// Hide an account from Session Watch (nothing is deleted on the Mac), or show it again.
+    static func setAccountHidden(key: String, hidden: Bool) -> RemoteCommand {
+        let b = AccountVisibilityBody(key: key, hidden: hidden)
+        return .init("/v1/accounts/visibility", b, requestId: b.requestId, key: Keys.account(key),
+                     label: hidden ? "Hide account" : "Show account")
+    }
+
     static func move(sessionId: String, toLocationId: String) -> RemoteCommand {
         let b = MoveBody(sessionId: sessionId, toLocationId: toLocationId)
         return .init("/v1/moves", b, requestId: b.requestId, key: Keys.moveChat(sessionId), label: "Move")
@@ -125,6 +132,7 @@ enum Keys {
     static func prompt(_ id: String) -> String { "prompt:" + id }
     static func queue(_ id: String) -> String { "queue:" + id }
     static func mode(_ profile: String) -> String { "mode:" + profile }
+    static func account(_ hideKey: String) -> String { "account:" + hideKey }
     static func moveChat(_ session: String) -> String { "movechat:" + session }
     static func move(_ id: String) -> String { "move:" + id }
     static let newChat = "newchat"

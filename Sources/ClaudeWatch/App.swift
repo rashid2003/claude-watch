@@ -203,6 +203,9 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     func setMode(_ mode: RetryMode, _ profileId: String) { monitor.setRetryMode(mode, for: profileId) }
 
+    /// Hides an account from every list (its chats, transcripts and settings stay), or shows it again.
+    func setAccount(_ key: String, hidden: Bool) { updateConfig { $0.setAccount(key, hidden: hidden) } }
+
     // MARK: Config
 
     /// Applies `change` here at once, then saves config.json through the Monitor (which re-reads
@@ -562,6 +565,7 @@ struct AccountCard: View {
                     .foregroundStyle(Theme.color(a.state))
             }
             .font(Theme.mono)
+            .contextMenu { HideAccountButton(a: a) }
             LimitRow(label: "5h", f: a.fiveHour, pace: a.tokensPerHourNow, now: now)
             LimitRow(label: "7d", f: a.weekly, pace: a.tokensPerHourNow, now: now)
             HStack {
@@ -867,5 +871,16 @@ struct ClaudeWatchApp: App {
         Settings {
             SettingsView().environmentObject(model).frame(width: 560, height: 640)
         }
+    }
+}
+
+/// "Hide account" for an account's context menu. Settings → Accounts shows it again.
+struct HideAccountButton: View {
+    let a: AccountStatus
+    @EnvironmentObject var model: WatchModel
+
+    var body: some View {
+        Button("Hide account") { model.setAccount(a.hideKey, hidden: true) }
+            .help("Leave this account out of Session Watch. Nothing is deleted; Settings → Accounts brings it back.")
     }
 }

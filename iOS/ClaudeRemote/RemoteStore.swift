@@ -78,7 +78,7 @@ final class RemoteStore {
         credentials = Keychain.load()
         if let credentials { client = RemoteClient(credentials: credentials) }
         if credentials != nil, let cached = SnapshotCache.load() {
-            snapshot = cached.snapshot
+            snapshot = cached.snapshot.ordered()
             lastUpdated = cached.receivedAt
         }
         // "try demo" was chosen last time and nothing has been paired since.
@@ -347,7 +347,9 @@ final class RemoteStore {
 
     private func handle(_ m: WSServerMessage) {
         switch m {
-        case .snapshot(let s):
+        case .snapshot(let snap):
+            // Older Macs send accounts in discovery order; every list here uses `ProfileOrder`.
+            let s = snap.ordered()
             snapshot = s
             lastUpdated = Date()
             live.update(s, macName: credentials?.macName ?? "Mac")
@@ -544,6 +546,18 @@ final class RemoteStore {
         if c.key.hasPrefix("prompt:") {
             let id = String(c.key.dropFirst("prompt:".count))
             snapshot?.prompts.removeAll { $0.id == id }
+        }
+        // A hidden account leaves the lists (and comes back), as the Mac would do it.
+        if c.key.hasPrefix("account:"), let b = try? WireCoder.decoder.decode(AccountVisibilityBody.self, from: c.body),
+           var s = snapshot {
+            if b.hidden, let a = s.accounts.first(where: { $0.hideKey == b.key }) {
+                s.accounts.removeAll { $0.hideKey == b.key }
+                s.hiddenAccounts.append(HiddenAccount(id: b.key, name: a.profile.name, lastActiveAt: ProfileOrder.lastActive(a)))
+            } else if !b.hidden, let i = s.hiddenAccounts.firstIndex(where: { $0.id == b.key }) {
+                s.hiddenAccounts.remove(at: i)
+                if let a = Fixtures.snapshot.accounts.first(where: { $0.hideKey == b.key }) { s.accounts.append(a) }
+            }
+            snapshot = s.ordered()
         }
         if isDemo { toast = Toast(message: "demo · \(c.label.lowercased()) simulated, nothing was sent", isError: false) }
         return Job(id: "demo-" + c.requestId, requestId: c.requestId, command: c.label, target: nil, status: .done, at: Date())

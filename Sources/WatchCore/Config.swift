@@ -152,6 +152,8 @@ public struct Config: Codable, Sendable, Equatable {
     public var showInDock: Bool = true
     /// System health: disk thresholds and the opt-in auto-act.
     public var system = SystemConfig()
+    /// Accounts hidden from Session Watch (`AccountStatus.hideKey`). Their data is left alone.
+    public var hiddenAccounts: [String] = []
 
     public init() {}
 
@@ -180,6 +182,13 @@ public struct Config: Codable, Sendable, Equatable {
         showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? d.showInMenuBar
         showInDock = try c.decodeIfPresent(Bool.self, forKey: .showInDock) ?? d.showInDock
         system = try c.decodeIfPresent(SystemConfig.self, forKey: .system) ?? d.system
+        hiddenAccounts = try c.decodeIfPresent([String].self, forKey: .hiddenAccounts) ?? []
+    }
+
+    /// Hides (or shows again) the account with this `hideKey`.
+    public mutating func setAccount(_ key: String, hidden: Bool) {
+        hiddenAccounts.removeAll { $0 == key }
+        if hidden { hiddenAccounts.append(key) }
     }
 
     public func retryMode(for profileId: String) -> RetryMode {

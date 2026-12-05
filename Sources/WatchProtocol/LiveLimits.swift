@@ -88,7 +88,7 @@ public struct LiveLimits: Codable, Hashable, Sendable {
 
     public init(_ snap: Snapshot) {
         let working: (SessionStatus) -> Bool = { !$0.info.isArchived && $0.activity == .working }
-        let rows: [Account] = snap.accounts.map { a in
+        let rows: [Account] = ProfileOrder.sorted(snap.accounts, now: snap.at).map { a in
             let n = Self.split(a.profile.name)
             return Account(id: a.id, name: n.title, org: n.org, state: a.running || a.state == .offline ? a.state : .offline,
                            five: a.fiveHour.percent.map { Int($0.rounded()) }, week: a.weekly.percent.map { Int($0.rounded()) },
@@ -97,7 +97,7 @@ public struct LiveLimits: Codable, Hashable, Sendable {
                            limitedUntil: a.state == .limited ? a.limitedUntil?.timeIntervalSince1970.rounded() : nil,
                            working: a.sessions.filter(working).count)
         }
-        // Keep the Mac's order (people learn where each account sits); when there are too many, keep the ones that matter.
+        // Keep `ProfileOrder` (running and recently active first); when there are too many, keep the ones that matter.
         var kept = rows
         if rows.count > Self.maxAccounts {
             let rank: (Account) -> Int = { a in

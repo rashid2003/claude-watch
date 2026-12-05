@@ -183,17 +183,20 @@ public struct AccountStatus: Codable, Hashable, Sendable, Identifiable {
     public var tokensPerHourNow: Double  // weighted, last 30 min
     public var sessions: [SessionStatus] // recent / relevant, newest first
     public var retryMode: RetryMode
+    /// The newest chat activity on the account, listed or not (nil from Macs without it): orders the accounts.
+    public var lastActiveAt: Date? = nil
     public var id: String { profile.id }
 
     public init(profile: Profile, memberProfileIds: [String], alsoOpenIn: [String], accountUuid: String?,
                 running: Bool, pid: Int32?, state: AccountState, limitedUntil: Date?, limitKind: LimitKind?,
                 fiveHour: LimitForecast, weekly: LimitForecast, tokens5h: Double, tokens7d: Double,
-                tokensPerHourNow: Double, sessions: [SessionStatus], retryMode: RetryMode) {
+                tokensPerHourNow: Double, sessions: [SessionStatus], retryMode: RetryMode, lastActiveAt: Date? = nil) {
         self.profile = profile; self.memberProfileIds = memberProfileIds; self.alsoOpenIn = alsoOpenIn
         self.accountUuid = accountUuid; self.running = running; self.pid = pid; self.state = state
         self.limitedUntil = limitedUntil; self.limitKind = limitKind; self.fiveHour = fiveHour
         self.weekly = weekly; self.tokens5h = tokens5h; self.tokens7d = tokens7d
         self.tokensPerHourNow = tokensPerHourNow; self.sessions = sessions; self.retryMode = retryMode
+        self.lastActiveAt = lastActiveAt
     }
 }
 
@@ -227,17 +230,20 @@ public struct Snapshot: Codable, Sendable {
     public var replies: [QueuedReply] = []
     /// Unsent composer text per chat id, from the phone or the desktop window (bridge only).
     public var drafts: [String: ChatDraft] = [:]
+    /// Accounts the user hid: left out of `accounts`, `profiles`, `locations`, `prompts` and `queue`.
+    public var hiddenAccounts: [HiddenAccount] = []
 
     public init(at: Date, accounts: [AccountStatus], queue: [RetryItem], engineOwner: Bool, scanning: Bool,
                 moves: [PendingMove] = [], locations: [ChatLocation] = [], profiles: [Profile] = [],
                 prompts: [PendingPrompt] = [], systemLevel: HealthLevel? = nil, replies: [QueuedReply] = [],
-                drafts: [String: ChatDraft] = [:]) {
+                drafts: [String: ChatDraft] = [:], hiddenAccounts: [HiddenAccount] = []) {
         self.at = at; self.accounts = accounts; self.queue = queue; self.engineOwner = engineOwner
         self.scanning = scanning; self.moves = moves; self.locations = locations; self.profiles = profiles
         self.prompts = prompts; self.systemLevel = systemLevel; self.replies = replies; self.drafts = drafts
+        self.hiddenAccounts = hiddenAccounts
     }
 
-    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts }
+    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts, hiddenAccounts }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -253,6 +259,7 @@ public struct Snapshot: Codable, Sendable {
         systemLevel = try c.decodeIfPresent(HealthLevel.self, forKey: .systemLevel)
         replies = try c.decodeIfPresent([QueuedReply].self, forKey: .replies) ?? []
         drafts = (try? c.decodeIfPresent([String: ChatDraft].self, forKey: .drafts)) ?? [:]
+        hiddenAccounts = (try? c.decodeIfPresent([HiddenAccount].self, forKey: .hiddenAccounts)) ?? []
     }
 
     /// Replies queued for one chat, oldest first.
