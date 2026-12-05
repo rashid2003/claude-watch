@@ -257,7 +257,6 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         if let s = lock.withLock({ latest }) { server.publish(snapshot: merge(s)) }
         let all = drafts.all
         DispatchQueue.main.async { [weak self] in self?.onDrafts?(all) }
-        observeSleep()
     }
 
     private func session(_ id: String) -> SessionStatus? {
@@ -297,6 +296,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     func systemHealth() -> SystemHealth? {
+        systemWatch?.wantCleanable()
         guard var h = systemWatch?.latest ?? lock.withLock({ health }) else { return nil }
         h.auto = monitor.config.system.auto.summary
         return h

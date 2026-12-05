@@ -33,7 +33,7 @@ struct BuddySettingsSection: View {
                 ForEach(BuddyStyle.allCases) { s in
                     Button { prefs.style = s } label: {
                         VStack(spacing: 2) {
-                            TimelineView(.animation) { tl in
+                            TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
                                 BuddyView(style: s, mood: prefs.preview ?? .busy, t: tl.date.timeIntervalSinceReferenceDate)
                                     .frame(width: 64, height: 64)
                             }

@@ -43,12 +43,14 @@ final class BuddyController: ObservableObject {
         tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        tick?.tolerance = 0.2
         apply()
     }
 
     private func refresh() {
         let s = tracker.update(snapshot, ignored: prefs.ignored)
         if s != state { state = s }
+        pet.update()
         dock.update()
         menuBar.update()
     }
@@ -105,7 +107,7 @@ final class BuddyController: ObservableObject {
     /// The bubble's ×: ignores the chat it's about (until it changes); a celebration just goes away.
     func closeBubble() {
         if let c = state.urgent, state.mood == .needsYou || state.mood == .error { ignore([c]) }
-        else { bubbleHiddenUntil = Date().addingTimeInterval(BuddyTracker.celebrationSeconds + 1); objectWillChange.send() }
+        else { bubbleHiddenUntil = Date().addingTimeInterval(BuddyTracker.celebrationSeconds + 1); objectWillChange.send(); refresh() }
     }
 
     var bubbleCloseHelp: String {

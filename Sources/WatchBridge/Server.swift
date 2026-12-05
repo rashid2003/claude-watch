@@ -231,6 +231,12 @@ public final class BridgeServer: @unchecked Sendable {
     /// Sends the snapshot to every connected phone when it changed.
     public func publish(snapshot: Snapshot) {
         queue.async { [self] in
+            guard conns.values.contains(where: \.isSocket) else {
+                // Nobody to send it to: skip encoding it (every poll); a phone that connects gets a fresh one.
+                lastSnapshotKey = nil
+                lastSnapshotData = nil
+                return
+            }
             var keyed = snapshot
             keyed.at = .distantPast
             let key = try? WireCoder.encoder.encode(keyed)

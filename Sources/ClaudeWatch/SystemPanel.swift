@@ -53,6 +53,7 @@ struct SystemPanel: View {
         .sheet(isPresented: $showClean) {
             CleanSheet(targets: model.health?.cleanable ?? []) { ids in run(.clean(ids)) }
         }
+        .onAppear { model.refreshHealth(); model.system.wantCleanable() }
     }
 
     var confirmTitle: String {

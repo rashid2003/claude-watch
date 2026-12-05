@@ -28,16 +28,45 @@ final class BuddyPet {
     private func show() {
         if panel == nil { build() }
         panel?.orderFrontRegardless()
-        if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.step() }
-            }
-        }
+        shown = true
+        update()
     }
 
     private func hide() {
+        shown = false
         timer?.invalidate(); timer = nil
         panel?.orderOut(nil)
+        syncPaused()
+    }
+
+    private var shown = false
+
+    /// Follows the buddy's state (the controller calls it on every refresh, at least once a second):
+    /// places the window once, and keeps the 30 fps mover running only while the pet walks or eases
+    /// back home. Standing still, nothing ticks.
+    func update() {
+        guard shown else { return }
+        step()
+        syncTimer()
+        syncPaused()
+    }
+
+    private func syncTimer() {
+        let moving = shown && ScreenState.shared.isAwake
+            && BuddyPacing.petMoves(mood: ctl.mood, walks: ctl.prefs.walks, offset: Double(offset))
+        if moving, timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.step(); self?.syncTimer() }
+            }
+        } else if !moving, let t = timer {
+            t.invalidate(); timer = nil
+        }
+    }
+
+    /// The drawing stops while nobody can see the pet (hidden, covered, displays asleep).
+    private func syncPaused() {
+        let visible = shown && ScreenState.shared.isAwake && (panel?.occlusionState.contains(.visible) ?? false)
+        if walk.paused == visible { walk.paused = !visible }
     }
 
     private func build() {
@@ -57,6 +86,21 @@ final class BuddyPet {
         let x = ctl.prefs.petHomeX ?? vf.maxX - Self.size.width - 90
         home = CGPoint(x: min(max(x, vf.minX), vf.maxX - Self.size.width), y: vf.minY - 4)
         p.setFrameOrigin(home)
+        let nc = NotificationCenter.default
+        // Dragged while the mover is off: wherever it lands becomes home (`step` does this while it runs).
+        nc.addObserver(forName: NSWindow.didMoveNotification, object: p, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteDrag() }
+        }
+        nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: p, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncPaused() }
+        }
+        ScreenState.shared.observe { [weak self] in self?.update(); self?.syncPaused() }
+    }
+
+    private func noteDrag() {
+        guard let p = panel, NSEvent.pressedMouseButtons & 1 != 0, p.frame.contains(NSEvent.mouseLocation) else { return }
+        home = p.frame.origin; offset = 0
+        ctl.prefs.petHomeX = home.x
     }
 
     private func step() {
@@ -88,6 +132,8 @@ final class BuddyPet {
 
 final class PetWalk: ObservableObject {
     @Published var facingLeft = false
+    /// Nobody can see the pet: its animation stops.
+    @Published var paused = false
 }
 
 struct BuddyPetView: View {
@@ -105,7 +151,7 @@ struct BuddyPetView: View {
                            closeHelp: ctl.bubbleCloseHelp, onClose: hover ? { ctl.closeBubble() } : nil)
                     .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
             }
-            TimelineView(.animation) { tl in
+            TimelineView(.animation(minimumInterval: BuddyPacing.petFrame(ctl.mood), paused: walk.paused)) { tl in
                 BuddyView(style: prefs.style, mood: ctl.mood, t: tl.date.timeIntervalSinceReferenceDate,
                           speed: ctl.speed, facingLeft: walk.facingLeft)
                     .frame(width: side, height: side)
