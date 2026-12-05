@@ -1,5 +1,6 @@
 import XCTest
 @testable import WatchCore
+import WatchProtocol
 
 final class ChatHandoffTests: XCTestCase {
     var root: URL!
@@ -51,5 +52,68 @@ final class ChatHandoffTests: XCTestCase {
                                               configDir: "/Users/me/.claude-2"),
                        #"cd '/Users/me/it'\''s here' && CLAUDE_CONFIG_DIR='/Users/me/.claude-2' '/usr/local/bin/claude' --resume 'abc'"#)
         XCTAssertEqual(TerminalLaunch.command(binary: "claude", cliSessionId: "abc", cwd: "", configDir: nil), "'claude' --resume 'abc'")
+    }
+
+    func testNewChatAndFolderCommands() {
+        XCTAssertEqual(TerminalLaunch.newChat(binary: "/bin/claude", cwd: "/p", configDir: "/h/.claude-1", prompt: " -fix 'it' "),
+                       #"cd '/p' && CLAUDE_CONFIG_DIR='/h/.claude-1' '/bin/claude' -- '-fix '\''it'\'''"#)
+        XCTAssertEqual(TerminalLaunch.newChat(binary: "claude", cwd: "/p", configDir: nil, prompt: "  "), "cd '/p' && 'claude'")
+        XCTAssertEqual(TerminalLaunch.newChat(binary: "claude", cwd: "", configDir: nil, prompt: nil), "'claude'")
+        XCTAssertEqual(TerminalLaunch.inFolder("/a b", " make test\n"), "cd '/a b' && make test")
+        XCTAssertEqual(TerminalLaunch.inFolder("", "ls"), "ls")
+    }
+
+    func testPicksTheTerminalApp() {
+        XCTAssertEqual(TerminalLaunch.pick(nil, itermRunning: true, tmuxRunning: true), .iterm2)
+        XCTAssertEqual(TerminalLaunch.pick(nil, itermRunning: false, tmuxRunning: true), .terminal)
+        XCTAssertEqual(TerminalLaunch.pick(.terminal, itermRunning: true, tmuxRunning: false), .terminal)
+        XCTAssertEqual(TerminalLaunch.pick(.iterm2, itermRunning: false, tmuxRunning: false), .iterm2)
+        XCTAssertEqual(TerminalLaunch.pick(.tmux, itermRunning: false, tmuxRunning: true), .tmux)
+        XCTAssertEqual(TerminalLaunch.pick(.tmux, itermRunning: true, tmuxRunning: false), .iterm2, "no tmux server: fall back")
+    }
+
+    /// Records what would run; never opens a real window.
+    final class Recorder: @unchecked Sendable {
+        var calls: [[String]] = []
+        var status: Int32 = 0
+        var out = "%7\n"
+        func exec(_ tool: String, _ args: [String]) -> (status: Int32, out: String) {
+            calls.append([tool] + args); return (status, out)
+        }
+    }
+
+    func testOpensTerminalItermAndTmuxThroughExec() {
+        let r = Recorder()
+        if case .failure(let e) = TerminalLaunch.open("ls", in: .terminal, exec: r.exec, tmuxPath: nil) { XCTFail(e.message) }
+        XCTAssertEqual(r.calls.last?.first, "/usr/bin/osascript")
+        XCTAssertTrue(r.calls.last?[2].contains(#"tell application "Terminal""#) == true)
+        XCTAssertEqual(r.calls.last?.last, "ls")
+
+        _ = TerminalLaunch.open("ls", in: .iterm2, exec: r.exec, tmuxPath: nil)
+        XCTAssertTrue(r.calls.last?[2].contains(#"tell application "iTerm2""#) == true)
+
+        r.calls = []
+        guard case .success = TerminalLaunch.open("claude", in: .tmux, exec: r.exec, tmuxPath: "/opt/tmux") else { return XCTFail() }
+        XCTAssertEqual(r.calls, [["/opt/tmux", "new-window", "-P", "-F", "#{pane_id}"],
+                                 ["/opt/tmux", "send-keys", "-t", "%7", "-l", "claude"],
+                                 ["/opt/tmux", "send-keys", "-t", "%7", "Enter"]])
+
+        if case .success = TerminalLaunch.open("x", in: .tmux, exec: r.exec, tmuxPath: nil) { XCTFail("no tmux") }
+        r.status = 1
+        if case .success = TerminalLaunch.open("x", in: .terminal, exec: r.exec, tmuxPath: nil) { XCTFail("osascript failed") }
+        if case .success = TerminalLaunch.open("x", in: .tmux, exec: r.exec, tmuxPath: "/opt/tmux") { XCTFail("tmux failed") }
+    }
+
+    func testConfigKeepsTerminalSettingsAndDefaultsRunCommandOff() throws {
+        let fresh = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+        XCTAssertNil(fresh.terminalApp)
+        XCTAssertFalse(fresh.remoteRunCommand)
+        var c = Config()
+        c.terminalApp = .tmux; c.remoteRunCommand = true
+        let back = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.terminalApp, .tmux)
+        XCTAssertTrue(back.remoteRunCommand)
+        // An unknown app from a newer build falls back to auto.
+        XCTAssertNil(try JSONDecoder().decode(Config.self, from: Data(#"{"terminalApp":"warp"}"#.utf8)).terminalApp)
     }
 }

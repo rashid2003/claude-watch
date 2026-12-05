@@ -156,6 +156,10 @@ public struct Config: Codable, Sendable, Equatable {
     public var system = SystemConfig()
     /// Accounts hidden from Session Watch (`AccountStatus.hideKey`). Their data is left alone.
     public var hiddenAccounts: [String] = []
+    /// Where new terminal windows open ("Start in Terminal", run command); nil: iTerm2 when it's running, else Terminal.
+    public var terminalApp: TerminalApp? = nil
+    /// Let a paired iPhone open a terminal and run any command in it. Off by default: it is arbitrary command execution.
+    public var remoteRunCommand: Bool = false
 
     public init() {}
 
@@ -185,6 +189,8 @@ public struct Config: Codable, Sendable, Equatable {
         showInDock = try c.decodeIfPresent(Bool.self, forKey: .showInDock) ?? d.showInDock
         system = try c.decodeIfPresent(SystemConfig.self, forKey: .system) ?? d.system
         hiddenAccounts = try c.decodeIfPresent([String].self, forKey: .hiddenAccounts) ?? []
+        terminalApp = try? c.decodeIfPresent(TerminalApp.self, forKey: .terminalApp)
+        remoteRunCommand = try c.decodeIfPresent(Bool.self, forKey: .remoteRunCommand) ?? d.remoteRunCommand
     }
 
     /// Hides (or shows again) the account with this `hideKey`.

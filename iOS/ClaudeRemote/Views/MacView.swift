@@ -97,6 +97,11 @@ struct MacView: View {
                 .tint(Theme.clay)
                 .padding(.bottom, 10)
 
+                if let support = store.snapshot?.newChat {
+                    Divider()
+                    RunCommandSection(support: support)
+                }
+
                 Divider()
                 BuddySettingsRows()
 
@@ -255,4 +260,66 @@ struct MacView: View {
         .environment(RemoteStore(preview: Fixtures.snapshot))
         .environment(AppLock(previewEnabled: true))
         .tint(Theme.clay)
+}
+
+/// "Run a command in a new terminal" on the Mac. Only works when the Mac's Settings allow it (off by default: it is
+/// arbitrary command execution), asks Face ID first when the app lock is on, and the Mac logs every run.
+private struct RunCommandSection: View {
+    @Environment(RemoteStore.self) private var store
+    @Environment(AppLock.self) private var lock
+    let support: NewChatSupport
+    @AppStorage("runCommand.folder") private var cwd = ""
+    @State private var command = ""
+    @State private var running = false
+    @FocusState private var focused: Bool
+
+    private var folder: String { cwd.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var text: String { command.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        SectionTitle("terminal")
+        if support.runCommandAllowed {
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("folder, e.g. /Users/you/Project", text: $cwd)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    .fieldBox()
+                TextField("command", text: $command, axis: .vertical)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .fieldBox(focused: focused)
+                HStack {
+                    Text("opens a new \(support.terminalApp.label) window on the mac and types it")
+                        .font(Theme.monoTiny).foregroundStyle(.secondary)
+                    Spacer()
+                    if running {
+                        BusyGlyph(color: Theme.clay).font(Theme.mono)
+                    } else {
+                        Button("↵ run") { run() }
+                            .buttonStyle(.clay)
+                            .disabled(!store.canSend || folder.isEmpty || text.isEmpty)
+                    }
+                }
+            }
+            .padding(.bottom, 10)
+        } else {
+            Text("running commands from the iphone is off · turn on “Run commands from iPhone” in Session Watch settings on the mac")
+                .font(Theme.monoSmall).foregroundStyle(.secondary)
+                .padding(.bottom, 10)
+        }
+    }
+
+    private func run() {
+        let path = folder, cmd = text
+        focused = false
+        Task {
+            guard await lock.confirm("Run a command on your Mac") else { return }
+            running = true
+            defer { running = false }
+            guard let job = await store.perform(.runCommand(cwd: path, command: cmd)), job.status == .done else { return }
+            Haptics.send()
+            command = ""
+            store.toast = Toast(message: job.reason ?? "Opened a terminal", isError: false)
+        }
+    }
 }

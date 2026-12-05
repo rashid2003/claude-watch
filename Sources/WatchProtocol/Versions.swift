@@ -17,8 +17,10 @@ import Foundation
 /// - 2: phones send `ClientInfo` headers; Macs report `protocolVersion`; Live Activity content may carry `offline`.
 /// - 3: limit actions: `continue-elsewhere`, `schedule-continue`, `schedule-cancel` and `open` chat commands, and
 ///   `Snapshot.scheduled`. Phones offer those actions only to Macs at 3 or later (`limitActions`).
+/// - 4: new chat: `Snapshot.newChat` (CLI dirs, CLI found, terminal app), `NewChatBody.openWindow` ("Start in
+///   Terminal") and `POST /v1/terminal/run`. Phones offer those only when the snapshot carries `newChat`.
 public enum WireProtocol {
-    public static let current = 3
+    public static let current = 4
     /// The first version whose Macs run the limit actions beyond "continue".
     public static let limitActions = 3
     /// What a peer that says nothing about its version is taken to speak.

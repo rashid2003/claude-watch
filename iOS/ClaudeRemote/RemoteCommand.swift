@@ -76,10 +76,18 @@ struct RemoteCommand: Sendable {
         return .init("/v1/chats/\(seg(chatId))/open", b, requestId: b.requestId, key: Keys.limit(chatId), label: "Open on Mac")
     }
 
+    /// `openWindow` (terminal target): a new terminal window on the Mac running `claude`, instead of a background run.
     static func newChat(profileId: String, cwd: String, prompt: String, trust: Bool,
-                        target: NewChatTarget = .desktop) -> RemoteCommand {
-        let b = NewChatBody(profileId: profileId, cwd: cwd, prompt: prompt, trust: trust ? true : nil, target: target)
+                        target: NewChatTarget = .desktop, openWindow: Bool = false) -> RemoteCommand {
+        let b = NewChatBody(profileId: profileId, cwd: cwd, prompt: prompt, trust: trust ? true : nil, target: target,
+                            openWindow: openWindow ? true : nil)
         return .init("/v1/chats/new", b, requestId: b.requestId, key: Keys.newChat, label: "New chat")
+    }
+
+    /// Opens a terminal window on the Mac in `cwd` and types `command` (the Mac's Settings must allow it).
+    static func runCommand(cwd: String, command: String) -> RemoteCommand {
+        let b = RunCommandBody(cwd: cwd, command: command)
+        return .init("/v1/terminal/run", b, requestId: b.requestId, key: Keys.runCommand, label: "Run command")
     }
 
     static func retry(itemId: String) -> RemoteCommand {
@@ -163,6 +171,7 @@ enum Keys {
     static func moveChat(_ session: String) -> String { "movechat:" + session }
     static func move(_ id: String) -> String { "move:" + id }
     static let newChat = "newchat"
+    static let runCommand = "runcommand"
     static let restart = "restart"
     static func app(_ id: String) -> String { "app:" + id }
     static let closeIdle = "closeidle"
