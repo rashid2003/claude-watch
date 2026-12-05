@@ -233,10 +233,11 @@ final class LiveActivityTests: XCTestCase {
                                state: .limited, five: 100, week: 99, fiveResets: 1_800_000_000, weekResets: 1_800_000_000,
                                limitedUntil: 1_800_000_000, working: 3)
         }
-        let wide = String(repeating: "ب", count: 200)
+        // As long as `LiveAsk` clips them, in a two-byte script.
+        func wide(_ n: Int) -> String { String(repeating: "ب", count: n) }
         let asks = (0..<LiveAsk.maxCount).map {
-            LiveAsk(id: "local_\(UUID().uuidString)/toolu_\($0)", chat: "local_\(UUID().uuidString)", title: wide, account: wide,
-                    summary: wide, kind: .choice, options: [wide, wide, wide, wide], question: wide + wide)
+            LiveAsk(id: "local_\(UUID().uuidString)/toolu_\($0)", chat: "local_\(UUID().uuidString)", title: wide(40), account: wide(24),
+                    summary: wide(80), kind: .choice, options: [wide(24), wide(24), wide(24), wide(24)], question: wide(400))
         }
         let state = LiveLimits(accounts: accounts, hidden: 3, prompts: 9, working: 9, updated: 1_800_000_000, asks: asks).fitted()
         let push = ActivityPush(event: .start, state: state, macName: "Rashid's MacBook Pro", important: true, now: t0)
