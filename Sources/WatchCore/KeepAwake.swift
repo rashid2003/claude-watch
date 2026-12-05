@@ -15,6 +15,7 @@ public enum KeepAwake {
     }
 
     public static func chatsRunning(_ s: Snapshot) -> Bool {
-        !s.prompts.isEmpty || s.sessions.contains { $0.activity == .working || $0.activity == .waiting }
+        // Background agents and shells a finished turn started still run in the chat's process.
+        !s.prompts.isEmpty || s.sessions.contains { $0.activity == .working || $0.activity == .waiting || $0.work?.isActive == true }
     }
 }

@@ -59,7 +59,7 @@ struct FileScanState: Codable {
 }
 
 struct ScanCache: Codable {
-    var version = 3   // 3: FileScanState.work (live work), so old caches rescan once
+    var version = 4   // 4: tails that skip transcript-only notices and read Esc as the turn's end (rescan once)
     var files: [String: FileScanState] = [:]
     var buckets: [String: TokenBuckets] = [:]   // keyed by desktop session id
 }
@@ -82,7 +82,7 @@ public final class TranscriptScanner {
         self.cacheURL = cacheURL
         self.projectsDirs = [projectsDir]
         if let data = try? Data(contentsOf: cacheURL),
-           let c = try? JSONCoder.decoder.decode(ScanCache.self, from: data), c.version == 3 {
+           let c = try? JSONCoder.decoder.decode(ScanCache.self, from: data), c.version == ScanCache().version {
             cache = c
         } else {
             cache = ScanCache()
@@ -266,10 +266,13 @@ public final class TranscriptScanner {
         if isUser && line.count > 262_144 {
             // Huge tool results: skip full parse, classify cheaply.
             guard st.isMain else { return }
-            st.tail.last = line.fastRange(of: Data("\"tool_result\"".utf8)) != nil ? .toolResult : .userPrompt
-            if let ts = Self.timestamp(inRaw: line) { st.tail.lastAt = ts }
+            let ts = Self.timestamp(inRaw: line)
+            if line.fastRange(of: Data("\"queueTranscriptOnly\":true".utf8)) == nil {
+                st.tail.last = line.fastRange(of: Data("\"tool_result\"".utf8)) != nil ? .toolResult : .userPrompt
+                if let ts { st.tail.lastAt = ts }
+            }
             if let id = Self.toolUseId(inRaw: line) {
-                st.work?.result(id: id, isError: line.fastRange(of: Data("\"is_error\":true".utf8)) != nil, at: st.tail.lastAt ?? Date())
+                st.work?.result(id: id, isError: line.fastRange(of: Data("\"is_error\":true".utf8)) != nil, at: ts ?? st.tail.lastAt ?? Date())
             }
             return
         }
@@ -285,9 +288,15 @@ public final class TranscriptScanner {
         }
         if type == "user" {
             if obj["isMeta"] as? Bool == true || !st.isMain || sidechain { return }
+            // A background task's notice Claude Code only records (after the answer, or with the next
+            // prompt): it starts no turn.
+            if obj["queueTranscriptOnly"] as? Bool == true { return }
             let msg = obj["message"] as? [String: Any]
             var kind: TranscriptTail.Last = .userPrompt
-            if let content = msg?["content"] as? [[String: Any]],
+            if Self.isInterrupt(msg?["content"]) {
+                // Esc: the turn is over and the chat waits on you, as after an answer.
+                kind = .assistantDone
+            } else if let content = msg?["content"] as? [[String: Any]],
                content.contains(where: { $0["type"] as? String == "tool_result" }) { kind = .toolResult }
             st.tail.last = kind
             st.tail.lastAt = at
@@ -331,6 +340,13 @@ public final class TranscriptScanner {
         }
         st.tail.lastAt = at
         st.tail.lastSuccessAt = at
+    }
+
+    /// Claude Code's "[Request interrupted by user]" / "… for tool use" entry, written when a turn is stopped.
+    static func isInterrupt(_ content: Any?) -> Bool {
+        let texts: [String] = if let s = content as? String { [s] }
+            else { (content as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil } }
+        return texts.contains { $0.hasPrefix("[Request interrupted by user") }
     }
 
     static func toolUseId(inRaw line: Data) -> String? {

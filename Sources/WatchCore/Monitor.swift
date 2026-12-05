@@ -391,11 +391,9 @@ public final class Monitor {
                 var activity = Self.activity(session: s, tail: tail,
                                              transcriptMtime: s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime),
                                              now: now)
-                // (Not when a terminal's registry says it's idle, e.g. a turn interrupted with Esc.)
-                if activity == .idle, live.contains(s.id), !terminalIdle.contains(s.id), let at = tail.lastAt,
-                   now.timeIntervalSince(at) < 1800, tail.last != .assistantDone { activity = .working }
-                // The terminal registry says the turn is running (it can be quiet for a while).
-                if activity == .idle, terminalBusy.contains(s.id), tail.last != .rateLimited { activity = .working }
+                activity = Self.liveActivity(activity, tail: tail, live: live.contains(s.id),
+                                             registryIdle: terminalIdle.contains(s.id),
+                                             registryBusy: terminalBusy.contains(s.id), now: now)
                 // A running tool call with no result, a quiet transcript and no process for it: waiting on you.
                 if let pid = liveRunners[s.id], tail.last == .assistantTool, activity != .failed,
                    let url = s.cliSessionId.flatMap(scanner.transcriptURL), let mtime = Self.mtime(url),
@@ -543,6 +541,20 @@ public final class Monitor {
         default: break
         }
         return .idle
+    }
+
+    /// The chat's process on top of its transcript: a live process whose turn went quiet, or a terminal
+    /// registry that says busy, keeps an idle-looking chat working. Neither outlasts a turn the transcript
+    /// says is over: Claude Code keeps its registry "busy" while background agents and shells started by the
+    /// turn still run, and those show as the chat's `work`, not as working.
+    static func liveActivity(_ activity: SessionStatus.Activity, tail: TranscriptTail, live: Bool,
+                             registryIdle: Bool, registryBusy: Bool, now: Date) -> SessionStatus.Activity {
+        guard activity == .idle, ![.assistantDone, .apiError, .rateLimited].contains(tail.last) else { return activity }
+        // (Not when a terminal's registry says it's idle.)
+        if live, !registryIdle, let at = tail.lastAt, now.timeIntervalSince(at) < 1800 { return .working }
+        // The terminal registry says the turn is running (it can be quiet for a while).
+        if registryBusy { return .working }
+        return activity
     }
 
     private func emitTransitions(_ accounts: [AccountStatus], now: Date) {
