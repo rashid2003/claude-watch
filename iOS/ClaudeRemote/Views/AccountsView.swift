@@ -19,7 +19,7 @@ struct AccountsView: View {
                                     Button("Hide account", systemImage: "eye.slash") {
                                         Task { await store.perform(.setAccountHidden(key: a.hideKey, hidden: true)) }
                                     }
-                                    .disabled(!store.canSend)
+                                    .disabled(!store.canSend(a.id))
                                 }
                         }
                         HiddenAccountsSection(hidden: snap.hiddenAccounts)
@@ -70,7 +70,7 @@ struct HiddenAccountsSection: View {
                         Task { await store.perform(.setAccountHidden(key: h.id, hidden: false)) }
                     }
                     .font(Theme.monoSmall)
-                    .disabled(!store.canSend || store.isPending(Keys.account(h.id)))
+                    .disabled(!store.canSend(h.id) || store.isPending(Keys.account(h.id)))
                 }
                 .font(Theme.mono)
                 .padding(.vertical, 6)
@@ -106,7 +106,7 @@ struct QueueSection: View {
             HStack(spacing: 6) {
                 Text(mark).foregroundStyle(color).fixedSize()
                     .scaleEffect(mark == "⟳" ? 1.25 : 1)   // the font draws ⟳ smaller than ✓ / ✗
-                Text(store.snapshot?.accountName(forProfile: it.profileId) ?? it.profileId)
+                Text(store.snapshot?.accountName(forProfile: it.profileId) ?? MacScope.raw(it.profileId))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Text(it.title).lineLimit(1).layoutPriority(1)
@@ -132,7 +132,7 @@ struct QueueSection: View {
                     }
                 }
                 .padding(.leading, 16)
-                .disabled(!store.canSend)
+                .disabled(!store.canSend(it.id))
             }
         }
         .font(Theme.monoSmall)
@@ -162,7 +162,11 @@ struct MovesSection: View {
                     if store.isPending(Keys.restart) {
                         LoadingLine(text: "restarting…")
                     } else {
-                        Button("restart windows to finish") { Task { await store.perform(.restartMoves()) } }
+                        Button("restart windows to finish") {
+                            // Each Mac with a move waiting restarts its own windows.
+                            let macs = Set(moves.filter { $0.status == .pending }.map { MacScope.mac($0.id) })
+                            Task { for mac in macs { await store.perform(.restartMoves().on(mac)) } }
+                        }
                             .buttonStyle(.clayLink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -201,7 +205,7 @@ struct MovesSection: View {
                     }
                 }
                 .padding(.leading, 16)
-                .disabled(!store.canSend)
+                .disabled(!store.canSend(m.id))
             }
         }
         .font(Theme.monoSmall)

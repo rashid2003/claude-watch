@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// Demo knobs, for screenshots of every state (launch arguments such as `-demoState offline` land in
     /// UserDefaults): `demoState` offline | reconnecting | waiting | empty | busy, `demoToast` ok | error,
-    /// `demoOpen` chat:<id> | account:<id>, `demoTab` accounts | mac, `demoLock` 1.
+    /// `demoOpen` chat:<id> | account:<id>, `demoTab` accounts | mac, `demoLock` 1, `demoMacs` 2.
     static func demo(_ key: String) -> String? {
         isDemo ? UserDefaults.standard.string(forKey: key) : nil
     }
@@ -47,6 +47,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "empty": RemoteStore(preview: Fixtures.emptySnapshot)
         case "busy": RemoteStore(preview: Fixtures.busySnapshot, messages: Fixtures.messages, work: Fixtures.work)
         default: RemoteStore(preview: Fixtures.snapshot, messages: Fixtures.messages, work: Fixtures.work)
+        }
+        if demo("demoMacs") == "2" {   // a second Mac, for the multi-Mac screens
+            store.addPreviewMac(name: "Mac mini", snapshot: Fixtures.busySnapshot)
         }
         switch demo("demoToast") {
         case "ok": store.toast = Toast(message: "allowed · Bash", isError: false)
@@ -90,7 +93,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         guard let list = userInfo["clearPrompts"] as? String else { return completionHandler(.noData) }
-        let ids = Set(list.split(separator: ",").map(String.init))
+        let ids = Set(list.split(separator: ",").map(String.init))   // as the Mac sent them: matched against raw ids
         Task {
             await Notifications.clear(promptIds: ids)
             completionHandler(.newData)
@@ -107,9 +110,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        let chatId = info["chatId"] as? String
-        let promptId = info["promptId"] as? String
-        let profileId = info["profileId"] as? String
+        // Ids as the lists know them: tagged for the Mac that sent the push (`PushKey.device`; none from older Macs,
+        // or this app's own failure notes, which carry them tagged already).
+        let device = info["scoped"] as? Bool == true ? nil : info[PushKey.device] as? String
+        let chatId = (info["chatId"] as? String).map { CommandRunner.scoped($0, device: device) }
+        let promptId = (info["promptId"] as? String).map { CommandRunner.scoped($0, device: device) }
+        let profileId = (info["profileId"] as? String).map { CommandRunner.scoped($0, device: device) }
         let action = response.actionIdentifier
 
         switch action {
@@ -123,10 +129,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             _ = await Notifications.runInBackground(.reply(chatId: chatId, text: "continue"), chatId: chatId)
         case _ where action.hasPrefix("OPTION_"):
             // One of a question's options (buttons the notification service added).
-            guard let answer = QuickAnswer(actionId: action) else { return }
-            await Notifications.answerInBackground(answer, info: info)
+            guard let answer = QuickAnswer(actionId: action), let chatId, let promptId else { return }
+            await Notifications.answerInBackground(answer, chatId: chatId, promptId: promptId, info: info)
         default:   // OPEN or a tap on the notification
             await MainActor.run {
+                // A chat on a Mac the lists don't show right now: show every Mac.
+                if let id = chatId ?? profileId, let f = store.macFilter, store.mac(for: id)?.key != f { store.macFilter = nil }
                 if let chatId { store.deepLink = .chat(chatId) } else if let profileId { store.deepLink = .account(profileId) }
             }
         }

@@ -7,6 +7,9 @@ import WatchProtocol
 struct LimitsActivityAttributes: ActivityAttributes {
     typealias ContentState = LiveLimits
     var macName: String
+    /// The pairing (`Credentials.key`, `PushKey.device`) whose Mac drives it, so its buttons answer there. Nil from
+    /// older Macs and activities: the first Mac.
+    var deviceId: String? = nil
 }
 
 /// What the app hands the widgets through a shared Keychain group (no app group needed): the latest limits, and

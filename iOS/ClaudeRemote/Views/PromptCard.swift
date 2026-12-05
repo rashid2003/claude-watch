@@ -96,7 +96,7 @@ struct PromptCard: View {
                 }
                 .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
             }
-            .disabled(!store.canSend)
+            .disabled(!store.canSend(prompt.chatId))
         }
     }
 
@@ -150,7 +150,7 @@ struct PromptCard: View {
                 }
                 .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.mono)).fixedSize()
             }
-            .disabled(!store.canSend)
+            .disabled(!store.canSend(prompt.chatId))
         }
     }
 
@@ -198,7 +198,7 @@ struct PromptCard: View {
                 .fixedSize()
                 .padding(.trailing, 4)
             }
-            .disabled(!store.canSend)
+            .disabled(!store.canSend(prompt.chatId))
             .transition(.opacity)
         }
     }

@@ -31,8 +31,12 @@ struct SessionRowView: View {
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(AccountColor.color(for: session.info.profileId))
                         .frame(width: 6, height: 6)
-                    Text(store.snapshot?.accountName(forProfile: session.info.profileId) ?? session.info.profileId)
+                    Text(store.snapshot?.accountName(forProfile: session.info.profileId) ?? MacScope.raw(session.info.profileId))
                         .truncationMode(.middle)
+                    Text("·").foregroundStyle(.tertiary)
+                }
+                if let mac = store.macLabel(for: session.id) {
+                    Text("⌘ " + mac).truncationMode(.middle)
                     Text("·").foregroundStyle(.tertiary)
                 }
                 if session.info.isTerminalChat { TerminalTag() }
@@ -125,7 +129,7 @@ struct AccountRowView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: pickerWidth)
-                .disabled(!store.canSend || store.isPending(Keys.mode(account.id)))
+                .disabled(!store.canSend(account.id) || store.isPending(Keys.mode(account.id)))
                 if store.isPending(Keys.mode(account.id)) { ProgressView().controlSize(.mini) }
                 Spacer()
                 if showDetailsLink {
@@ -160,7 +164,9 @@ struct AccountRowView: View {
                     .animation(.snappy, value: badge)
             }
             .font(Theme.mono)
-            Text(account.profile.id + (account.alsoOpenIn.isEmpty ? "" : " + " + account.alsoOpenIn.joined(separator: ", ")))
+            // With several Macs on screen, which Mac the account is on comes first.
+            Text((store.macLabel(for: account.id).map { "⌘ " + $0 + " · " } ?? "") + MacScope.raw(account.profile.id)
+                 + (account.alsoOpenIn.isEmpty ? "" : " + " + account.alsoOpenIn.joined(separator: ", ")))
                 .font(Theme.monoTiny)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

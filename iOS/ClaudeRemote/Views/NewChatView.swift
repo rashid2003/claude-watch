@@ -60,7 +60,7 @@ struct NewChatView: View {
         case .trusted: .trusted
         case .empty, .checking, .unknown: .unknown
         }
-        return NewChatPreflight.check(.init(target: target, openWindow: inWindow, connected: store.canSend, choice: choice,
+        return NewChatPreflight.check(.init(target: target, openWindow: inWindow, connected: choice.map { store.canSend($0.id) } ?? store.canSend, choice: choice,
                                             support: support, folder: folder, folderStatus: f, prompt: prompt))
     }
 
@@ -180,6 +180,7 @@ struct NewChatView: View {
 
     private func menuTitle(_ c: NewChatChoice) -> String {
         var parts = [c.name]
+        if let mac = store.macLabel(for: c.id) { parts.append(mac) }
         if let d = c.cliDir, !d.signedIn { parts.append("signed out") }
         else if let a = c.account {
             if target == .terminal, !a.profile.isTerminal, a.profile.name != c.name { parts.append(a.profile.name) }
@@ -213,6 +214,7 @@ struct NewChatView: View {
 
     private func accountDetail(_ c: NewChatChoice) -> String {
         var parts: [String] = []
+        if let mac = store.macLabel(for: c.id) { parts.append("⌘ " + mac) }
         if let d = c.cliDir { parts.append(d.signedIn ? (d.email ?? "signed in") : "signed out") }
         if let a = c.account {
             if target == .terminal, !a.profile.isTerminal, a.profile.name != c.name { parts.append(a.profile.name) }
@@ -393,7 +395,7 @@ struct NewChatView: View {
         guard !path.isEmpty, !folders.contains(where: { $0.cwd == path && $0.trusted != nil }) else { return }
         try? await Task.sleep(for: .milliseconds(450))
         guard !Task.isCancelled else { return }
-        let r = await store.checkFolder(path)
+        let r = await store.checkFolder(path, profileId: choice?.id)
         guard !Task.isCancelled, path == folder else { return }
         checked = (path, r)
     }

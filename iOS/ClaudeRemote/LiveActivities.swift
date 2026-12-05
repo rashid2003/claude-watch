@@ -44,6 +44,8 @@ final class LiveActivities {
     @ObservationIgnored private var markedOffline = false
     @ObservationIgnored private var lostAt: Date?        // when the app lost the Mac; nil while connected
     @ObservationIgnored private var activeSince: Date?   // when the app came to the front; nil when it isn't
+    /// The pairing driving the activity (the first Mac), named in the attributes of the activities the app starts.
+    @ObservationIgnored private var deviceId: String?
 
     init() {
         enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
@@ -146,8 +148,9 @@ final class LiveActivities {
         }
     }
 
-    /// Paired with a Mac: give the widgets a way to reach it. Unpaired: clear everything.
+    /// Paired with a Mac (the first one, with several): give the widgets a way to reach it. Unpaired: clear everything.
     func paired(_ c: Credentials?) {
+        deviceId = c?.key
         if let c {
             WidgetShare.Link(baseURLs: c.baseURLs, token: c.token, macName: c.macName).save()
             sentTokens = [:]
@@ -221,7 +224,7 @@ final class LiveActivities {
         _ = await register?(DeviceRegistration(environment: Self.environment, liveActivity: true))
         guard LimitsActivity.activities.first(where: { $0.activityState == .active }) == nil, let latest else { return }
         do {
-            let a = try LimitsActivity.request(attributes: LimitsActivityAttributes(macName: latest.macName),
+            let a = try LimitsActivity.request(attributes: LimitsActivityAttributes(macName: latest.macName, deviceId: deviceId),
                                                content: content(latest.limits, Date()), pushType: .token)
             lastLocal = (latest.limits, Date())
             markedOffline = false

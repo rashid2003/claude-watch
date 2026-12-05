@@ -3,8 +3,9 @@ import UserNotifications
 import WatchProtocol
 
 /// Runs one command against the Mac without any UI: notification actions and Live Activity buttons.
-/// The pairing from the Keychain, a POST through `RemoteClient` (its usual relay / direct order), then a wait for
-/// the job, all inside `budget` (iOS gives a background action about 30 s).
+/// The pairing from the Keychain (the command's Mac, `RemoteCommand.mac`; the first Mac when it names none), a POST
+/// through `RemoteClient` (its usual relay / direct order), then a wait for the job, all inside `budget` (iOS gives a
+/// background action about 30 s).
 enum CommandRunner {
     static let budget: Duration = .seconds(25)
 
@@ -30,10 +31,12 @@ enum CommandRunner {
         if let ask, let body = answer.body(for: ask) {
             return await run(.answer(chatId: chatId, promptId: promptId, decision: body.decision, answers: body.answers))
         }
-        guard let creds = Keychain.load() else { return "This iPhone isn't paired with a Mac." }
+        let mac = MacScope.mac(chatId) ?? MacScope.mac(promptId)
+        guard let creds = Keychain.load(key: mac) else { return notPaired(mac) }
         do {
             let snap = try await RemoteClient(credentials: creds).snapshot()
-            guard let p = snap.prompts.first(where: { $0.id == promptId }) else { return nil }   // answered already
+            let raw = MacScope.raw(promptId)
+            guard let p = snap.prompts.first(where: { $0.id == raw }) else { return nil }   // answered already
             guard let body = answer.body(for: p) else { return "Answer this one in the app." }
             return await run(.answer(chatId: chatId, promptId: promptId, decision: body.decision, answers: body.answers))
         } catch {
@@ -43,7 +46,7 @@ enum CommandRunner {
 
     /// POST, then re-read the job until it's final. Nil when it went through, otherwise why not.
     private static func send(_ c: RemoteCommand, _ reached: Reached) async -> String? {
-        guard let creds = Keychain.load() else { return "This iPhone isn't paired with a Mac." }
+        guard let creds = Keychain.load(key: c.mac) else { return notPaired(c.mac) }
         let client = RemoteClient(credentials: creds)
         do {
             var job = try await client.perform(c)
@@ -57,6 +60,16 @@ enum CommandRunner {
             // Losing the Mac while re-reading a job it already took isn't a failure.
             return reached.value || error is CancellationError ? nil : error.localizedDescription
         }
+    }
+
+    private static func notPaired(_ mac: String?) -> String {
+        mac == nil ? "This iPhone isn't paired with a Mac." : "This iPhone isn't paired with that Mac any more."
+    }
+
+    /// A raw id from a push or a Live Activity, tagged for the Mac with this device id (`PushKey.device`) so the
+    /// command built from it goes there. No device (older Macs) is the first Mac.
+    static func scoped(_ raw: String, device: String?) -> String {
+        MacRoute.scope(raw, device: device, keys: Keychain.loadAll().map(\.key))
     }
 
     /// Set once the Mac has accepted the command.
@@ -76,7 +89,8 @@ enum CommandRunner {
         content.body = body
         content.sound = .default
         content.categoryIdentifier = PushCategory.account
-        if let chatId { content.userInfo = ["chatId": chatId] }
+        // The chat as the lists know it (tagged for a second Mac): opening it doesn't need the device id again.
+        if let chatId { content.userInfo = ["chatId": chatId, "scoped": true] }
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(req)
     }

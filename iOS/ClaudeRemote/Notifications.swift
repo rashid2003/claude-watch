@@ -95,8 +95,8 @@ enum Notifications {
 
     /// A Lock Screen answer (an option of a question, approve / keep planning) from a notification's `userInfo`:
     /// the question and labels the Mac put there, read from the Mac when they're missing.
-    static func answerInBackground(_ answer: QuickAnswer, info: [AnyHashable: Any]) async {
-        guard let chatId = info["chatId"] as? String, let promptId = info["promptId"] as? String else { return }
+    /// `chatId` / `promptId` as the lists know them (tagged for the Mac that sent the push).
+    static func answerInBackground(_ answer: QuickAnswer, chatId: String, promptId: String, info: [AnyHashable: Any]) async {
         let task = await BackgroundTask(name: "Answer")
         let failure: String?
         let options = (0..<PendingPrompt.maxQuickOptions).compactMap { info["option\($0)"] as? String }

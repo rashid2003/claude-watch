@@ -1,31 +1,44 @@
 import Foundation
 import WatchProtocol
 
-/// The last snapshot on disk (Application Support), so the app opens instantly with something to show.
+/// Each Mac's last snapshot on disk (Application Support), so the app opens instantly with something to show.
 enum SnapshotCache {
     struct Entry: Codable {
         var receivedAt: Date
         var snapshot: Snapshot
     }
 
-    private static var url: URL? {
-        guard let dir = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                      appropriateFor: nil, create: true) else { return nil }
-        return dir.appending(path: "last-snapshot.json")
+    private static var dir: URL? {
+        try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     }
 
-    static func load() -> Entry? {
-        guard let url, let data = try? Data(contentsOf: url) else { return nil }
-        return try? WireCoder.decoder.decode(Entry.self, from: data)
+    /// Builds before several Macs kept one file for their one Mac.
+    private static var legacyURL: URL? { dir?.appending(path: "last-snapshot.json") }
+
+    private static func url(_ key: String) -> URL? {
+        let safe = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
+        return dir?.appending(path: "last-snapshot-\(safe).json")
     }
 
-    static func save(_ snapshot: Snapshot, receivedAt: Date) {
-        guard let url, let data = try? WireCoder.encoder.encode(Entry(receivedAt: receivedAt, snapshot: snapshot)) else { return }
+    /// The Mac's cached snapshot. `legacy`: the first Mac also reads the file an older build wrote.
+    static func load(key: String, legacy: Bool = false) -> Entry? {
+        for u in [url(key), legacy ? legacyURL : nil].compactMap({ $0 }) {
+            if let data = try? Data(contentsOf: u), let e = try? WireCoder.decoder.decode(Entry.self, from: data) { return e }
+        }
+        return nil
+    }
+
+    static func save(_ snapshot: Snapshot, receivedAt: Date, key: String) {
+        guard let url = url(key), let data = try? WireCoder.encoder.encode(Entry(receivedAt: receivedAt, snapshot: snapshot)) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    static func clear() {
-        guard let url else { return }
-        try? FileManager.default.removeItem(at: url)
+    static func clear(key: String) {
+        if let u = url(key) { try? FileManager.default.removeItem(at: u) }
+    }
+
+    static func clearAll() {
+        guard let dir, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for f in files where f.lastPathComponent.hasPrefix("last-snapshot") { try? FileManager.default.removeItem(at: f) }
     }
 }

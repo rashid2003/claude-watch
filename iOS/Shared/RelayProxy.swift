@@ -2,11 +2,30 @@ import Foundation
 import Network
 import WatchProtocol
 
-/// Lets URLSession reach the Mac through the relay as if it were a plain HTTP server: an in-app
+/// Lets URLSession reach a Mac through the relay as if it were a plain HTTP server: an in-app
 /// listener on 127.0.0.1, where every accepted connection becomes one end-to-end encrypted relay
 /// stream to the Mac's bridge. RemoteClient then needs nothing relay-specific beyond the base URL.
+///
+/// One proxy (and listener) per Mac's relay room, so several paired Macs stream at the same time.
 final class RelayProxy: @unchecked Sendable {
-    static let shared = RelayProxy()
+    private static let registryLock = NSLock()
+    nonisolated(unsafe) private static var rooms: [String: RelayProxy] = [:]
+
+    /// The proxy for this Mac's room (made on first use).
+    static func proxy(for info: RelayInfo) -> RelayProxy {
+        registryLock.withLock {
+            let id = info.url + "|" + info.macId + "|" + info.macKey
+            if let p = rooms[id] { return p }
+            let p = RelayProxy(info: info)
+            rooms[id] = p
+            return p
+        }
+    }
+
+    /// Drops every room's listener and streams (the app went to the background).
+    static func resetAll() {
+        for p in registryLock.withLock({ Array(rooms.values) }) { p.reset() }
+    }
 
     private let queue = DispatchQueue(label: "relay.proxy")
     private let session: URLSession = {
@@ -15,21 +34,21 @@ final class RelayProxy: @unchecked Sendable {
         cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg)
     }()
+    private let info: RelayInfo
     private var listener: NWListener?
     private var port: UInt16?
-    private var info: RelayInfo?
     private var pipes: [ObjectIdentifier: RelayPipe] = [:]
     private var _lastError: String?
+
+    private init(info: RelayInfo) { self.info = info }
 
     /// Why the last stream couldn't reach the Mac ("mac offline", …), for error messages.
     var lastError: String? { queue.sync { _lastError } }
 
-    /// `http://127.0.0.1:<port>` for `info`, starting (or restarting, after iOS suspended it) the listener.
-    func baseURL(for info: RelayInfo) async throws -> URL {
+    /// `http://127.0.0.1:<port>` for this room, starting (or restarting, after iOS suspended it) the listener.
+    func baseURL() async throws -> URL {
         let bound: UInt16 = try await withCheckedThrowingContinuation { c in
             queue.async { [self] in
-                if self.info != info { stopLocked() }
-                self.info = info
                 // A listener iOS tore down while suspended can linger without failing; only reuse a ready one.
                 if let port, let l = listener, l.state == .ready { return c.resume(returning: port) }
                 stopLocked()
@@ -38,8 +57,6 @@ final class RelayProxy: @unchecked Sendable {
         }
         return URL(string: "http://127.0.0.1:\(bound)")!
     }
-
-    func stop() { queue.async { [self] in stopLocked(); info = nil } }
 
     /// Drops the listener and open streams so the next request starts fresh (after a failure or suspension).
     func reset() { queue.async { [self] in stopLocked() } }
@@ -80,7 +97,7 @@ final class RelayProxy: @unchecked Sendable {
     }
 
     private func accept(_ local: NWConnection) {
-        guard let info else { return local.cancel() }
+        let info = info
         Task { [self] in
             do {
                 let (ws, channel) = try await RelayStream.dial(info, session: session)
