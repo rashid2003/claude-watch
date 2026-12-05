@@ -20,6 +20,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     let runner: HeadlessRunner
     private let lock = NSLock()
     private var latest: Snapshot?
+    /// Signalled with every new Monitor snapshot (`latest`), so a command can wait for the poll that shows its effect.
+    private let snapshotArrived = NSCondition()
+    private var snapshotCount = 0
     private var touched: [String: Date] = [:]          // chats the phone acted on -> when
     /// Replies sent from the phone while their chat was busy.
     let replies = ReplyQueue(url: Paths.replyQueue)
@@ -187,6 +190,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         releaseStaleHookPrompts(s)
         let merged = merge(s)
         lock.withLock { latest = s }
+        snapshotArrived.lock(); snapshotCount += 1; snapshotArrived.broadcast(); snapshotArrived.unlock()
         server.publish(snapshot: merged)
         notifyTransitions(merged)
         driveLiveActivities(merged)
@@ -586,6 +590,31 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     static let answerInTerminal = "Answer this in the terminal on the Mac"
+    static let answerConfirmTimeout: TimeInterval = 10
+
+    /// Waits until a Monitor snapshot taken after now no longer has the prompt (true), or `timeout` passes.
+    /// Event-driven: wakes on each new snapshot instead of sleeping in fixed steps.
+    private func confirmGone(promptId: String, timeout: TimeInterval) -> Bool {
+        let pressedAt = Date()
+        let deadline = pressedAt.addingTimeInterval(timeout)
+        var nudge = pressedAt.addingTimeInterval(1)
+        monitor.refreshNow()
+        snapshotArrived.lock()
+        defer { snapshotArrived.unlock() }
+        while true {
+            if let s = lock.withLock({ latest }), s.at > pressedAt, !s.prompts.contains(where: { $0.id == promptId }) {
+                return true
+            }
+            let now = Date()
+            if now >= deadline { return false }
+            if now >= nudge {
+                monitor.refreshNow()
+                nudge = now.addingTimeInterval(1)
+            }
+            let seen = snapshotCount
+            while snapshotCount == seen, snapshotArrived.wait(until: min(deadline, nudge)) {}
+        }
+    }
 
     /// Sends a reply now: in the background with the account's CLI token, else typed into the desktop window.
     /// Terminal chats always go in the background, as whoever the `claude` CLI is signed into.
@@ -690,13 +719,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
             }
             guard case .success = r else { return result(r) }
-            // Pressed: confirm the prompt went away.
-            for _ in 0..<10 {
-                usleep(1_000_000)
-                monitor.refreshNow()
-                usleep(300_000)
-                if snapshot()?.prompts.contains(where: { $0.id == promptId }) != true { return (.done, nil) }
-            }
+            // Pressed: done as soon as a poll after the press no longer finds the prompt. The tool_result Claude
+            // writes triggers that poll through file events (typically 100–400 ms); a refresh every second backs it up.
+            if confirmGone(promptId: promptId, timeout: Self.answerConfirmTimeout) { return (.done, nil) }
             return (.failed, s.info.isTerminalChat ? "Pressed the key, but the prompt is still showing in the terminal"
                                                    : "Pressed the button, but the prompt is still showing on the Mac")
 
