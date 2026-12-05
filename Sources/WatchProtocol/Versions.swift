@@ -19,8 +19,13 @@ import Foundation
 ///   `Snapshot.scheduled`. Phones offer those actions only to Macs at 3 or later (`limitActions`).
 /// - 4: new chat: `Snapshot.newChat` (CLI dirs, CLI found, terminal app), `NewChatBody.openWindow` ("Start in
 ///   Terminal") and `POST /v1/terminal/run`. Phones offer those only when the snapshot carries `newChat`.
+/// - 5: live sync: `GET /v1/live` (one socket per Mac: `seq` deltas of entities, `snap`/`resume`, commands over the
+///   socket with `ack`, prompt tombstones; `LiveSync.swift`). `/v1/stream` and REST stay as in 4, so phones use
+///   `/v1/live` only with Macs at 5 or later (`live`) and fall back to them otherwise.
 public enum WireProtocol {
-    public static let current = 4
+    public static let current = 5
+    /// The first version whose Macs serve `/v1/live`.
+    public static let live = 5
     /// The first version whose Macs run the limit actions beyond "continue".
     public static let limitActions = 3
     /// What a peer that says nothing about its version is taken to speak.
