@@ -131,7 +131,7 @@ struct ChatView: View {
     private var stopButton: some View {
         Button {
             Haptics.deny()
-            Task { await store.perform(.stop(chatId: chatId)) }
+            store.stop(chatId: chatId)
         } label: {
             Text(stopping ? "□" : "■").font(Theme.mono).foregroundStyle(stopping ? Color.secondary : Theme.red)
         }
@@ -375,7 +375,7 @@ struct ChatView: View {
             if session?.info.openInTerminal != true, session?.isWorking == true {
                 Button(stopping ? "stopping…" : "■ stop") {
                     Haptics.deny()
-                    Task { await store.perform(.stop(chatId: chatId)) }
+                    store.stop(chatId: chatId)
                 }
                 .buttonStyle(OutlineButtonStyle(color: Theme.red))
                 .fixedSize()
@@ -515,7 +515,7 @@ struct ChatView: View {
         guard !t.isEmpty else { return }
         Haptics.send()
         if text == draft { draft = "" } else { postedDraft = "" }   // the Mac drops its copy on any reply
-        Task { await store.perform(.reply(chatId: chatId, text: t)) }
+        store.reply(chatId: chatId, text: t)   // the bubble shows in this frame
     }
 
     /// Takes a failed or waiting reply back into the composer (sending it again makes a new command).

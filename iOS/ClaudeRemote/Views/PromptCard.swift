@@ -205,7 +205,7 @@ struct PromptCard: View {
     private func submit(_ qs: [PromptQuestion]) {
         guard let a = answers(qs) else { return }
         Haptics.allow()
-        Task { await store.answer(prompt, decision: .allow, answers: a) }
+        store.answer(prompt, decision: .allow, answers: a)   // collapses in this frame
     }
 
     private var buttons: some View {
@@ -226,13 +226,17 @@ struct PromptCard: View {
     }
 
     private func answer(_ d: PromptDecision) {
-        Task {
-            // Allowing a shell command is the riskiest thing the phone can do: ask for Face ID again.
-            if d != .deny, prompt.toolName == "Bash",
-               !(await lock.confirm("Allow “\(prompt.summary.prefix(60))”")) { return }
-            if d == .deny { Haptics.deny() } else { Haptics.allow() }
-            await store.answer(prompt, decision: d)
+        // Allowing a shell command is the riskiest thing the phone can do: with the app lock on, Face ID again first.
+        if d != .deny, prompt.toolName == "Bash", lock.enabled {
+            Task {
+                guard await lock.confirm("Allow “\(prompt.summary.prefix(60))”") else { return }
+                Haptics.allow()
+                store.answer(prompt, decision: d)
+            }
+            return
         }
+        if d == .deny { Haptics.deny() } else { Haptics.allow() }
+        store.answer(prompt, decision: d)   // collapses in this frame, before anything goes over the network
     }
 }
 

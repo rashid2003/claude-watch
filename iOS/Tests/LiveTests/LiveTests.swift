@@ -356,6 +356,23 @@ func testReplies() {
     equal(off[a.cid]?.state, .local, "retry same cid")
 }
 
+func testSettled() {
+    current = "settled"
+    var box = Outbox()
+    let p = prompt("c1:toolu_1", chat: "c1")
+    let a = answerCommand(chat: "c1", prompt: p.id), st = try! LiveCommand(cid: LiveID.make(), path: "/v1/chats/c2/stop", body: PlainCommand())
+    let r = replyCommand(chat: "c3", text: "hi")
+    box.add(a, effect: .answer(chatId: "c1", promptId: p.id, toolUseId: "toolu_1"), mac: "m", online: true, now: t0)
+    box.add(st, effect: .stop(chatId: "c2"), mac: "m", online: true, now: t0)
+    box.add(r, effect: .reply(chatId: "c3", text: "hi"), mac: "m", online: true, now: t0)
+    // Not accepted yet: nothing settles, even if the state looks done.
+    equal(Overlay.settled(box.entries, prompts: [], working: [], messages: [], queued: []), [], "only accepted ones")
+    for c in [a.cid, st.cid, r.cid] { box.markSent(c, now: t0); box.apply(ack: LiveAck(cid: c, st: .accepted), now: t0) }
+    equal(Overlay.settled(box.entries, prompts: [p], working: ["c2"], messages: [], queued: []), [], "still open, still working")
+    let line = ChatMessage(id: "u", kind: .user, at: t0, text: "hi")
+    equal(Overlay.settled(box.entries, prompts: [], working: [], messages: [line], queued: []), [a.cid, st.cid, r.cid], "all shown")
+}
+
 func testStop() {
     current = "stop"
     var box = Outbox()
@@ -401,6 +418,7 @@ struct Main {
         testAnswerFlowNeverReappears()
         testReplies()
         testStop()
+        testSettled()
         await testCoalescer()
         testLogLines()
         print(failures == 0 ? "live tests: \(checks) checks passed" : "live tests: \(failures) of \(checks) checks failed")

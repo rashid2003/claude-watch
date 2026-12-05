@@ -162,6 +162,29 @@ enum Overlay {
 
     // MARK: Housekeeping
 
+    /// Accepted commands whose effect the Mac's state already shows, though no frame named their cid (a Mac that
+    /// doesn't tag causes, or a REST command): the answered prompt is gone (and no copy with its tool use id is
+    /// left), the stopped chat no longer works, the reply's line or queued copy is there. They count as done.
+    static func settled(_ entries: [OutboxEntry], prompts: [PendingPrompt], working: Set<String>,
+                        messages: [ChatMessage], queued: [QueuedReply]) -> [String] {
+        entries.compactMap { e in
+            guard e.state == .accepted else { return nil }
+            switch e.effect {
+            case .answer(let chat, let pid, let tool):
+                let open = prompts.contains { p in
+                    p.id == pid || (tool != nil && p.chatId == chat && toolUseId(promptId: p.id, chatId: p.chatId) == tool)
+                }
+                return open ? nil : e.cid
+            case .stop(let chat):
+                return working.contains(chat) ? nil : e.cid
+            case .reply:
+                return isShown(e, messages: messages, queued: queued) ? e.cid : nil
+            case .other:
+                return nil
+            }
+        }
+    }
+
     struct Sweep: Equatable {
         /// Entries whose overlay has nothing left to show.
         var dismiss: [String] = []
