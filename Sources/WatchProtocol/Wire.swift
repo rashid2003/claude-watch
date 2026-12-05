@@ -135,6 +135,21 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     public var isAnswerable: Bool { kind == .permission ? viewOnly != true : viewOnly == false }
     /// An `ExitPlanMode` prompt: allow approves the plan, deny keeps Claude planning.
     public var isPlan: Bool { toolName == "ExitPlanMode" }
+
+    /// Most options a lock-screen answer offers (a notification shows at most four buttons).
+    public static let maxQuickOptions = 4
+
+    /// One answerable single-select question with 1–4 options: the only kind of question the Lock Screen
+    /// (notification actions, Live Activity buttons) can answer with one tap. The answer is keyed by the
+    /// question's text, so very long ones (over 1,000 bytes) are left to the app, and so are options over
+    /// 150 bytes (a push carries them whole and stays under APNs' 4 KB).
+    public var singleChoice: (question: String, options: [String])? {
+        guard kind == .question, !isPlan, isAnswerable, let qs = questions, qs.count == 1, let q = qs.first,
+              !q.multiSelect, (1...Self.maxQuickOptions).contains(q.options.count), q.question.utf8.count <= 1000,
+              q.options.allSatisfy({ $0.label.utf8.count <= 150 })
+        else { return nil }
+        return (q.question, q.options.map(\.label))
+    }
 }
 
 /// A push's `aps.category`: picks the action buttons the phone shows on the notification.
@@ -144,15 +159,25 @@ public enum PushCategory {
     /// Shell commands: with the app lock on, the phone asks for Face ID again, so Allow opens the app.
     public static let promptShell = "PROMPT_SHELL"
     public static let promptShellAlways = "PROMPT_SHELL_ALWAYS"
+    /// An `ExitPlanMode` prompt: Approve / Keep planning.
+    public static let plan = "PROMPT_PLAN"
+    /// A single-choice question (`PendingPrompt.singleChoice`): the phone's notification service swaps in a
+    /// category with one button per option; on its own it shows Open.
+    public static let choice = "PROMPT_CHOICE"
+    /// What the phone can't answer from the Lock Screen (view-only prompts, multi-select or typed questions): Open.
+    public static let promptOpen = "PROMPT_OPEN"
     public static let chat = "CHAT"
     public static let account = "ACCOUNT"
     public static let system = "SYSTEM"
 
-    public static var prompts: [String] { [prompt, promptAlways, promptShell, promptShellAlways] }
+    public static var prompts: [String] { [prompt, promptAlways, promptShell, promptShellAlways, plan, choice, promptOpen] }
 
-    /// Questions and view-only prompts open the app, so they get the plain chat actions.
     public static func of(_ p: PendingPrompt) -> String {
-        guard p.kind == .permission, p.viewOnly != true else { return chat }
+        guard p.isAnswerable else { return promptOpen }
+        if p.kind == .question {
+            if p.isPlan { return plan }
+            return p.singleChoice != nil ? choice : promptOpen
+        }
         switch (p.toolName == "Bash", p.canAllowAlways) {
         case (false, false): return prompt
         case (false, true): return promptAlways

@@ -12,6 +12,10 @@ struct ClaudeRemoteApp: App {
                 .environment(delegate.store)
                 .environment(delegate.lock)
                 .tint(Theme.clay)
+                // `sessionwatch://chat/<id>`: the Live Activity's Open for prompts it can't answer itself.
+                .onOpenURL { url in
+                    if let link = DeepLink(url: url) { delegate.store.deepLink = link }
+                }
         }
     }
 }
@@ -81,6 +85,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // Expected in the Simulator and without a push entitlement; the app works without push.
     }
 
+    /// A silent push from the Mac: prompts answered elsewhere (on the Mac, another phone, the Live Activity), so
+    /// their notifications come off the Lock Screen.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard let list = userInfo["clearPrompts"] as? String else { return completionHandler(.noData) }
+        let ids = Set(list.split(separator: ",").map(String.init))
+        Task {
+            await Notifications.clear(promptIds: ids)
+            completionHandler(.newData)
+        }
+    }
+
     // MARK: UNUserNotificationCenterDelegate
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
@@ -105,6 +121,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case Notifications.Action.cont:
             guard let chatId else { return }
             _ = await Notifications.runInBackground(.reply(chatId: chatId, text: "continue"), chatId: chatId)
+        case _ where action.hasPrefix("OPTION_"):
+            // One of a question's options (buttons the notification service added).
+            guard let answer = QuickAnswer(actionId: action) else { return }
+            await Notifications.answerInBackground(answer, info: info)
         default:   // OPEN or a tap on the notification
             await MainActor.run {
                 if let chatId { store.deepLink = .chat(chatId) } else if let profileId { store.deepLink = .account(profileId) }

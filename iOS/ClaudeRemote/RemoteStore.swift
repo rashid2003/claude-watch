@@ -11,6 +11,12 @@ struct Toast: Identifiable, Equatable {
 enum DeepLink: Equatable {
     case chat(String)
     case account(String)
+
+    /// `sessionwatch://chat/<id>` (from the Live Activity).
+    init?(url: URL) {
+        guard let id = AppLink.chatId(url) else { return nil }
+        self = .chat(id)
+    }
 }
 
 /// Everything the screens show, fed by one WebSocket plus a few REST calls. Commands go through here so
