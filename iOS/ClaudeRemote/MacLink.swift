@@ -21,6 +21,8 @@ final class MacLink: Identifiable {
     private(set) var lastError: String?
     /// Which way the stream reaches the Mac right now.
     private(set) var activePath: RemoteClient.Path?
+    /// The relay's word on why the Mac can't be reached (asleep since …, went offline at …), until it answers again.
+    private(set) var relayOffline: RelayOffline?
     /// The Mac's resources while its screen watches them, with up to 30 minutes of history.
     private(set) var system: SystemHealth?
 
@@ -71,6 +73,26 @@ final class MacLink: Identifiable {
     }
 
     var canSend: Bool { connection == .connected }
+
+    /// "Your Mac is asleep since 23:13. Wake it, or …" while the Mac isn't connected and the relay said why; with
+    /// `named`, the Mac's name instead of "Your Mac" (several Macs on one screen).
+    func offlineNote(now: Date = Date(), named: Bool = false) -> String? {
+        guard connection != .connected, let relayOffline else { return nil }
+        let m = relayOffline.message(now: now)
+        guard named, m.hasPrefix("Your Mac") else { return m }
+        return name + m.dropFirst("Your Mac".count)
+    }
+
+    /// The route setting as the Mac screen's "connect via" names it, for the connection log. A pairing without a
+    /// relay only ever tries its direct hosts, whatever the setting says.
+    private var routeLabel: String {
+        guard credentials.relay != nil else { return "local only · paired without the relay" }
+        switch credentials.via ?? .preferred {
+        case .relay: return "relay"
+        case .auto: return "auto · relay first, else tailscale / lan"
+        case .direct: return "local only · tailscale / lan"
+        }
+    }
 
     // MARK: Lifecycle
 
@@ -151,7 +173,10 @@ final class MacLink: Identifiable {
     private func runStream() async {
         // Jittered, so phones dropped together by a relay deploy don't all redial at the same instant.
         var retry = ReconnectBackoff(base: 1, cap: 30)
+        let log = ConnectionLog.shared
+        log.add("connecting", mac: name, detail: routeLabel)
         while !Task.isCancelled, let client {
+            var closed: String?
             do {
                 let s = try await client.openStream()
                 socket = s
@@ -171,12 +196,16 @@ final class MacLink: Identifiable {
                     handle(m)
                 }
             } catch RemoteError.unauthorized {
+                log.add("the Mac no longer knows this iPhone", mac: name, kind: .fail)
                 streamTask = nil
                 onUnauthorized?(self)
                 return
             } catch {
                 lastError = error.localizedDescription
+                closed = socket?.closeInfo
             }
+            relayOffline = await client.lastOffline
+            let wasUp = connection == .connected
             socket?.close()
             socket = nil
             if Task.isCancelled { return }
@@ -184,6 +213,9 @@ final class MacLink: Identifiable {
             set(failures < 3 ? .reconnecting : .offline)
             await client.forgetBase()
             let delay = retry.next()
+            log.add(wasUp ? "stream dropped" : "can't connect", mac: name,
+                    detail: [lastError, closed, "retry in \(Int(delay.rounded())) s"].compactMap { $0 }.joined(separator: " · "),
+                    kind: .fail)
             let wait = Task { _ = try? await Task.sleep(for: .seconds(delay)) }
             backoff = wait
             await wait.value
@@ -196,7 +228,11 @@ final class MacLink: Identifiable {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(15))
             if Task.isCancelled { return }
-            if Date().timeIntervalSince(lastMessageAt) > 45 { s.close(); return }
+            if Date().timeIntervalSince(lastMessageAt) > 45 {
+                ConnectionLog.shared.add("no answer for 45 s, reconnecting", mac: name, kind: .fail)
+                s.close()
+                return
+            }
             try? await s.send(WSClientMessage(type: .ping))
         }
     }
@@ -204,8 +240,14 @@ final class MacLink: Identifiable {
     private func didConnect(_ s: StreamSocket) {
         failures = 0
         lastError = nil
+        relayOffline = nil
         set(.connected)
-        if let client { Task { activePath = await client.path } }
+        if let client {
+            Task {
+                activePath = await client.path
+                ConnectionLog.shared.add("connected", mac: name, detail: activePath == .relay ? "via relay" : "direct", kind: .ok)
+            }
+        }
         if watchingSystem {
             Task { try? await s.send(WSClientMessage(type: .watchSystem)) }
         }

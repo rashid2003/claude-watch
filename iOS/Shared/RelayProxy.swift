@@ -39,11 +39,17 @@ final class RelayProxy: @unchecked Sendable {
     private var port: UInt16?
     private var pipes: [ObjectIdentifier: RelayPipe] = [:]
     private var _lastError: String?
+    private var _lastReason: String?
+    private var _lastOffline: RelayOffline?
 
     private init(info: RelayInfo) { self.info = info }
 
-    /// Why the last stream couldn't reach the Mac ("mac offline", …), for error messages.
+    /// Why the last stream couldn't reach the Mac ("Your Mac is asleep since 23:13. …"), for error messages.
     var lastError: String? { queue.sync { _lastError } }
+    /// The relay's own words for it (close reason or transport error), for the connection log.
+    var lastReason: String? { queue.sync { _lastReason } }
+    /// Set when the relay said the Mac isn't connected to it: then that is the answer, whatever else fails.
+    var lastOffline: RelayOffline? { queue.sync { _lastOffline } }
 
     /// `http://127.0.0.1:<port>` for this room, starting (or restarting, after iOS suspended it) the listener.
     func baseURL() async throws -> URL {
@@ -113,21 +119,29 @@ final class RelayProxy: @unchecked Sendable {
                 }
                 queue.async { [self] in
                     _lastError = nil
+                    _lastReason = nil
+                    _lastOffline = nil
                     pipes[id] = pipe
                     local.start(queue: queue)
                 }
             } catch {
-                queue.async { [self] in _lastError = Self.describe(error) }
+                let raw = (error as? RelayPipeError)?.errorDescription ?? error.localizedDescription
+                queue.async { [self] in
+                    _lastError = Self.describe(error)
+                    _lastReason = raw
+                    _lastOffline = RelayOffline(reason: raw)
+                }
                 local.cancel()
             }
         }
     }
 
     private static func describe(_ error: Error) -> String {
-        switch (error as? RelayPipeError)?.errorDescription {
-        case "mac offline": "Your Mac isn't connected to the relay. Is Session Watch running with the relay on?"
-        case let why?: why
-        case nil: error.localizedDescription
+        guard let why = (error as? RelayPipeError)?.errorDescription else { return error.localizedDescription }
+        if let off = RelayOffline(reason: why) { return off.message() }
+        if why == "mac did not answer" {
+            return "Your Mac didn't answer through the relay. It may have just gone to sleep or lost its network."
         }
+        return why
     }
 }

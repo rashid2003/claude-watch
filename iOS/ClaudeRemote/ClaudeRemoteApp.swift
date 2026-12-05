@@ -82,19 +82,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        ConnectionLog.shared.add("push: registered with Apple")
         store.didReceivePushToken(Notifications.hex(deviceToken))
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         // Expected in the Simulator and without a push entitlement; the app works without push.
+        ConnectionLog.shared.add("push: registration failed", detail: error.localizedDescription, kind: .fail)
     }
 
     /// A silent push from the Mac: prompts answered elsewhere (on the Mac, another phone, the Live Activity), so
     /// their notifications come off the Lock Screen.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        guard let list = userInfo["clearPrompts"] as? String else { return completionHandler(.noData) }
+        guard let list = userInfo["clearPrompts"] as? String else {
+            ConnectionLog.shared.add("push: silent, nothing to do")
+            return completionHandler(.noData)
+        }
         let ids = Set(list.split(separator: ",").map(String.init))   // as the Mac sent them: matched against raw ids
+        ConnectionLog.shared.add("push: \(ids.count) prompt\(ids.count == 1 ? "" : "s") answered elsewhere")
         Task {
             await Notifications.clear(promptIds: ids)
             completionHandler(.newData)
@@ -105,7 +111,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        if notification.request.content.userInfo["scoped"] as? Bool != true {   // not this app's own failure notes
+            ConnectionLog.shared.add("push: \(notification.request.content.title)", detail: "app open")
+        }
+        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -118,6 +127,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let promptId = (info["promptId"] as? String).map { CommandRunner.scoped($0, device: device) }
         let profileId = (info["profileId"] as? String).map { CommandRunner.scoped($0, device: device) }
         let action = response.actionIdentifier
+        ConnectionLog.shared.add(action == UNNotificationDefaultActionIdentifier ? "push: opened"
+                                     : "push: \(action.lowercased()) from the notification",
+                                 detail: response.notification.request.content.title)
 
         switch action {
         case Notifications.Action.allow, Notifications.Action.always, Notifications.Action.deny:

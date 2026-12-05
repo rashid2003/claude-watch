@@ -13,7 +13,8 @@ enum RemoteError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unauthorized: "This iPhone isn't paired with the Mac any more."
-        case .unreachable(let why): "Couldn't reach your Mac. \(why)"
+        // The relay's own explanation already starts "Your Mac is asleep since …".
+        case .unreachable(let why): why.hasPrefix("Your Mac") ? why : "Couldn't reach your Mac. \(why)"
         case .server(_, let message): message
         case .badResponse(let why): "Unexpected answer from the Mac: \(why)"
         }
@@ -24,12 +25,25 @@ enum RemoteError: LocalizedError, Equatable {
 /// that answers until a request to it fails at the transport level.
 actor RemoteClient {
     enum Path: Sendable { case direct, relay }
-    private enum Candidate { case direct(URL), relay(RelayInfo) }
+    private enum Candidate {
+        case direct(URL), relay(RelayInfo)
+
+        /// "relay" / "direct 100.64.0.2:7433", for the connection log.
+        var label: String {
+            switch self {
+            case .relay: "relay"
+            case .direct(let u): "direct \(u.host() ?? u.absoluteString):\(u.port ?? 7433)"
+            }
+        }
+    }
 
     private(set) var credentials: Credentials
     private var base: URL?
     /// Which way the current base reaches the Mac.
     private(set) var path: Path?
+    /// What the relay said when it last turned this Mac's stream away because the Mac isn't connected to it ("asleep
+    /// since 23:13"); cleared once a way to the Mac answers.
+    private(set) var lastOffline: RelayOffline?
     private let session: URLSession
 
     init(credentials: Credentials) {
@@ -210,6 +224,11 @@ actor RemoteClient {
         if let base { return base }
         let probe = Self.makeSession(timeout: 4)
         var why = ""
+        /// The relay said the Mac isn't connected to it ("asleep since 23:13"): the best answer, even if a direct
+        /// host fails after it.
+        var offline: String?
+        var offlineInfo: RelayOffline?
+        let log = ConnectionLog.shared, mac = credentials.displayName
         for candidate in candidates() {
             let url: URL
             var req: URLRequest
@@ -219,7 +238,9 @@ actor RemoteClient {
                 req = URLRequest(url: u.appending(path: "v1/status"))
             case .relay(let info):
                 do { url = try await RelayProxy.proxy(for: info).baseURL() } catch {
-                    why = error.localizedDescription; continue
+                    why = error.localizedDescription
+                    log.add("relay: local listener failed", mac: mac, detail: why, kind: .fail)
+                    continue
                 }
                 req = URLRequest(url: url.appending(path: "v1/status"))
                 req.timeoutInterval = 15   // TLS to the relay, then the Mac's answer
@@ -228,18 +249,31 @@ actor RemoteClient {
             req.identify()
             do {
                 let (_, resp) = try await probe.data(for: req)
-                if (resp as? HTTPURLResponse)?.statusCode == 401 { throw RemoteError.unauthorized }
+                if (resp as? HTTPURLResponse)?.statusCode == 401 {
+                    log.add("\(candidate.label): this iPhone is no longer paired", mac: mac, kind: .fail)
+                    throw RemoteError.unauthorized
+                }
                 base = url
+                lastOffline = nil
                 remember(candidate)
+                log.add("\(candidate.label): answered", mac: mac, kind: .ok)
                 return url
             } catch let e as RemoteError {
                 throw e
             } catch {
-                if case .relay(let info) = candidate { why = RelayProxy.proxy(for: info).lastError ?? error.localizedDescription }
-                else { why = error.localizedDescription }
+                if case .relay(let info) = candidate {
+                    let proxy = RelayProxy.proxy(for: info)
+                    why = proxy.lastError ?? error.localizedDescription
+                    if let o = proxy.lastOffline { offline = why; offlineInfo = o }
+                    log.add("relay: no answer", mac: mac, detail: proxy.lastReason.map { "\($0) · \(why)" } ?? why, kind: .fail)
+                } else {
+                    why = error.localizedDescription
+                    log.add("\(candidate.label): no answer", mac: mac, detail: why, kind: .fail)
+                }
             }
         }
-        throw RemoteError.unreachable(why.isEmpty ? "No address to try." : why)
+        lastOffline = offlineInfo
+        throw RemoteError.unreachable(offline ?? (why.isEmpty ? "No address to try." : why))
     }
 
     /// The ways to try, in order, for the chosen mode.
@@ -341,5 +375,12 @@ final class StreamSocket: @unchecked Sendable {
 
     func close() {
         task.cancel(with: .goingAway, reason: nil)
+    }
+
+    /// "closed 1001 · reason" once the server closed the socket, for the connection log.
+    var closeInfo: String? {
+        guard task.closeCode != .invalid else { return nil }
+        let reason = task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return "closed \(task.closeCode.rawValue)" + (reason.isEmpty ? "" : " · \(reason)")
     }
 }

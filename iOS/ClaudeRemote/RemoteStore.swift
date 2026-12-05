@@ -46,6 +46,13 @@ final class RemoteStore {
     /// The best link among the Macs on screen: connected while any of them is.
     var connection: Connection { Self.best(shown.map(\.connection)) }
     private(set) var lastError: String?
+    /// While no Mac on screen is connected: why, when the relay said ("Your Mac is asleep since 23:13. …"; with
+    /// several Macs, the first such Mac by name). nil when it didn't say, or something is connected.
+    func offlineNote(now: Date = Date()) -> String? {
+        guard connection != .connected else { return nil }
+        let named = hasSeveralMacs
+        return shown.lazy.compactMap { $0.offlineNote(now: now, named: named) }.first
+    }
     /// The phone and a Mac speak different protocol versions: which one should be updated. Both keep working.
     var versionHint: WireProtocol.Hint? {
         guard !isDemo else { return nil }

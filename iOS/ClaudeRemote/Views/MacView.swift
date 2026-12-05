@@ -38,6 +38,23 @@ struct MacView: View {
                     .accessibilityHint("Pairs this iPhone with another Mac as well")
                     Text("see and answer chats on several macs · each keeps its own accounts")
                         .font(Theme.monoTiny).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8)
+
+                    Divider()
+                    NavigationLink(value: ConnectionLogRoute()) {
+                        HStack(spacing: 6) {
+                            Text("▸").foregroundStyle(Theme.clay)
+                            Text("connection log")
+                            Spacer(minLength: 0)
+                            Text("›").foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .font(Theme.mono)
+                    .accessibilityHint("How this iPhone tried to reach each Mac, and why it couldn't")
+                    Text("how this iphone tried to reach each mac · copy it into a bug report")
+                        .font(Theme.monoTiny).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8)
                 }
 
                 Divider()
@@ -77,6 +94,7 @@ struct MacView: View {
         .navigationDestination(for: MacScreenRoute.self) { r in
             if let m = store.mac(key: r.key) { MacDetailView(mac: m) }
         }
+        .navigationDestination(for: ConnectionLogRoute.self) { _ in ConnectionLogView() }
         .sheet(isPresented: $adding) { PairingView(adding: true) }
     }
 
@@ -241,6 +259,9 @@ struct MacSections: View {
             StatusLine(ok: true, text: "paired as \(mac.credentials.deviceId)")
             StatusLine(ok: mac.connection == .connected, text: mac.connection == .connected
                        ? "bridge answering" : "bridge not answering", warn: mac.connection != .offline)
+            if let note = mac.offlineNote() {
+                StatusLine(ok: false, text: note, warn: true)
+            }
             if let s = mac.bridgeStatus {
                 StatusLine(ok: s.pushConfigured, text: s.pushConfigured
                            ? "push configured on the mac" : "push not set up · run claude-watch set-apns-key",

@@ -43,9 +43,12 @@ struct RootView: View {
         .onChange(of: phase, initial: true) { _, p in
             switch p {
             case .active:
+                ConnectionLog.shared.add("app opened")
                 store.start()
                 if store.isPaired { Task { await lock.unlock() } }
             case .background:
+                ConnectionLog.shared.add("app in the background, streams closed")
+                ConnectionLog.shared.flush()
                 lock.lockIfEnabled()
                 store.stop()
             default: break
