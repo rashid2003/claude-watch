@@ -270,8 +270,8 @@
     ".m-celebrating .b-move{animation:bd-cheer 0.6s ease-in-out infinite}",
     ".m-error .b-move{animation:bd-shake 0.5s linear infinite}",
     ".m-needsyou .p-bang{animation:bd-pulse 0.8s ease-in-out infinite;transform-origin:79px 16px}",
-    ".m-celebrating .b-arm-l{animation:bd-armup 0.6s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 15%}",
-    ".m-celebrating .b-arm-r{animation:bd-armup 0.6s ease-in-out infinite reverse;transform-box:fill-box;transform-origin:50% 15%}",
+    ".m-celebrating .b-arm-l{animation:bd-armup-l 0.6s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 15%}",
+    ".m-celebrating .b-arm-r{animation:bd-armup 0.6s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 15%}",
     ".zz0{animation:bd-zfloat 2.4s ease-in-out infinite}",
     ".zz1{animation:bd-zfloat 2.4s ease-in-out 0.4s infinite}",
     ".zz2{animation:bd-zfloat 2.4s ease-in-out 0.8s infinite}",
@@ -286,6 +286,7 @@
     "@keyframes bd-jump{0%,100%{transform:translateY(0)}40%{transform:translateY(-14px)}60%{transform:translateY(-12px)}}",
     "@keyframes bd-cheer{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-9px) rotate(2deg)}}",
     "@keyframes bd-armup{0%,100%{transform:rotate(0)}50%{transform:rotate(-35deg)}}",
+    "@keyframes bd-armup-l{0%,100%{transform:rotate(0)}50%{transform:rotate(35deg)}}",   // mirrored, so both arms lift outward
     "@keyframes bd-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}",
     "@keyframes bd-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}",
     "@keyframes bd-zfloat{0%{opacity:0;transform:translateY(4px)}30%{opacity:1}100%{opacity:0;transform:translateY(-8px)}}",
