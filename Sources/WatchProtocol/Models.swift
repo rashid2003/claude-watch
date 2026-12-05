@@ -32,12 +32,15 @@ public struct Profile: Codable, Hashable, Sendable, Identifiable {
     public var dataDir: URL
     public var launcherApp: URL?   // applet that starts this profile, if any
 
-    public var isDefault: Bool { id == "default" }
+    public var isDefault: Bool { MacScope.raw(id) == "default" }
 
     /// Claude Code sessions run with the `claude` CLI in a terminal (not a desktop window): "terminal"
     /// for the default config dir, "terminal:<dir>" (e.g. "terminal:claude-1") for each other one.
     public static let terminalId = "terminal"
-    public static func isTerminalId(_ id: String) -> Bool { id == terminalId || id.hasPrefix(terminalId + ":") }
+    public static func isTerminalId(_ id: String) -> Bool {
+        let id = MacScope.raw(id)   // a second Mac's ids carry its tag (`MacScope`)
+        return id == terminalId || id.hasPrefix(terminalId + ":")
+    }
     public var isTerminal: Bool { Self.isTerminalId(id) }
 
     public init(id: String, name: String, dataDir: URL, launcherApp: URL? = nil) {

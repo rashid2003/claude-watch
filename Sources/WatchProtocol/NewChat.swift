@@ -100,7 +100,8 @@ public struct NewChatChoice: Hashable, Sendable, Identifiable {
 
     /// "Terminal" for the default dir, "Terminal (claude-1)" for the others: what the Mac names them.
     public static func terminalName(_ id: String) -> String {
-        id == Profile.terminalId ? "Terminal" : "Terminal (\(id.dropFirst(Profile.terminalId.count + 1)))"
+        let id = MacScope.raw(id)
+        return id == Profile.terminalId ? "Terminal" : "Terminal (\(id.dropFirst(Profile.terminalId.count + 1)))"
     }
 }
 

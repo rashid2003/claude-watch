@@ -82,12 +82,13 @@ public struct PushNote: Sendable {
 
     public static func promptCollapseId(chat: String) -> String { "prompt-" + chat }
 
-    func payload() -> Data {
+    /// `extra` goes into `userInfo` next to the note's own keys (the device and Mac ids, `PushKey`).
+    func payload(extra: [String: String] = [:]) -> Data {
         var aps: [String: Any] = ["alert": ["title": title, "body": body], "sound": "default", "category": category]
         if let threadId { aps["thread-id"] = threadId }
         if mutableContent { aps["mutable-content"] = 1 }
         var obj: [String: Any] = ["aps": aps]
-        for (k, v) in userInfo { obj[k] = v }
+        for (k, v) in userInfo.merging(extra, uniquingKeysWith: { a, _ in a }) { obj[k] = v }
         return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data()
     }
 
@@ -133,6 +134,8 @@ public final class Pusher: @unchecked Sendable {
     private var cachedJWT: (token: String, at: Date)?
     /// A device's token is no longer valid (410 Unregistered / BadDeviceToken).
     public var onInvalidToken: ((String) -> Void)?
+    /// This Mac's stable id, added to every alert's `userInfo` with the device id (`PushKey`).
+    public var macId: String?
     public internal(set) var lastError: String?
 
     public init(key: APNsKey?, session: URLSession = .shared) { self.key = key; self.session = session }
@@ -174,7 +177,9 @@ public final class Pusher: @unchecked Sendable {
         r.setValue("alert", forHTTPHeaderField: "apns-push-type")
         r.setValue("10", forHTTPHeaderField: "apns-priority")
         if let c = note.collapseId { r.setValue(c, forHTTPHeaderField: "apns-collapse-id") }
-        r.httpBody = note.payload()
+        var extra = [PushKey.device: device.id]
+        if let macId { extra[PushKey.mac] = macId }
+        r.httpBody = note.payload(extra: extra)
         deliver(r, device: device)
     }
 

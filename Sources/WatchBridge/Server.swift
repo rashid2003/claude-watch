@@ -146,6 +146,8 @@ public final class BridgeServer: @unchecked Sendable {
     public let jobs = JobBook()
     public let audit: AuditLog
     public let macName: String
+    /// This Mac's stable id (`MacIdentity`), told to phones when they pair and in the status.
+    public var macId: String?
     public weak var handler: BridgeHandler?
     /// Called when a phone pairs or a device record changes (push token, preferences, removal).
     public var onDevicesChanged: (() -> Void)?
@@ -466,7 +468,7 @@ public final class BridgeServer: @unchecked Sendable {
         if let info = ClientInfo(headers: req.headers) { devices.noteClient(d.id, info) }
         audit.append(device: d.name, command: "pair", target: d.id, result: "done")
         onDevicesChanged?()
-        return .json(PairResponse(token: token, deviceId: d.id, macName: macName))
+        return .json(PairResponse(token: token, deviceId: d.id, macName: macName, macId: macId))
     }
 
     private func route(_ req: HTTPRequest, _ p: [String], _ device: Device) -> HTTPResponse {

@@ -183,6 +183,14 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertTrue(d.plan(for: dev, limits(), macName: "Mac", now: t0 + 60).isEmpty, "start is retried only every 10 min")
     }
 
+    func testRemoteStartNamesTheDeviceInItsAttributes() throws {
+        let plan = LiveActivityDriver().plan(for: device(token: nil), limits(), macName: "Mac", now: t0)
+        let push = try XCTUnwrap(plan.first?.push)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: push.payload()) as? [String: Any])
+        let attrs = try XCTUnwrap((obj["aps"] as? [String: Any])?["attributes"] as? [String: String])
+        XCTAssertEqual(attrs, ["macName": "Mac", "deviceId": "dev-1"])
+    }
+
     func testDoesNotStartRemotelyWhileTheAppIsOpen() {
         var dev = device(token: nil)
         dev.lastSeenAt = t0 - 20
