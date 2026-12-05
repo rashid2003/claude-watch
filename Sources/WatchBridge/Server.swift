@@ -172,15 +172,30 @@ public final class BridgeServer: @unchecked Sendable {
     private var listeners: [String: NWListener] = [:]
     private var conns: [ObjectIdentifier: Conn] = [:]
     private var timers: [DispatchSourceTimer] = []
-    private var lastSnapshotKey: Data?
+    /// What the last full snapshot sent to `/v1/stream` phones held (ignoring `at`), and its JSON.
+    private var lastSnapshotKey: LiveEntities?
     private var lastSnapshotData: Data?
     static let initialBatch = 200
+    /// Wire protocol 5 (`/v1/live`): deltas, resume ring, commands over the socket. Used on `queue` only.
+    public let hub = LiveHub()
+    /// Set while a socket command is routed: sends its ack before the command runs.
+    private var beforeRun: ((Job) -> Void)?
 
     public init(port: UInt16, devices: DeviceStore, audit: AuditLog, macName: String,
                 handler: BridgeHandler?, hosts: @escaping () -> [String]) {
         self.port = port; self.devices = devices; self.audit = audit; self.macName = macName
         self.handler = handler; self.hosts = hosts
-        jobs.onChange = { [weak self] job, deviceId in self?.queue.async { self?.send(.job(job), toDevice: deviceId) } }
+        jobs.onChange = { [weak self] job, deviceId in
+            self?.queue.async {
+                self?.send(.job(job), toDevice: deviceId)
+                self?.hub.update(job: job)
+            }
+        }
+        hub.onFrame = { [weak self] f in self?.sendLive(f) }
+        hub.schedule = { [weak self] delay in
+            guard let self else { return }
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.hub.flush() }
+        }
     }
 
     // MARK: Lifecycle
@@ -249,28 +264,38 @@ public final class BridgeServer: @unchecked Sendable {
     /// Sends the snapshot to every connected phone when it changed.
     public func publish(snapshot: Snapshot) {
         queue.async { [self] in
-            guard conns.values.contains(where: \.isSocket) else {
-                // Nobody to send it to: skip encoding it (every poll); a phone that connects gets a fresh one.
+            // Live phones get the delta (or nothing, when only `at` moved); with none connected the hub only keeps the
+            // snapshot, and the next hello turns everything since into one frame.
+            hub.update(snapshot: snapshot)
+            guard conns.values.contains(where: { $0.isSocket && $0.live == nil }) else {
+                // No `/v1/stream` phone: skip encoding the whole snapshot (every poll); one that connects gets a fresh one.
                 lastSnapshotKey = nil
                 lastSnapshotData = nil
                 return
             }
-            var keyed = snapshot
-            keyed.at = .distantPast
-            let key = try? WireCoder.encoder.encode(keyed)
+            // Older phones: the whole snapshot when anything but `at` changed (compared as entities: no encoding).
+            var key = hub.rebuild()
+            key.meta.at = .distantPast
+            key.jobs = [:]
             guard key != lastSnapshotKey, let data = try? WireCoder.encoder.encode(WSServerMessage.snapshot(snapshot)) else { return }
             lastSnapshotKey = key
             lastSnapshotData = data
-            for c in conns.values where c.isSocket { c.sendText(data) }
+            for c in conns.values where c.isSocket && c.live == nil { c.sendText(data) }
         }
     }
 
     /// Sends the newest resource reading (newest history point only) to phones watching it.
     public func publish(system h: SystemHealth) {
         queue.async { [self] in
-            guard conns.values.contains(where: { $0.isSocket && $0.watchingSystem }),
-                  let data = try? WireCoder.encoder.encode(WSServerMessage.system(h.latestOnly)) else { return }
-            for c in conns.values where c.isSocket && c.watchingSystem { c.sendText(data) }
+            let watching = conns.values.filter { $0.isSocket && $0.watchingSystem }
+            guard !watching.isEmpty else { return }
+            let latest = h.latestOnly
+            if watching.contains(where: { $0.live == nil }), let data = try? WireCoder.encoder.encode(WSServerMessage.system(latest)) {
+                for c in watching where c.live == nil { c.sendText(data) }
+            }
+            if watching.contains(where: { $0.live != nil }), let m = LiveHub.message(.system(latest), compress: false) {
+                for c in watching where c.live != nil { c.send(m) }
+            }
         }
     }
 
@@ -294,8 +319,22 @@ public final class BridgeServer: @unchecked Sendable {
     }
 
     private func send(_ m: WSServerMessage, toDevice id: String) {
-        guard let data = try? WireCoder.encoder.encode(m) else { return }
-        for c in conns.values where c.isSocket && c.device?.id == id { c.sendText(data) }
+        guard conns.values.contains(where: { $0.isSocket && $0.live == nil && $0.device?.id == id }),
+              let data = try? WireCoder.encoder.encode(m) else { return }
+        for c in conns.values where c.isSocket && c.live == nil && c.device?.id == id { c.sendText(data) }
+    }
+
+    /// A state frame to every live phone past its hello, in the encoding it asked for (made once per variant).
+    private func sendLive(_ f: LiveHub.Frame) {
+        for c in conns.values {
+            guard let l = c.live, l.ready else { continue }
+            c.send(f.message(patch: l.patch, compress: l.compress))
+        }
+    }
+
+    private func sendLive(_ frame: LiveFrame, to c: Conn) {
+        guard let m = LiveHub.message(frame, compress: c.live?.compress ?? false) else { return }
+        c.send(m)
     }
 
     /// A transcript changed on disk (file events): read the open chats' feeds now instead of at the next 1 s tick.
@@ -305,9 +344,13 @@ public final class BridgeServer: @unchecked Sendable {
         for c in conns.values where c.isSocket {
             guard let (chatId, feed) = c.feed else { continue }
             let new = feed.poll()
-            if !new.isEmpty, let data = try? WireCoder.encoder.encode(
-                WSServerMessage.messages(chatId: chatId, messages: new, reset: false, before: nil, cursor: nil)) {
-                c.sendText(data)
+            if !new.isEmpty {
+                if c.live != nil {
+                    sendLive(.msgs(LiveMessages(chatId: chatId, messages: new)), to: c)
+                } else if let data = try? WireCoder.encoder.encode(
+                    WSServerMessage.messages(chatId: chatId, messages: new, reset: false, before: nil, cursor: nil)) {
+                    c.sendText(data)
+                }
             }
             sendWork(c, chatId, feed)
         }
@@ -315,9 +358,10 @@ public final class BridgeServer: @unchecked Sendable {
 
     /// The chat's live work, when it changed since the last one sent on this connection.
     private func sendWork(_ c: Conn, _ chatId: String, _ feed: MessageSource) {
-        guard let w = feed.liveWork, w != c.sentWork,
-              let data = try? WireCoder.encoder.encode(WSServerMessage.work(chatId: chatId, work: w)) else { return }
+        guard let w = feed.liveWork, w != c.sentWork else { return }
         c.sentWork = w
+        if c.live != nil { return sendLive(.work(chatId: chatId, work: w), to: c) }
+        guard let data = try? WireCoder.encoder.encode(WSServerMessage.work(chatId: chatId, work: w)) else { return }
         c.sendText(data)
     }
 
@@ -326,6 +370,15 @@ public final class BridgeServer: @unchecked Sendable {
     }
 
     // MARK: Connections
+
+    /// A `/v1/live` socket's state: what its hello asked for.
+    final class LiveSession {
+        var hello: LiveHello?
+        var patch = true
+        var compress = false
+        /// Past its hello's snap / resume: state frames go to it as they are made.
+        var ready = false
+    }
 
     final class Conn {
         let c: NWConnection
@@ -337,6 +390,8 @@ public final class BridgeServer: @unchecked Sendable {
         var watchingSystem = false
         /// The peer's address ("127.0.0.1" for loopback and relay streams).
         var peer = ""
+        /// Set on a `/v1/live` socket (wire protocol 5).
+        var live: LiveSession?
         weak var server: BridgeServer?
 
         init(_ c: NWConnection) { self.c = c }
@@ -371,7 +426,7 @@ public final class BridgeServer: @unchecked Sendable {
         conns[ObjectIdentifier(conn)] = conn
         c.stateUpdateHandler = { [weak self, weak conn] st in
             switch st {
-            case .failed, .cancelled: if let conn { self?.conns[ObjectIdentifier(conn)] = nil }
+            case .failed, .cancelled: if let conn { self?.drop(conn) }
             default: break
             }
         }
@@ -384,9 +439,14 @@ public final class BridgeServer: @unchecked Sendable {
             guard let self, let conn else { return }
             if let data { conn.buf.append(data) }
             self.drain(conn)
-            if done || err != nil { conn.c.cancel(); self.conns[ObjectIdentifier(conn)] = nil; return }
+            if done || err != nil { conn.c.cancel(); self.drop(conn); return }
             self.receive(conn)
         }
+    }
+
+    private func drop(_ conn: Conn) {
+        conns[ObjectIdentifier(conn)] = nil
+        hub.active = conns.values.contains { $0.live != nil }
     }
 
     private func drain(_ conn: Conn) {
@@ -410,6 +470,7 @@ public final class BridgeServer: @unchecked Sendable {
     }
 
     private func onFrame(_ conn: Conn, _ op: WebSocket.Opcode, _ payload: Data) {
+        if conn.live != nil { return onLiveFrame(conn, op, payload) }
         switch op {
         case .ping: conn.send(WebSocket.encode(.pong, payload))
         case .close: conn.close()
@@ -425,26 +486,146 @@ public final class BridgeServer: @unchecked Sendable {
                 conn.watchingSystem = true
                 if let h = handler?.systemHealth(), let d = try? WireCoder.encoder.encode(WSServerMessage.system(h)) { conn.sendText(d) }
             case .subscribe:
-                conn.sentWork = nil
-                guard let id = m.chatId else { conn.feed = nil; return }
-                let source: MessageSource, msg: WSServerMessage
-                if m.cursors == true {
-                    // Only the end of the transcript is read; older pages come by cursor.
-                    guard let sub = handler?.subscribe(chatId: id, limit: Self.initialBatch) else { conn.feed = nil; return }
-                    source = sub.source
-                    msg = .messages(chatId: id, messages: sub.page.messages, reset: true, before: nil, cursor: sub.page.cursor)
-                } else {
-                    guard let sub = handler?.subscribe(chatId: id) else { conn.feed = nil; return }
-                    source = sub.source
-                    let start = max(0, sub.initial.count - Self.initialBatch)
-                    msg = .messages(chatId: id, messages: Array(sub.initial[start...]), reset: true,
-                                    before: start > 0 ? start : nil, cursor: nil)
+                guard let id = m.chatId, let first = subscribe(conn, chatId: id, cursors: m.cursors == true) else { return }
+                if let d = try? WireCoder.encoder.encode(WSServerMessage.messages(chatId: id, messages: first.messages, reset: true,
+                                                                                    before: first.before, cursor: first.cursor)) {
+                    conn.sendText(d)
                 }
-                conn.feed = (id, source)
-                if let d = try? WireCoder.encoder.encode(msg) { conn.sendText(d) }
-                sendWork(conn, id, source)
+                sendWork(conn, id, conn.feed!.1)
             }
         default: break
+        }
+    }
+
+    /// Opens a chat's feed on the connection and returns its first page (nil: no such chat, feed closed).
+    private func subscribe(_ conn: Conn, chatId id: String, cursors: Bool) -> LiveMessages? {
+        conn.sentWork = nil
+        let source: MessageSource, page: LiveMessages
+        if cursors {
+            // Only the end of the transcript is read; older pages come by cursor.
+            guard let sub = handler?.subscribe(chatId: id, limit: Self.initialBatch) else { conn.feed = nil; return nil }
+            source = sub.source
+            page = LiveMessages(chatId: id, messages: sub.page.messages, reset: true, cursor: sub.page.cursor)
+        } else {
+            guard let sub = handler?.subscribe(chatId: id) else { conn.feed = nil; return nil }
+            source = sub.source
+            let start = max(0, sub.initial.count - Self.initialBatch)
+            page = LiveMessages(chatId: id, messages: Array(sub.initial[start...]), reset: true, before: start > 0 ? start : nil)
+        }
+        conn.feed = (id, source)
+        return page
+    }
+
+    // MARK: Live (wire protocol 5)
+
+    private func upgradeLive(_ req: HTTPRequest, _ conn: Conn) {
+        guard req.headers["upgrade"]?.lowercased() == "websocket", let key = req.headers["sec-websocket-key"] else {
+            return conn.respond(.error(400, "Expected a WebSocket upgrade"))
+        }
+        conn.respond(HTTPResponse(status: 101, headers: ["Upgrade": "websocket", "Connection": "Upgrade",
+                                                         "Sec-WebSocket-Accept": WebSocket.acceptKey(for: key)]))
+        conn.isSocket = true
+        conn.live = LiveSession()
+        hub.active = true
+        // Nothing is sent before the phone's hello: it says where to resume from and what encodings it takes.
+    }
+
+    private func onLiveFrame(_ conn: Conn, _ op: WebSocket.Opcode, _ payload: Data) {
+        let frame: LiveFrame
+        switch op {
+        case .ping: return conn.send(WebSocket.encode(.pong, payload))
+        case .close: return conn.close()
+        case .text: guard let f = try? LiveCodec.decode(json: payload) else { return }; frame = f
+        case .binary: guard let f = try? LiveCodec.decode(binary: payload) else { return }; frame = f
+        default: return
+        }
+        guard let live = conn.live else { return }
+        switch frame {
+        case .hello(let h):
+            live.hello = h
+            live.patch = h.has(LiveCaps.patch)
+            live.compress = h.has(LiveCaps.zlib)
+            if let id = conn.device?.id { devices.touch(id) }
+            answerResume(conn, seq: h.seq, epoch: h.epoch)
+            if let chat = h.sub { openFeed(conn, chat, cursors: true) }
+        case .resync(let r):
+            answerResume(conn, seq: r.from, epoch: r.epoch)
+        case .hb:
+            if let id = conn.device?.id { devices.touch(id) }   // tells the Live Activity driver the app is open
+            sendLive(.hb(s: hub.head), to: conn)
+        case .cmd(let c):
+            runCommand(conn, c)
+        case .sub(let chat, let cursors):
+            openFeed(conn, chat, cursors: cursors ?? true)
+        case .unsub:
+            conn.feed = nil; conn.sentWork = nil
+        case .watchSystem:
+            conn.watchingSystem = true
+            if let h = handler?.systemHealth() { sendLive(.system(h), to: conn) }
+        case .unwatchSystem:
+            conn.watchingSystem = false
+        default:
+            break   // Mac → phone frames, or ones this build doesn't know
+        }
+    }
+
+    private func openFeed(_ conn: Conn, _ chat: String, cursors: Bool) {
+        guard let first = subscribe(conn, chatId: chat, cursors: cursors), let feed = conn.feed else { return }
+        sendLive(.msgs(first), to: conn)
+        sendWork(conn, chat, feed.1)
+    }
+
+    /// Rule 4.4.2: the frames the phone misses after a `resume`, when the ring has them; else a `snap` at the head.
+    /// Everything changed so far is flushed first, so the phone starts from the newest state.
+    private func answerResume(_ conn: Conn, seq: UInt64?, epoch: String?) {
+        guard let live = conn.live else { return }
+        live.ready = false
+        hub.flush()
+        if let seq, let frames = hub.frames(after: seq, epoch: epoch) {
+            sendLive(.resume(LiveResume(epoch: hub.epoch, from: seq + 1, to: hub.head)), to: conn)
+            for f in frames { conn.send(f.message(patch: live.patch, compress: live.compress)) }
+        } else {
+            conn.send(hub.snapMessage(compress: live.compress))
+        }
+        live.ready = true
+    }
+
+    /// A command over the socket: the same method, path and body as the REST call, through the same routing. The
+    /// `cid` becomes the body's `requestId`, so a resend is idempotent (same job). The ack goes out before the
+    /// command runs: accepted (or the current status of a repeat), or refused with the reason.
+    private func runCommand(_ conn: Conn, _ c: LiveCommand) {
+        func ack(_ a: LiveAck) { sendLive(.ack(a), to: conn) }
+        guard let device = conn.device else { return ack(LiveAck(cid: c.cid, st: .failed, reason: "Not paired")) }
+        var parts = c.p.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        if parts.first == "v1" { parts.removeFirst() }
+        var body = (try? c.bodyData()) ?? Data("{}".utf8)
+        if var obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
+            obj["requestId"] = c.cid
+            if let d = try? JSONSerialization.data(withJSONObject: obj) { body = d }
+        }
+        let req = HTTPRequest(method: c.m.uppercased(), path: "/v1/" + parts.joined(separator: "/"), query: [:],
+                              headers: [:], body: body)
+        var acked = false
+        beforeRun = { job in acked = true; ack(LiveAck(job)) }
+        let resp = route(req, parts, device)
+        beforeRun = nil
+        guard !acked else { return }
+        if resp.status == 202, let a = try? WireCoder.decoder.decode(Accepted.self, from: resp.body) {
+            ack(LiveAck(a.job))   // a repeat: its job as it stands (done, running, …)
+        } else if (200..<300).contains(resp.status) {
+            ack(LiveAck(cid: c.cid, st: .done))
+        } else {
+            let why = (try? WireCoder.decoder.decode(WireError.self, from: resp.body))?.error ?? "Refused (\(resp.status))"
+            ack(LiveAck(cid: c.cid, st: .failed, reason: why))
+        }
+    }
+
+    /// The entities a command's effect shows up in (its frame names the command in `c`).
+    static func effects(of cmd: BridgeCommand) -> [LiveRef] {
+        switch cmd {
+        case .answer(_, let promptId, _, _): [LiveRef(.prompt, promptId)]
+        case .cancelReply(let id), .sendNow(let id): [LiveRef(.reply, id)]
+        default: []
         }
     }
 
@@ -460,6 +641,7 @@ public final class BridgeServer: @unchecked Sendable {
         conn.device = device
 
         if req.method == "GET", p == ["v1", "stream"] { return upgrade(req, conn) }
+        if req.method == "GET", p == ["v1", "live"] { return upgradeLive(req, conn) }
         guard p.first == "v1" else { return conn.respond(.error(404, "Not found")) }
         conn.respond(route(req, Array(p.dropFirst()), device))
     }
@@ -618,6 +800,11 @@ public final class BridgeServer: @unchecked Sendable {
             return .error(status, message)
         }
         audit.append(device: device.name, command: cmd.name, target: cmd.target, result: "accepted")
+        // Accepted: the socket's ack goes out before anything runs (1 RTT to "the Mac has it"), the job joins the
+        // live state, and the frame that will carry the command's effect is tagged with its id.
+        beforeRun?(job)
+        hub.update(job: job)
+        for ref in Self.effects(of: cmd) { hub.expect(cid: requestId, ref) }
         handler.perform(cmd, device: device) { [weak self] status, reason in
             self?.jobs.finish(job.id, status, reason: reason)
             self?.audit.append(device: device.name, command: cmd.name, target: cmd.target, result: status.rawValue, reason: reason)
