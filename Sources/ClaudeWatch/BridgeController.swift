@@ -84,6 +84,15 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         // Read the setting per connection, so turning it off or on in Settings applies right away.
         server.peerCheck = { [owner, monitor] in !monitor.config.requireTailnetOwner || owner.allows($0) }
         server.onDevicesChanged = { [weak self] in self?.devicesChanged() }
+        // A transcript was written: the chats open on a phone get their new messages now, not at the next tick.
+        monitor.onFilesChanged = { [weak server] paths in
+            if paths.contains(where: { $0.hasSuffix(".jsonl") }) { server?.pokeFeeds() }
+        }
+        // Claude Code lifecycle hooks (`claude-watch hook-event`): a turn started or ended, poll now.
+        server.hookToken = HookToken.loadOrCreate()
+        server.onHook = { [weak monitor] body in
+            if let h = HookSignal(hookInput: body) { monitor?.hook(h) }
+        }
         server.pairing.onClose = { [weak self] in DispatchQueue.main.async { self?.onChange?() } }
         broker.describe = { [weak self] id in
             guard let s = self?.session(id) else { return nil }

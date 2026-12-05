@@ -58,6 +58,8 @@ public enum Paths {
     public static var continueSchedule: URL { support.appendingPathComponent("continue-schedule.json") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
+    /// The secret `claude-watch hook-event` sends to the bridge's `/v1/hook` (0600).
+    public static var hookToken: URL { support.appendingPathComponent("hook-token") }
     /// Retry requests for the engine owner, one per line (see `RetryRequest`).
     public static var retryRequest: URL { support.appendingPathComponent("retry-request") }
     public static var logs: URL {
@@ -125,6 +127,9 @@ public struct AutoActConfig: Codable, Sendable, Equatable {
 
 public struct Config: Codable, Sendable, Equatable {
     public var pollSeconds: Double = 15
+    /// Poll as soon as something changes (file events, Claude Code hooks, a closed terminal) instead of only every
+    /// `pollSeconds`; the timer then runs every `max(pollSeconds, 30)` s as a backstop. Off: the timer alone.
+    public var eventDriven: Bool = true
     public var defaultRetryMode: RetryMode = .ui
     public var retryMessage: String = "continue"
     public var retryDelaySeconds: Double = 60
@@ -177,6 +182,7 @@ public struct Config: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Config()
         pollSeconds = try c.decodeIfPresent(Double.self, forKey: .pollSeconds) ?? d.pollSeconds
+        eventDriven = try c.decodeIfPresent(Bool.self, forKey: .eventDriven) ?? d.eventDriven
         defaultRetryMode = try c.decodeIfPresent(RetryMode.self, forKey: .defaultRetryMode) ?? d.defaultRetryMode
         retryMessage = try c.decodeIfPresent(String.self, forKey: .retryMessage) ?? d.retryMessage
         retryDelaySeconds = try c.decodeIfPresent(Double.self, forKey: .retryDelaySeconds) ?? d.retryDelaySeconds

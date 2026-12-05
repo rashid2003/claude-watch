@@ -83,6 +83,11 @@ public enum BridgeCommand: Sendable {
     }
 }
 
+/// The header `claude-watch hook-event` puts its token in (WatchCore's `HookForwarder.tokenHeader`).
+public enum HookHeader {
+    public static let token = "x-claude-watch-hook"
+}
+
 /// A live feed of one chat's messages (ChatFeed on the Mac).
 public protocol MessageSource: AnyObject {
     func poll() -> [ChatMessage]
@@ -156,6 +161,11 @@ public final class BridgeServer: @unchecked Sendable {
     public private(set) var lastError: String?
     /// Extra check for non-loopback peers (the Tailscale owner check); nil admits every tailnet address.
     public var peerCheck: ((String) -> Bool)?
+    /// The secret `claude-watch hook-event` sends (`HookForwarder.tokenHeader`); nil turns `/v1/hook` off.
+    public var hookToken: String?
+    /// A Claude Code lifecycle hook's JSON, posted to `/v1/hook` from this Mac. Called on the bridge's queue; must
+    /// return at once (the hook waits for the answer).
+    public var onHook: ((Data) -> Void)?
 
     private let hosts: () -> [String]
     private let queue = DispatchQueue(label: "claude-watch.bridge")
@@ -288,6 +298,9 @@ public final class BridgeServer: @unchecked Sendable {
         for c in conns.values where c.isSocket && c.device?.id == id { c.sendText(data) }
     }
 
+    /// A transcript changed on disk (file events): read the open chats' feeds now instead of at the next 1 s tick.
+    public func pokeFeeds() { queue.async { [weak self] in self?.pollFeeds() } }
+
     private func pollFeeds() {
         for c in conns.values where c.isSocket {
             guard let (chatId, feed) = c.feed else { continue }
@@ -322,6 +335,8 @@ public final class BridgeServer: @unchecked Sendable {
         var feed: (String, MessageSource)?
         var sentWork: LiveWork?
         var watchingSystem = false
+        /// The peer's address ("127.0.0.1" for loopback and relay streams).
+        var peer = ""
         weak var server: BridgeServer?
 
         init(_ c: NWConnection) { self.c = c }
@@ -352,6 +367,7 @@ public final class BridgeServer: @unchecked Sendable {
     private func admit(_ c: NWConnection) {
         let conn = Conn(c)
         conn.server = self
+        if case .hostPort(let host, _) = c.endpoint { conn.peer = "\(host)" }
         conns[ObjectIdentifier(conn)] = conn
         c.stateUpdateHandler = { [weak self, weak conn] st in
             switch st {
@@ -437,6 +453,7 @@ public final class BridgeServer: @unchecked Sendable {
     private func handle(_ req: HTTPRequest, on conn: Conn) {
         let p = req.parts
         if req.method == "POST", p == ["pair"] { return conn.respond(pair(req)) }
+        if req.method == "POST", p == ["v1", "hook"] { return conn.respond(hook(req, conn)) }
         guard let device = devices.authenticate(req.bearer) else { return conn.respond(.error(401, "Not paired")) }
         devices.touch(device.id)
         if let info = ClientInfo(headers: req.headers), devices.noteClient(device.id, info) { onDevicesChanged?() }
@@ -459,6 +476,25 @@ public final class BridgeServer: @unchecked Sendable {
         } else if let s = handler?.snapshot(), let data = try? WireCoder.encoder.encode(WSServerMessage.snapshot(s)) {
             conn.sendText(data)
         }
+    }
+
+    /// A Claude Code hook event from this Mac: loopback only and with the per-install token (relay streams arrive on
+    /// loopback too, so the address alone proves nothing). Answered at once; the work happens on the Monitor's queue.
+    private func hook(_ req: HTTPRequest, _ conn: Conn) -> HTTPResponse {
+        guard let token = hookToken, PeerFilter.isLoopback(conn.peer),
+              Self.sameSecret(req.headers[HookHeader.token], token) else { return .error(404, "Not found") }
+        onHook?(req.body)
+        return HTTPResponse(status: 204)
+    }
+
+    /// Constant-time string comparison.
+    static func sameSecret(_ a: String?, _ b: String) -> Bool {
+        guard let a else { return false }
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        var d: UInt8 = 0
+        for i in x.indices { d |= x[i] ^ y[i] }
+        return d == 0
     }
 
     private func pair(_ req: HTTPRequest) -> HTTPResponse {

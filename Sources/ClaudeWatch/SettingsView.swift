@@ -63,9 +63,16 @@ struct SettingsView: View {
                 number("Max failure age", bind(\.maxFailureAgeHours, clamp: { min(24 * 14, max(0.5, $0)) }), unit: "h")
                 number("Warn before cap", bind(\.warnBeforeCapMinutes, clamp: { min(600, max(0, $0)) }), unit: "min")
                 number("Poll every", bind(\.pollSeconds, clamp: { min(600, max(3, $0)) }), unit: "s")
+                Toggle("Update as soon as a chat changes", isOn: bind(\.eventDriven))
+                    .onChange(of: cfg.eventDriven) { _, on in
+                        guard !Paths.isSideBySide else { return }
+                        let want = on && cfg.bridgeEnabled
+                        DispatchQueue.global(qos: .utility).async { ActivityHookInstaller.sync(on: want, cli: BridgeController.cliPath()) }
+                    }
             } header: { header("retries") } footer: {
                 note("UI types the message into the Claude window; CLI resumes the chat with the claude CLI. "
-                     + "Accounts can override the mode in Overview.")
+                     + "Accounts can override the mode in Overview. Updating as chats change watches their files and "
+                     + "adds Claude Code hooks for turn start and end; polling then runs every 30 s at least, as a backstop.")
             }
 
             Section {

@@ -52,6 +52,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     /// Bridge settings this process started with (changing them needs a restart).
     let bridgeAtLaunch: (enabled: Bool, port: Int)
     private var pendingWrites = 0
+    private let uiGate = UIGate<(Snapshot, Config)>(every: 0.5)
     /// Captured from any SwiftUI view, so AppKit callbacks (Dock click, reopen) can open the main window.
     var openWindowAction: OpenWindowAction?
 
@@ -81,7 +82,11 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             guard let self else { return }
             self.bridge?.update(s)
             let cfg = self.monitor.config   // on the monitor queue: follows edits made outside the app
-            DispatchQueue.main.async {
+            // Polls follow changes now (up to 4 a second while Claude streams); the Mac's own windows redraw at most
+            // twice a second, with the newest snapshot (trailing edge).
+            guard let delay = self.uiGate.offer(s, cfg) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard let (s, cfg) = self.uiGate.take() else { return }
                 self.snapshot = s
                 if !self.limitNotes.isEmpty {   // a note lasts while its chat is still stopped on the limit
                     let limited = Set(s.sessions.filter(LimitPolicy.isStoppedOnLimit).map(\.id))
@@ -953,6 +958,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LoginItem.registerOnFirstLaunch()
         // Terminal prompts answerable from the phone out of the box (the hook does nothing when no phone is paired).
         if model.config.bridgeEnabled { DispatchQueue.global(qos: .utility).async { TerminalHookItem.applyDefault() } }
+        // Claude Code's lifecycle hooks tell the bridge at once when a turn starts or ends (every CLI config dir,
+        // new ones included; removed again when event-driven updates are off). The installed app owns them.
+        if !Paths.isSideBySide {
+            let on = model.config.bridgeEnabled && model.config.eventDriven
+            DispatchQueue.global(qos: .utility).async { ActivityHookInstaller.sync(on: on, cli: BridgeController.cliPath()) }
+        }
         Task { @MainActor in BuddyController.shared.start(self.model) }
         Task { @MainActor in AppUpdates.start() }   // over-the-air manifest: forced / soft update, announcements
         // SwiftUI opens the main window as the first scene; make sure it's in front, also as an accessory app.
@@ -1008,5 +1019,38 @@ struct HideAccountButton: View {
     var body: some View {
         Button("Hide account") { model.setAccount(a.hideKey, hidden: true) }
             .help("Leave this account out of Session Watch. Nothing is deleted; Settings → Accounts brings it back.")
+    }
+}
+
+/// Hands the newest value to the main thread at most once per `every` seconds: `offer` (any thread) returns the
+/// delay to schedule a delivery after, or nil when one is already scheduled (it will carry this newer value);
+/// `take` (on delivery) returns the newest value.
+final class UIGate<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let every: TimeInterval
+    private var latest: T?
+    private var scheduled = false
+    private var last = Date.distantPast
+
+    init(every: TimeInterval) { self.every = every }
+
+    func offer(_ v: T, now: Date = Date()) -> TimeInterval? {
+        lock.withLock {
+            latest = v
+            guard !scheduled else { return nil }
+            scheduled = true
+            return max(0, every - now.timeIntervalSince(last))
+        }
+    }
+
+    func offer(_ a: Snapshot, _ b: Config) -> TimeInterval? where T == (Snapshot, Config) { offer((a, b)) }
+
+    func take(now: Date = Date()) -> T? {
+        lock.withLock {
+            scheduled = false
+            last = now
+            defer { latest = nil }
+            return latest
+        }
     }
 }
