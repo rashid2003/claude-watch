@@ -5,7 +5,7 @@
  *
  *   GET /v1/mac/:macId          Mac control socket (one per Mac), Authorization: Bearer <macSecret>
  *   GET /v1/mac/:macId/:sid     Mac data socket for one phone stream, same secret
- *   GET /v1/phone/:macId        one phone stream
+ *   GET /v1/phone/:macId        one phone stream (?presence=1: the long "mac offline;since=…;why=…" reason, src/presence.ts)
  *   GET /v1/metrics             counters (no content, no ids), Authorization: Bearer <METRICS_TOKEN>
  *   GET /app/v1/manifest.json   app versions + announcements (src/app.ts, app/manifest.json), public, 5 min cache
  *   GET /health
@@ -14,6 +14,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { RelayMetrics, type Counter, type Counts } from "./metrics";
 import { appManifest } from "./app";
+import { offlineReason, parseAway, type Away } from "./presence";
 import MANIFEST from "../app/manifest.json";
 
 export { RelayMetrics };
@@ -97,18 +98,19 @@ export class MacRoom extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const p = new URL(req.url).pathname.split("/").filter(Boolean);
-    if (p[1] === "phone") return this.phone();
+    if (p[1] === "phone") return this.phone(new URL(req.url).searchParams.get("presence") === "1");
     if (!(await this.authorized(req))) return this.refuse("auth_failures", 4401, "bad mac secret");
     return p.length === 3 ? this.control() : this.data(p[3]);
   }
 
   // MARK: Connections
 
-  private control(): Response {
+  private async control(): Promise<Response> {
     for (const old of this.ctx.getWebSockets("ctrl")) {
       this.count("mac_replaced");
       safeClose(old, 4409, "replaced");
     }
+    await this.ctx.storage.delete(["away", "lastSeen"]); // the Mac is back
     this.count("mac_connects");
     const [client, server] = pair();
     this.ctx.acceptWebSocket(server, ["ctrl"]);
@@ -116,9 +118,16 @@ export class MacRoom extends DurableObject<Env> {
     return upgrade(client);
   }
 
-  private phone(): Response {
+  /** `detailed`: the phone understands the long offline reason (older phones match "mac offline" exactly). */
+  private async phone(detailed: boolean): Promise<Response> {
     const ctrl = this.ctx.getWebSockets("ctrl")[0];
-    if (!ctrl) return this.refuse("err_mac_offline", 4404, "mac offline");
+    // A Mac that said it is going away is offline even if its socket hasn't finished closing.
+    const presence = await this.ctx.storage.get<Away | number>(["away", "lastSeen"]);
+    const away = presence.get("away") as Away | undefined;
+    if (!ctrl || away) {
+      const lastSeen = presence.get("lastSeen") as number | undefined;
+      return this.refuse("err_mac_offline", 4404, offlineReason({ away, lastSeen }, detailed));
+    }
     const now = Date.now();
     this.connects = this.connects.filter((t) => now - t < 60_000);
     if (this.connects.length >= PHONE_CONNECTS_PER_MIN) return this.refuse("err_rate_limited", 4429, "too many connections");
@@ -162,7 +171,13 @@ export class MacRoom extends DurableObject<Env> {
       this.count("err_frame_too_large");
       return this.drop(ws, att, 1009, "frame too large");
     }
-    if (att.role === "ctrl") return; // only pings, answered by the auto-response
+    if (att.role === "ctrl") {
+      // Pings are answered by the auto-response and never get here; the only other frame is the Mac's goodbye.
+      const why = parseAway(msg);
+      if (!why) return;
+      await this.ctx.storage.put("away", { why, at: Date.now() } satisfies Away);
+      return this.drop(ws, att, 1000, "away");
+    }
     const peer = this.ctx.getWebSockets(`${att.role === "p" ? "m" : "p"}:${att.sid}`)[0];
     if (peer) {
       peer.send(msg);
@@ -182,11 +197,21 @@ export class MacRoom extends DurableObject<Env> {
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     const att = ws.deserializeAttachment() as Attachment;
     this.drop(ws, att, code === 1005 || code === 1006 ? 1000 : code, reason);
+    if (att.role === "ctrl") await this.macLeft(ws);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
     this.count("err_socket_error");
-    this.drop(ws, ws.deserializeAttachment() as Attachment, 1011, "error");
+    const att = ws.deserializeAttachment() as Attachment;
+    this.drop(ws, att, 1011, "error");
+    if (att.role === "ctrl") await this.macLeft(ws);
+  }
+
+  /** The control socket closed: remember when, unless the Mac said why it left (or a newer socket took over). */
+  private async macLeft(ws: WebSocket) {
+    if (this.ctx.getWebSockets("ctrl").some((w) => w !== ws && w.readyState === WebSocket.READY_STATE_OPEN)) return;
+    if (await this.ctx.storage.get("away")) return;
+    await this.ctx.storage.put("lastSeen", Date.now());
   }
 
   /** Phone streams whose Mac never joined, and the metrics batch. */

@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "smoke:metrics": "node test/metrics-smoke.mjs",
     "test": "vitest run",
-    "test:app": "node --experimental-strip-types --test test/app-manifest.test.ts"
+    "test:app": "node --experimental-strip-types --test test/app-manifest.test.ts",
+    "test:presence": "node --experimental-strip-types --test test/presence.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261002.1",
