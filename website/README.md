@@ -12,7 +12,8 @@ support.html    where to write, what to include, what to expect
 terms.html      terms + the 14-day refund policy
 privacy.html    what is read, what is stored, what is never sent
 thanks.html     post-checkout (noindex)
-assets/         site.css · billing.js · terminal.js · buddy.js · ui.js · og.png · og.svg · icon.svg
+assets/         site.css · landing.js · billing.js · buddy.js · companion.js · companion-core.js · ui.js · og.png · og.svg · icon.svg
+                (terminal.js: the old hero animation, no longer loaded by any page)
 ```
 
 ## Deploy (Cloudflare Pages)
