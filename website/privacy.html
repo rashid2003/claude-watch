@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Session Watch — privacy</title>
+<title>Session Watch — Privacy</title>
 <meta name="description" content="What Session Watch reads, what it stores, and what it never sends anywhere.">
-<meta property="og:title" content="Session Watch — privacy">
+<meta property="og:title" content="Session Watch — Privacy">
 <meta property="og:description" content="What Session Watch reads, what it stores, and what it never sends anywhere.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://sessionwatch.lajward.co/privacy">
@@ -14,79 +14,76 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="assets/site.css">
+<script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
 
-<nav class="nav">
-  <div class="nav-inner">
-    <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
+<nav class="nav" id="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">✻</span>Session Watch</a>
     <div class="nav-links">
-      <a href="index.html#limits">features</a>
-      <a href="pricing.html">pricing</a>
-      <a href="docs.html">docs</a>
-      <a href="changelog.html">changelog</a>
-      <a href="support.html">support</a>
-      <a class="btn btn-primary btn-sm" href="download.html">download</a>
+      <a href="index.html#limits">Features</a>
+      <a href="pricing.html">Pricing</a>
+      <a href="docs.html">Docs</a>
+      <a href="changelog.html">Changelog</a>
+      <a href="support.html">Support</a>
+      <a class="btn btn-white btn-sm" href="download.html">Download</a>
     </div>
   </div>
 </nav>
+<div class="glow-bg" aria-hidden="true"></div>
 
+<main class="page">
 <div class="wrap">
+
+<header class="page-head">
+  <span class="crumb"><a href="index.html">Home</a> / Privacy</span>
+  <h1>The short version: we can't read your stuff.</h1>
+  <p class="dim">Updated October 2026. This covers the Mac app, the iPhone app, the relay, and this website.</p>
+</header>
+
 <section>
-  <div class="section-head">
-    <span class="eyebrow">privacy</span>
-    <h2>the short version: we can't read your stuff.</h2>
-    <p class="dim">Updated October 2026. This covers the Mac app, the iphone app, the relay, and this website.</p>
-  </div>
 
   <div class="stack" style="gap:32px; max-width:72ch">
     <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> the mac app</h3>
+      <h3><span class="glyph">▸</span> The Mac app</h3>
       <p class="dim small">Reads Claude's transcript and config files on your own disk to show you what your sessions are doing. It does not send your conversations, code, usage data or anything else to us or to any third party. There is no analytics, no telemetry, no crash reporter phoning home.</p>
     </div>
     <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> the iphone connection</h3>
+      <h3><span class="glyph">▸</span> The iPhone connection</h3>
       <p class="dim small">Your phone and Mac talk over an end-to-end encrypted channel (X25519 key agreement, ChaCha20-Poly1305 encryption). The key is generated on your Mac and transferred to the phone inside the pairing QR code — it never touches a server. When the relay is used, it forwards opaque ciphertext and keeps no message content. You can bypass the relay entirely with direct Wi-Fi or your own tailnet.</p>
     </div>
     <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> push notifications</h3>
+      <h3><span class="glyph">▸</span> Push notifications</h3>
       <p class="dim small">Notification payloads are delivered through Apple's push service. They carry the minimum needed to show the alert, and sensitive detail stays on your devices.</p>
     </div>
     <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> purchases</h3>
+      <h3><span class="glyph">▸</span> Purchases</h3>
       <p class="dim small">Payments are processed by Stripe; your card never touches our systems. For an active licence we store: your email address, the plan, and its status. That is the entire customer database. The 14-day trial needs no email, no card and no account, so a trial user is not in it at all. Ask us to delete your row anytime at <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>.</p>
     </div>
     <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> this website</h3>
-      <p class="dim small">No cookies, no analytics and no trackers today. If traffic measurement is ever added here it will be cookieless and server-side, it will be named on this page before it is switched on, and it will never apply to the apps — the no-telemetry promise is about the Mac and iphone apps and is not negotiable. The pricing page talks to our billing service only when you apply a discount code or start a checkout. Fonts are loaded from Google Fonts, which sees the request.</p>
+      <h3><span class="glyph">▸</span> This website</h3>
+      <p class="dim small">No cookies, no analytics and no trackers today. If traffic measurement is ever added here it will be cookieless and server-side, it will be named on this page before it is switched on, and it will never apply to the apps — the no-telemetry promise is about the Mac and iPhone apps and is not negotiable. The pricing page talks to our billing service only when you apply a discount code or start a checkout. Nothing on this site is loaded from another host: no web fonts, no CDNs.</p>
     </div>
     <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> app store label</h3>
-      <p class="dim small">The iphone app's privacy label is “Data Not Collected”, and it means it.</p>
+      <h3><span class="glyph">▸</span> App Store label</h3>
+      <p class="dim small">The iPhone app's privacy label is “Data Not Collected”, and it means it.</p>
     </div>
   </div>
 </section>
 </div>
+</main>
 
 <footer>
   <div class="wrap">
-    <div class="foot-grid">
-      <a class="brand" href="index.html"><span class="glyph">✻</span>session watch</a>
-      <a href="download.html">download</a>
-      <a href="pricing.html">pricing</a>
-      <a href="docs.html">docs</a>
-      <a href="changelog.html">changelog</a>
-      <a href="support.html">support</a>
-      <a href="privacy.html">privacy</a>
-      <a href="terms.html">terms</a>
-      <a href="https://github.com/rashid2003/claude-watch" rel="noopener">github</a>
-      <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+    <div class="foot">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">✻</span>Session Watch</a>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="download.html">Download</a><a href="pricing.html">Pricing</a><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/rashid2003/claude-watch" rel="noopener">GitHub</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+      </nav>
     </div>
-    <p class="foot-note">© 2026 lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic.</p>
+    <p class="legal">© 2026 Lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic, OpenAI, Google or Anysphere. Claude is a trademark of Anthropic, PBC.</p>
   </div>
 </footer>
 
