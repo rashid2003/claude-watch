@@ -150,12 +150,15 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideNote(); });
 
   closeBtn.addEventListener("click", function () {
+    var hadFocus = document.activeElement === closeBtn;
     st.dismissed = true;
     store(HIDE_KEY, "1");
     hideNote();
     clearTimeout(st.noteTimer);
     stopMotion();
     seatInstant();
+    /* × hides with the layer, so a keyboard visitor would drop to <body>: follow Buddy to its seat. */
+    if (hadFocus) pet.focus({ preventScroll: true });
   });
 
   document.addEventListener("visibilitychange", function () {
