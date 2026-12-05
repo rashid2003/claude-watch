@@ -100,12 +100,15 @@ final class RemoteStore {
         self.isPreview = true
         if snapshot != nil || paired {
             credentials = Credentials(baseURLs: [URL(string: "http://127.0.0.1:7433")!], token: "preview",
-                                      deviceId: "dev-preview", macName: "Rashid's MacBook Pro")
+                                      deviceId: "dev-preview", macName: "MacBook Pro")
         }
-        bridgeStatus = BridgeStatus(macName: "Rashid's MacBook Pro", version: "1.4.0",
-                                    warnings: ["Accessibility permission missing — prompts can't be answered"],
+        bridgeStatus = BridgeStatus(macName: "MacBook Pro", version: "1.4.0", warnings: [],
                                     pushConfigured: true, deviceId: "dev-preview",
                                     notify: ["prompt": true, "finished": true, "failed": true, "account": false])
+        if snapshot != nil {
+            system = Fixtures.system
+            self.snapshot?.systemLevel = Fixtures.system.level
+        }
     }
 
     // MARK: Demo

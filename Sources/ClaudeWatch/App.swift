@@ -39,7 +39,15 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     @Published var health: SystemHealth?
     /// Unsent text per chat from the paired phone or the desktop composer (bridge only).
     @Published var drafts: [String: ChatDraft] = [:]
-    let monitor = Monitor(ownEngine: true)
+    /// Debug builds only: `SW_DEMO=1` shows fixed fake data (DemoData.swift) and makes every action a no-op.
+    static let demo: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["SW_DEMO"] != nil
+        #else
+        return false
+        #endif
+    }()
+    let monitor = Monitor(ownEngine: !WatchModel.demo)
     let system: SystemWatch
     private(set) var bridge: BridgeController?
     /// Bridge settings this process started with (changing them needs a restart).
@@ -54,6 +62,15 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
                              profiles: { [monitor] in ProfileDiscovery.discover(config: monitor.config) })
         super.init()
         config = monitor.config
+        #if DEBUG
+        if Self.demo {   // no monitor, sampler, bridge or notifications: nothing is read or written
+            config = Config()
+            trusted = true
+            snapshot = DemoData.snapshot()
+            health = DemoData.health()
+            return
+        }
+        #endif
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -149,6 +166,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     /// Runs a system action off the main thread; `done` gets (ok, message) on main.
     func runSystem(_ a: SystemAction, done: @escaping (Bool, String) -> Void) {
+        guard !Self.demo else { done(false, "Demo mode: nothing was changed"); return }
         let snap = snapshot, apps = health?.apps ?? []
         DispatchQueue.global(qos: .userInitiated).async { [system] in
             let r = SystemActions.run(a, snapshot: snap, apps: apps)
@@ -193,13 +211,13 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     func open(sessionId: String, profileId: String) {
-        guard !Profile.isTerminalId(profileId) else { return }   // lives in a terminal, not a window
+        guard !Self.demo, !Profile.isTerminalId(profileId) else { return }   // lives in a terminal, not a window
         monitor.perform { m in
             if let p = m.profile(id: profileId) { DesktopLink.reveal(sessionId: sessionId, profile: p) }
         }
     }
 
-    func setMode(_ mode: RetryMode, _ profileId: String) { monitor.setRetryMode(mode, for: profileId) }
+    func setMode(_ mode: RetryMode, _ profileId: String) { if !Self.demo { monitor.setRetryMode(mode, for: profileId) } }
 
     // MARK: Config
 
@@ -209,6 +227,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         var c = config
         change(&c)
         config = c
+        guard !Self.demo else { return }
         pendingWrites += 1
         monitor.updateConfig(change) { [weak self] r in
             DispatchQueue.main.async {
@@ -295,6 +314,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     /// Runs queue actions here, or forwards them to the process that owns the retry engine.
     private func request(_ rs: [RetryRequest]) {
+        guard !Self.demo else { return }
         monitor.perform { m in
             for r in rs { m.engine.request(r) }
             m.refreshNow()
@@ -331,27 +351,22 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     func move(_ chats: [(id: String, title: String, from: ChatLocation)], to: ChatLocation) {
+        guard !Self.demo else { return }
         let queued = chats.compactMap { monitor.requestMove(sessionId: $0.id, title: $0.title, from: $0.from, to: to) }
         if !queued.isEmpty { askRestart(queued) }
     }
 
     func undoMove(_ id: String) {
+        guard !Self.demo else { return }
         if let m = monitor.undoMove(id) { askRestart([m]) }
     }
 
-    func cancelMove(_ id: String) { monitor.cancelMove(id) }
+    func cancelMove(_ id: String) { if !Self.demo { monitor.cancelMove(id) } }
 
     func askRestart(_ queued: [PendingMove]) {
-        let names = Array(Set(queued.flatMap { [$0.from.profileName, $0.to.profileName] })).sorted()
         NSApp.activate(ignoringOtherApps: true)
-        let a = NSAlert()
-        a.messageText = queued.count == 1 ? "Move “\(queued[0].title)” to \(queued[0].to.label)?"
-                                          : "Move \(queued.count) chats to \(queued[0].to.label)?"
-        a.informativeText = "\(names.joined(separator: " and ")) need to restart. Session Watch quits them, "
-            + "moves the chat and opens them again. With Later, the move runs the next time both are closed."
-        a.addButton(withTitle: "Restart now")
-        a.addButton(withTitle: "Later")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let a = moveAlert(queued)
+        guard a.runModal() == .alertFirstButtonReturn, !Self.demo else { return }
         let windows = Set(queued.flatMap { [$0.from.profileId, $0.to.profileId] })
         let busy = (snapshot?.accounts.flatMap(\.sessions) ?? [])
             .filter { windows.contains($0.info.profileId) && $0.activity == .working }
@@ -375,6 +390,19 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             for p in r.stuck { notify("\(p.name) didn't quit", "The move runs once you close it.") }
             for m in r.waiting { notify("Move waiting", m.waitingMessage) }
         }
+    }
+
+    /// "Move “…” to …?" with Restart now / Later.
+    func moveAlert(_ queued: [PendingMove]) -> NSAlert {
+        let names = Array(Set(queued.flatMap { [$0.from.profileName, $0.to.profileName] })).sorted()
+        let a = NSAlert()
+        a.messageText = queued.count == 1 ? "Move “\(queued[0].title)” to \(queued[0].to.label)?"
+                                          : "Move \(queued.count) chats to \(queued[0].to.label)?"
+        a.informativeText = "\(names.joined(separator: " and ")) need to restart. Session Watch quits them, "
+            + "moves the chat and opens them again. With Later, the move runs the next time both are closed."
+        a.addButton(withTitle: "Restart now")
+        a.addButton(withTitle: "Later")
+        return a
     }
 }
 

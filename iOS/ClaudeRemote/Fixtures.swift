@@ -6,7 +6,7 @@ enum Fixtures {
     static let now = Date()
 
     static func profile(_ id: String, _ name: String) -> Profile {
-        Profile(id: id, name: name, dataDir: URL(fileURLWithPath: "/Users/rashid/Library/Application Support/Claude-\(id)"))
+        Profile(id: id, name: name, dataDir: URL(fileURLWithPath: "/Users/demo/Library/Application Support/Claude-\(id)"))
     }
 
     static func session(_ id: String, profile: String, title: String, cwd: String, minutesAgo: Double,
@@ -41,80 +41,113 @@ enum Fixtures {
                             startedAt: now.addingTimeInterval(-300)),
         ])
 
+    static let home = "/Users/demo/Projects/"
+
+    /// The next 4:00 on the clock, at least 20 minutes away: when Acme's 5-hour window resets.
+    static let acmeReset: Date = {
+        let cal = Calendar.current
+        var d = cal.nextDate(after: now.addingTimeInterval(20 * 60), matching: DateComponents(minute: 0),
+                             matchingPolicy: .nextTime) ?? now.addingTimeInterval(3600)
+        while cal.component(.hour, from: d) % 12 != 4 { d = d.addingTimeInterval(3600) }
+        return d
+    }()
+
+    static func limitHit(_ minutesAgo: Double) -> RateLimitHit {
+        RateLimitHit(at: now.addingTimeInterval(-minutesAgo * 60), resetsAt: acmeReset, kind: .fiveHour,
+                     text: "5-hour limit reached")
+    }
+
+    // Made-up accounts and chats (the same as the Mac app's SW_DEMO data): safe for screenshots.
     static let sessions: [String: [SessionStatus]] = [
         "default": [
-            session("local_a1", profile: "default", title: "Mobile remote bridge", cwd: "/Users/rashid/Development/claude-watch",
-                    minutesAgo: 1, activity: .working, last: .assistantTool,
-                    tasks: [TaskItem(id: "1", subject: "Write server", status: .completed),
-                            TaskItem(id: "2", subject: "Run tests", activeForm: "Running swift test", status: .in_progress),
-                            TaskItem(id: "3", subject: "Update docs", status: .pending)],
-                    work: work.brief),
-            session("local_a2", profile: "default", title: "Fix DNS for mail", cwd: "/Users/rashid/Development/infra",
-                    minutesAgo: 4, activity: .waiting, last: .assistantTool),
+            session("local_a1", profile: "default", title: "Write the release notes", cwd: home + "session-site",
+                    minutesAgo: 25, activity: .idle),
+            session("local_a2", profile: "default", title: "Tidy the website copy", cwd: home + "session-site",
+                    minutesAgo: 190, activity: .idle),
         ],
         "account-1": [
-            session("local_b1", profile: "account-1", title: "HMIS demo seed data", cwd: "/Users/rashid/Development/hmis",
-                    minutesAgo: 22, activity: .failed, last: .rateLimited,
-                    limit: RateLimitHit(at: now.addingTimeInterval(-1300), resetsAt: now.addingTimeInterval(3600),
-                                        kind: .fiveHour, text: "5-hour limit reached")),
-            session("local_b2", profile: "account-1", title: "Refactor forecaster", cwd: "/Users/rashid/Development/claude-watch",
-                    minutesAgo: 180, activity: .idle),
+            session("local_b1", profile: "account-1", title: "Refactor the billing worker", cwd: home + "billing-worker",
+                    minutesAgo: 22, activity: .failed, last: .rateLimited, limit: limitHit(22)),
+            session("local_b2", profile: "account-1", title: "Migrate the D1 schema", cwd: home + "billing-worker",
+                    minutesAgo: 18, activity: .failed, last: .rateLimited, limit: limitHit(18)),
+            session("local_b3", profile: "account-1", title: "Fix flaky invoice tests", cwd: home + "invoices",
+                    minutesAgo: 12, activity: .failed, last: .rateLimited, limit: limitHit(12)),
+            session("local_b4", profile: "account-1", title: "Add Stripe webhooks", cwd: home + "billing-worker",
+                    minutesAgo: 300, activity: .idle),
         ],
         "account-2": [
-            session("local_c1", profile: "account-2", title: "Landing page copy", cwd: "/Users/rashid/Sites/lajward",
-                    minutesAgo: 60 * 26, activity: .idle),
+            session("local_c1", profile: "account-2", title: "iOS pairing flow", cwd: home + "remote-ios",
+                    minutesAgo: 1, activity: .working, last: .assistantTool,
+                    tasks: [TaskItem(id: "1", subject: "Scan the QR code", status: .completed),
+                            TaskItem(id: "2", subject: "Store the device key", status: .completed),
+                            TaskItem(id: "3", subject: "Run the tests", activeForm: "Running swift test", status: .in_progress),
+                            TaskItem(id: "4", subject: "Update the docs", status: .pending)],
+                    work: work.brief),
+            session("local_c2", profile: "account-2", title: "Tune the relay timeouts", cwd: home + "relay",
+                    minutesAgo: 3, activity: .waiting, last: .assistantTool),
+            session("local_c3", profile: "account-2", title: "Draft the launch email", cwd: home + "session-site",
+                    minutesAgo: 8, activity: .idle),
         ],
     ]
 
     static func account(_ id: String, _ name: String, state: AccountState, five: Double, week: Double,
-                        mode: RetryMode = .ui) -> AccountStatus {
-        AccountStatus(profile: profile(id, name), memberProfileIds: [id], alsoOpenIn: [], accountUuid: "acct-\(id)",
+                        hitsIn: Double? = nil, mode: RetryMode = .ui) -> AccountStatus {
+        let reset = state == .limited ? acmeReset : now.addingTimeInterval(hitsIn == nil ? 10200 : 5700)
+        return AccountStatus(profile: profile(id, name), memberProfileIds: [id], alsoOpenIn: [], accountUuid: "acct-\(id)",
                       running: state != .offline, pid: 123, state: state,
-                      limitedUntil: state == .limited ? now.addingTimeInterval(3600) : nil,
+                      limitedUntil: state == .limited ? acmeReset : nil,
                       limitKind: state == .limited ? .fiveHour : nil,
-                      fiveHour: LimitForecast(percent: five, samplePercent: five, sampleAt: now, ratePerHour: 12,
-                                              hitsAt: five > 60 && five < 100 ? now.addingTimeInterval(2900) : nil,
-                                              resetsAt: now.addingTimeInterval(state == .limited ? 3600 : 7200),
-                                              resetsFirst: five < 60),
-                      weekly: LimitForecast(percent: week, samplePercent: week, sampleAt: now, ratePerHour: 0.8,
+                      fiveHour: LimitForecast(percent: five, samplePercent: five, sampleAt: now, ratePerHour: hitsIn == nil ? 4 : 26,
+                                              hitsAt: hitsIn.map { now.addingTimeInterval($0 * 60) },
+                                              resetsAt: reset, resetsFirst: hitsIn == nil && five < 100),
+                      weekly: LimitForecast(percent: week, samplePercent: week, sampleAt: now, ratePerHour: 0.6,
                                             resetsAt: now.addingTimeInterval(3 * 86400), resetsFirst: true),
-                      tokens5h: 900_000, tokens7d: 12_000_000, tokensPerHourNow: 140_000,
+                      tokens5h: 900_000, tokens7d: 12_000_000, tokensPerHourNow: state == .working ? 1_900_000 : 0,
                       sessions: sessions[id] ?? [], retryMode: mode)
     }
 
     static let locations: [ChatLocation] = [
         ChatLocation(profileId: "default", accountUuid: "acct-default", orgUuid: "org-1", profileName: "Personal",
-                     label: "Personal · Lajward", chatCount: 42),
-        ChatLocation(profileId: "account-1", accountUuid: "acct-account-1", orgUuid: "org-1", profileName: "Work",
-                     label: "Work · Hamagan", chatCount: 17),
-        ChatLocation(profileId: "account-2", accountUuid: "acct-account-2", orgUuid: "org-1", profileName: "Spare",
-                     label: "Spare · Personal", chatCount: 3),
+                     label: "Personal · Individual", chatCount: 6),
+        ChatLocation(profileId: "account-1", accountUuid: "acct-account-1", orgUuid: "org-1", profileName: "Acme",
+                     label: "Acme · Acme Inc", chatCount: 8),
+        ChatLocation(profileId: "account-2", accountUuid: "acct-account-2", orgUuid: "org-1", profileName: "Labs",
+                     label: "Labs · Labs Team", chatCount: 6),
     ]
+
+    static func retry(_ id: String, _ profile: String, _ title: String, _ folder: String, failedAgo: Double,
+                      _ status: RetryItem.Status, resets: Date?, attempts: Int = 0, note: String? = nil) -> RetryItem {
+        RetryItem(sessionId: id, cliSessionId: "cli-\(id)", profileId: profile, title: title, cwd: home + folder,
+                  failedAt: now.addingTimeInterval(-failedAgo * 60), resetsAt: resets, status: status, attempts: attempts,
+                  lastAttemptAt: attempts > 0 ? now.addingTimeInterval(-40) : nil, lastMode: attempts > 0 ? .cli : nil,
+                  note: note)
+    }
 
     static let snapshot = Snapshot(
         at: now,
-        accounts: [account("default", "Personal", state: .working, five: 64, week: 38),
-                   account("account-1", "Work", state: .limited, five: 100, week: 71, mode: .cli),
-                   account("account-2", "Spare", state: .free, five: 8, week: 12, mode: .off)],
-        queue: [RetryItem(sessionId: "local_b1", cliSessionId: "cli-local_b1", profileId: "account-1",
-                          title: "HMIS demo seed data", cwd: "/Users/rashid/Development/hmis",
-                          failedAt: now.addingTimeInterval(-1300), resetsAt: now.addingTimeInterval(3600),
-                          status: .waiting, attempts: 0, lastAttemptAt: nil, lastMode: nil, note: nil)],
+        accounts: [account("default", "Personal", state: .free, five: 38, week: 22),
+                   account("account-1", "Acme", state: .limited, five: 100, week: 64, mode: .cli),
+                   account("account-2", "Labs", state: .working, five: 81, week: 47, hitsIn: 42.5)],
+        queue: [retry("local_b1", "account-1", "Refactor the billing worker", "billing-worker", failedAgo: 22, .waiting, resets: acmeReset),
+                retry("local_b2", "account-1", "Migrate the D1 schema", "billing-worker", failedAgo: 18, .waiting, resets: acmeReset),
+                retry("local_b3", "account-1", "Fix flaky invoice tests", "invoices", failedAgo: 12, .waiting, resets: acmeReset),
+                retry("local_a1", "default", "Write the release notes", "session-site", failedAgo: 400, .done,
+                      resets: now.addingTimeInterval(-7200), attempts: 1, note: "resumed · replied in 14s")],
         engineOwner: true, scanning: false,
-        moves: [PendingMove(id: "mv1", sessionId: "local_b2", title: "Refactor forecaster", from: locations[1],
-                            to: locations[0], createdAt: now.addingTimeInterval(-600), status: .pending,
+        moves: [PendingMove(id: "mv1", sessionId: "local_a2", title: "Tidy the website copy", from: locations[0],
+                            to: locations[2], createdAt: now.addingTimeInterval(-600), status: .pending,
                             note: "Waiting for the windows to restart"),
-                PendingMove(id: "mv0", sessionId: "local_c1", title: "Landing page copy", from: locations[0],
-                            to: locations[2], createdAt: now.addingTimeInterval(-86400), status: .done,
-                            finishedAt: now.addingTimeInterval(-86000))],
+                PendingMove(id: "mv0", sessionId: "local_b4", title: "Add Stripe webhooks", from: locations[2],
+                            to: locations[1], createdAt: now.addingTimeInterval(-7200), status: .done,
+                            finishedAt: now.addingTimeInterval(-7000))],
         locations: locations,
-        profiles: [profile("default", "Personal"), profile("account-1", "Work"), profile("account-2", "Spare")],
-        prompts: [PendingPrompt(id: "p1", chatId: "local_a2", profileId: "default", chatTitle: "Fix DNS for mail",
-                                toolName: "Bash", summary: "dig +short MX lajward.dev",
-                                detail: "dig +short MX lajward.dev && dig +short TXT _dmarc.lajward.dev",
-                                source: .desktop, kind: .permission, at: now.addingTimeInterval(-200),
+        profiles: [profile("default", "Personal"), profile("account-1", "Acme"), profile("account-2", "Labs")],
+        prompts: [PendingPrompt(id: "p1", chatId: "local_c2", profileId: "account-2", chatTitle: "Tune the relay timeouts",
+                                toolName: "Bash", summary: "npx wrangler deploy --env staging",
+                                detail: "npx wrangler deploy --env staging && curl -s https://staging.example.com/health",
+                                source: .desktop, kind: .permission, at: now.addingTimeInterval(-180),
                                 canAllowAlways: true)],
-        replies: [QueuedReply(id: "q1", chatId: "local_a2", text: "also check the DKIM record",
+        replies: [QueuedReply(id: "q1", chatId: "local_c2", text: "then run the soak test again",
                               at: now.addingTimeInterval(-30))])
 
     /// Accounts but no chats, prompts, retries or moves: for the empty states.
@@ -134,8 +167,7 @@ enum Fixtures {
         for i in 1...9 {
             let long = i == 1
             let title: String = long ? "A really long chat title that will not fit on one line of a phone" : "Older chat \(i)"
-            let cwd: String = long ? "/Users/rashid/Development/an-extremely-long-project-folder-name"
-                : "/Users/rashid/Development/misc"
+            let cwd: String = long ? home + "an-extremely-long-project-folder-name" : home + "misc"
             extra.append(session("local_x\(i)", profile: "account-2", title: title, cwd: cwd,
                                  minutesAgo: Double(i) * 300, activity: .idle))
         }
@@ -144,22 +176,24 @@ enum Fixtures {
     }
 
     static let messages: [ChatMessage] = [
-        ChatMessage(id: "m1", kind: .user, at: now.addingTimeInterval(-600), text: "Why is mail bouncing for **lajward.dev**?"),
+        ChatMessage(id: "m1", kind: .user, at: now.addingTimeInterval(-600),
+                    text: "Pairing over the **relay** drops after a minute on the phone. Find out why and fix it."),
         ChatMessage(id: "m2", kind: .assistant, at: now.addingTimeInterval(-590),
-                    text: "Let me check the `MX` and SPF records first.\n\nI'll start with DNS."),
-        ChatMessage(id: "m3", kind: .tool, at: now.addingTimeInterval(-580), text: "Ran dig +short MX lajward.dev",
-                    toolName: "Bash", toolOK: true),
-        ChatMessage(id: "m4", kind: .tool, at: now.addingTimeInterval(-570), text: "Read /etc/postfix/main.cf",
-                    toolName: "Read", toolOK: false),
-        ChatMessage(id: "m5", kind: .tool, at: now.addingTimeInterval(-560), text: "Searched relayhost",
-                    toolName: "Grep", toolOK: nil),
-        ChatMessage(id: "m6", kind: .error, at: now.addingTimeInterval(-550), text: "API Error: overloaded"),
+                    text: "Let me check the relay's `keepAlive` and the client's idle timeout first.\n\nI'll start with the room code."),
+        ChatMessage(id: "m3", kind: .tool, at: now.addingTimeInterval(-580), text: "Searched keepAlive",
+                    toolName: "Grep", toolOK: true),
+        ChatMessage(id: "m4", kind: .tool, at: now.addingTimeInterval(-570), text: "Read relay/src/room.ts",
+                    toolName: "Read", toolOK: true),
+        ChatMessage(id: "m5", kind: .assistant, at: now.addingTimeInterval(-560),
+                    text: "Found it: the room closes idle sockets after **60 s**, but the phone only pings every 90 s. I'll ping every 25 s and redeploy to staging."),
+        ChatMessage(id: "m6", kind: .tool, at: now.addingTimeInterval(-550), text: "Edited relay/src/room.ts",
+                    toolName: "Edit", toolOK: true),
     ]
 
     static let folders: [FolderSuggestion] = [
-        FolderSuggestion(cwd: "/Users/rashid/Development/claude-watch", lastUsedAt: now.addingTimeInterval(-300), trusted: true),
-        FolderSuggestion(cwd: "/Users/rashid/Development/infra", lastUsedAt: now.addingTimeInterval(-7200), trusted: true),
-        FolderSuggestion(cwd: "/Users/rashid/Sites/lajward", lastUsedAt: now.addingTimeInterval(-90000), trusted: false),
+        FolderSuggestion(cwd: home + "remote-ios", lastUsedAt: now.addingTimeInterval(-300), trusted: true),
+        FolderSuggestion(cwd: home + "billing-worker", lastUsedAt: now.addingTimeInterval(-7200), trusted: true),
+        FolderSuggestion(cwd: home + "session-site", lastUsedAt: now.addingTimeInterval(-90000), trusted: false),
     ]
 
     static let usage: [UsageSample] = (0..<48).map { i in
@@ -182,11 +216,11 @@ enum Fixtures {
         return SystemHealth(at: now, level: .warn, reasons: ["swap 8.0/10 GB"], pressure: .ok,
                             memTotal: 26 * GB, memUsed: 21 * GB, memCompressed: 4 * GB, swapUsed: 8 * GB, swapTotal: 10 * GB,
                             diskFree: 118 * GB, diskTotal: 995 * GB, load1: 11.2, load5: 10.4, cores: 10, thermal: "nominal",
-                            apps: [app("claude:900", "Claude · Personal", 6.4, 140, 41),
+                            apps: [app("claude:900", "Claude · Labs", 6.4, 140, 41),
                                    app("/Applications/Docker.app", "Docker", 6.1, 22, 10),
-                                   app("pid:4411", "qemu-system-aarch64", 1.9, 85, 1, quit: false),
+                                   app("/Applications/Xcode.app", "Xcode", 3.9, 35, 6),
                                    app("/Applications/Google Chrome.app", "Google Chrome", 1.6, 9, 18),
-                                   app("pid:5120", "python3", 0.9, 98, 1, quit: false)],
+                                   app("pid:5120", "node", 0.9, 98, 1, quit: false)],
                             cleanable: [CleanTarget(id: "derivedData", label: "Xcode DerivedData", bytes: 14_200_000_000),
                                         CleanTarget(id: "npm", label: "npm cache", bytes: 2_100_000_000),
                                         CleanTarget(id: "trash", label: "Trash", bytes: 3_400_000_000)],

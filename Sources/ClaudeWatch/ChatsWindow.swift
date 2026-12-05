@@ -87,6 +87,9 @@ struct ChatsWindow: View {
 
     func reload() {
         guard let loc = current, let p = model.profile(loc.profileId) else { chats = []; return }
+        #if DEBUG
+        if WatchModel.demo { chats = DemoData.chats(at: loc); return }
+        #endif
         loading = true
         DispatchQueue.global(qos: .userInitiated).async {
             let list = SessionMover.listChats(at: loc, profile: p)

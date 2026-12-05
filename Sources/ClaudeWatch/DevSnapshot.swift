@@ -50,6 +50,16 @@ enum DevSnapshot {
                     try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("popover-\(v).png"))
                 }
             case ("account", let v): UserDefaults.standard.set(v == "all" ? "" : v, forKey: "chats.account")
+            case ("chats", let v):   // the All chats window, on one account
+                model.chatsProfile = v.isEmpty ? nil : v
+                model.openWindowAction?(id: "chats")
+            case ("move", _):   // the move confirmation for the first pending move, as a sheet (its buttons do nothing)
+                if let m = model.snapshot?.moves.first(where: { $0.status == .pending }), let win = model.mainWindow {
+                    model.moveAlert([m]).beginSheetModal(for: win) { _ in }
+                }
+            case ("endsheet", _): model.mainWindow?.attachedSheet.map { model.mainWindow?.endSheet($0) }
+            case ("size", let v):   // size <width> <height>: the main window's content size, in points
+                if w.count > 2, let a = Double(v), let b = Double(w[2]) { model.mainWindow?.setContentSize(NSSize(width: a, height: b)) }
             default: break
             }
         }
