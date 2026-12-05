@@ -78,7 +78,14 @@ final class RemoteStore {
     private(set) var jobs: [String: Job] = [:]
     private var pending: [String: RemoteCommand] = [:]    // by requestId
     var toast: Toast?
-    var deepLink: DeepLink?
+    var deepLink: DeepLink? {
+        didSet {
+            // Opening something on a Mac the lists don't show right now shows every Mac.
+            guard let f = macFilter, let link = deepLink else { return }
+            let id: String = switch link { case .chat(let i), .account(let i): i }
+            if mac(for: id)?.key != f { macFilter = nil }
+        }
+    }
 
     /// The Lock Screen Live Activity and the widgets (the first Mac's).
     let live = LiveActivities()
@@ -90,6 +97,7 @@ final class RemoteStore {
     private static let macFilterKey = "macFilter"
 
     init() {
+        Keychain.migrate()
         let list = Keychain.loadAll()
         macFilter = UserDefaults.standard.string(forKey: Self.macFilterKey)
         for (i, c) in list.enumerated() { attach(MacLink(credentials: c, cachedFirst: i == 0)) }
@@ -188,7 +196,7 @@ final class RemoteStore {
 
     private func didUpdate(_ m: MacLink) {
         rebuild()
-        if m === macs.first, let s = m.snapshot, !isDemo || AppDelegate.demo("demoLive") != nil {
+        if m === macs.first, let s = m.snapshot, !isPreview {
             live.update(s, macName: m.name)
         }
     }

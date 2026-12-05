@@ -90,12 +90,15 @@ public enum LimitPolicy {
         return (a.fiveHour.percent ?? 0) < 100 && (a.weekly.percent ?? 0) < 100
     }
 
-    /// Other accounts with room that have a terminal (CLI config dir) login to run the copy, most room first.
+    /// Other accounts with room that have a terminal (CLI config dir) login to run the copy, most room first. Only on
+    /// the chat's own Mac, when the phone merges several (`MacScope`).
     public static func continueTargets(for s: SessionStatus, in snap: Snapshot, now: Date = Date()) -> [ContinueTarget] {
         guard s.info.cliSessionId != nil else { return [] }   // nothing to copy yet
         let own = snap.account(forProfile: s.info.profileId)
+        let mac = MacScope.mac(s.id)
         var out: [ContinueTarget] = []
         for a in snap.accounts where a.id != own?.id && !a.memberProfileIds.contains(s.info.profileId) {
+            guard MacScope.mac(a.id) == mac else { continue }
             if let u = own?.accountUuid, let v = a.accountUuid, u == v { continue }
             guard hasRoom(a, now: now) else { continue }
             let terminal = ([a.profile.id] + a.memberProfileIds).first(where: Profile.isTerminalId)

@@ -110,13 +110,15 @@ final class MacLink: Identifiable {
         onSnapshot = nil; onEvent = nil; onConnect = nil; onConnection = nil; onUnauthorized = nil; onCredentials = nil
     }
 
-    /// A new pairing for the same Mac, or a changed route / name: keeps the snapshot, reconnects if the way changed.
-    func update(_ c: Credentials) {
-        let reconnect = c.baseURLs != credentials.baseURLs || c.token != credentials.token || c.relay != credentials.relay
+    /// The pairing changed (route, relay learned, name). A changed way to reach the Mac makes a new client; with
+    /// `reconnect` (the user picked a route) the stream moves to it now, otherwise at its next reconnect.
+    func update(_ c: Credentials, reconnect: Bool = false) {
+        let way = c.baseURLs != credentials.baseURLs || c.token != credentials.token || c.relay != credentials.relay
             || c.via != credentials.via
         credentials = c
-        guard !isPreview, reconnect else { return }
+        guard !isPreview, way else { return }
         client = RemoteClient(credentials: c)
+        guard reconnect else { return }
         activePath = nil
         if streamTask != nil { restart() }
     }
@@ -128,7 +130,7 @@ final class MacLink: Identifiable {
         c.via = via == .preferred ? nil : via
         c.nickname = credentials.nickname
         c.macId = c.macId ?? credentials.macId
-        update(c)
+        update(c, reconnect: true)
         onCredentials?(self)
     }
 
@@ -261,7 +263,10 @@ final class MacLink: Identifiable {
     func refreshStatus() async {
         guard !isPreview, let client, let s = try? await client.status() else { return }
         bridgeStatus = s
-        var c = credentials
+        var c = await client.credentials   // with the host order it learned
+        c.nickname = credentials.nickname
+        c.via = credentials.via
+        c.macId = c.macId ?? credentials.macId
         // A phone paired before the relay existed learns its room and key, so it no longer needs Tailscale; one paired
         // before several Macs learns the Mac's id.
         if let r = s.relay, c.relay != r { c.relay = r }

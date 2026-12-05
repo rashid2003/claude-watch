@@ -157,6 +157,21 @@ final class MultiMacTests: XCTestCase {
         XCTAssertEqual(Snapshot.merged([a])?.accounts, a.ordered().accounts)
     }
 
+    func testContinueElsewhereStaysOnTheChatsMac() throws {
+        // Mac A's chat on a limited account; Mac B has an account with room and a terminal login.
+        var a = snapshot(at: t, chat: "local_a", activity: t)
+        a.accounts[0].fiveHour = LimitForecast(percent: 100)
+        a.accounts[0].sessions[0].tail.lastRateLimit = RateLimitHit(at: t, kind: .fiveHour, text: "limit")
+        var b = snapshot(at: t, chat: "local_b", profile: "account-2", activity: t)
+        b.accounts[0].accountUuid = "other/org"
+        let merged = try XCTUnwrap(Snapshot.merged([a, b.scoped("dev-b")]))
+        let chat = try XCTUnwrap(merged.sessions.first { $0.id == "local_a" })
+        XCTAssertTrue(LimitPolicy.continueTargets(for: chat, in: merged, now: t).isEmpty)
+        // The same account on the chat's own Mac is offered.
+        let one = try XCTUnwrap(Snapshot.merged([a, b]))
+        XCTAssertEqual(LimitPolicy.continueTargets(for: chat, in: one, now: t).map(\.profileId), ["terminal"])
+    }
+
     func testMergeWorstSystemLevel() throws {
         var a = snapshot(at: t, chat: "a", activity: t)
         var b = snapshot(at: t, chat: "b", activity: t).scoped("k")

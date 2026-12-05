@@ -133,8 +133,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             await Notifications.answerInBackground(answer, chatId: chatId, promptId: promptId, info: info)
         default:   // OPEN or a tap on the notification
             await MainActor.run {
-                // A chat on a Mac the lists don't show right now: show every Mac.
-                if let id = chatId ?? profileId, let f = store.macFilter, store.mac(for: id)?.key != f { store.macFilter = nil }
                 if let chatId { store.deepLink = .chat(chatId) } else if let profileId { store.deepLink = .account(profileId) }
             }
         }

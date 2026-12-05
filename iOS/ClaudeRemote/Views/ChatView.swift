@@ -97,7 +97,8 @@ struct ChatView: View {
             if let s = session {
                 HStack(spacing: 4) {
                     Circle().fill(activityColor(s)).frame(width: 6, height: 6)
-                    Text("\(store.snapshot?.accountName(forProfile: s.info.profileId) ?? MacScope.raw(s.info.profileId)) · \(Fmt.folderName(s.info.cwd))")
+                    Text("\(store.snapshot?.accountName(forProfile: s.info.profileId) ?? MacScope.raw(s.info.profileId)) · \(Fmt.folderName(s.info.cwd))"
+                         + (store.hasSeveralMacs ? store.mac(for: chatId).map { " · ⌘ " + $0.name } ?? "" : ""))
                     if s.info.isTerminalChat { TerminalTag() }
                 }
                 .font(Theme.monoTiny)

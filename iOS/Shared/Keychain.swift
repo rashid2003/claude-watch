@@ -74,14 +74,21 @@ enum Keychain {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    /// Every pairing, first Mac first. Moves a single pairing from an older build over the first time.
+    /// Every pairing, first Mac first; an older build's single pairing reads as a list of one.
     static func loadAll() -> [Credentials] {
         if let data = read(listAccount), let list = try? JSONDecoder().decode([Credentials].self, from: data) {
             return list
         }
         guard let data = read(legacyAccount), let one = try? JSONDecoder().decode(Credentials.self, from: data) else { return [] }
-        saveAll([one])
         return [one]
+    }
+
+    /// Writes an older build's single pairing as the list, once. Only the app calls it: an extension writing would
+    /// land the item in its own default access group.
+    static func migrate() {
+        guard read(listAccount) == nil, let data = read(legacyAccount),
+              let one = try? JSONDecoder().decode(Credentials.self, from: data) else { return }
+        saveAll([one])
     }
 
     /// The first Mac's pairing.
