@@ -26,7 +26,7 @@ ordered by what unblocks the most.
 
 Done: relay watchdog + jittered backoff; live usage (OAuth usage API, statusline cache fallback, reasons
 shown); `ProfileOrder` everywhere + hide/show accounts (Mac and iPhone); limit actions (other account,
-continue at reset, retry, open) + `ComposerPolicy`; perf pass 1 (26% → ~17% idle CPU; pass 2 running).
+continue at reset, retry, open) + `ComposerPolicy`; perf pass 1 (26% → ~17%) and pass 2 (Core Graphics buddy, process identity cache: ~1% asleep, 0.6% hidden). Mac 0.7.0.
 
 
 0. **Bug: the Mac doesn't reconnect to the relay after a relay deploy.** Seen 2026-12-05: after
@@ -43,7 +43,7 @@ continue at reset, retry, open) + `ComposerPolicy`; perf pass 1 (26% → ~17% id
 5. **Mac app lightweight** — profile CPU/RAM (Monitor scan interval, transcript tails, Dock/menu-bar
    buddy redraw at 12/8 fps, TimelineViews); set a budget and keep it.
 
-## Batch 3 — new chat
+## Batch 3 — new chat (built, merged: per-mode account picker, `NewChatPreflight`, Start in Terminal, run command gated OFF; no Mac new-chat screen)
 
 6. **New chat sheet redesign**: account picker instead of every account listed; terminal mode shows
    only terminal (CLI) accounts, desktop mode only Claude app accounts.
