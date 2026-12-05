@@ -205,7 +205,9 @@
     var mover = el("g", { class: "b-move" });
     mover.appendChild(charName === "bolt" ? boltBody() : charName === "pixel" ? pixelBody() : blobbyBody());
     mover.appendChild(faces(charName));
-    svg.appendChild(mover);
+    var flip = el("g", { class: "b-flip" });   // mirrored by setFacing; props stay unmirrored
+    flip.appendChild(mover);
+    svg.appendChild(flip);
     svg.appendChild(props());
     return svg;
   }
@@ -225,6 +227,27 @@
       if (!svg) return;
       Object.keys(MOODS).forEach(function (m) { svg.classList.remove("m-" + m); });
       svg.classList.add("m-" + mood);
+    },
+    /* Mirror the body to face left (true) or right (false). */
+    setFacing: function (host, left) {
+      var f = host.querySelector(".b-flip");
+      if (!f) return;
+      if (left) f.setAttribute("transform", "translate(100 0) scale(-1 1)");
+      else f.removeAttribute("transform");
+    },
+    /* "walk" | "sit" | "wave" | null. A pose overrides the mood's body motion, not its face. */
+    setPose: function (host, pose) {
+      var svg = host.querySelector("svg");
+      if (!svg) return;
+      ["walk", "sit", "wave"].forEach(function (p) { svg.classList.remove("pose-" + p); });
+      if (pose) svg.classList.add("pose-" + pose);
+    },
+    /* Eyes and mouth follow a point: x, y in [-1, 1] (body space, before mirroring). */
+    look: function (host, x, y) {
+      var f = host.querySelector(".b-face");
+      if (!f) return;
+      x = Math.max(-1, Math.min(1, x || 0)); y = Math.max(-1, Math.min(1, y || 0));
+      f.setAttribute("transform", "translate(" + (x * 2.5).toFixed(2) + " " + (y * 1.5).toFixed(2) + ")");
     }
   };
 
@@ -267,7 +290,16 @@
     "@keyframes bd-zfloat{0%{opacity:0;transform:translateY(4px)}30%{opacity:1}100%{opacity:0;transform:translateY(-8px)}}",
     "@keyframes bd-fall{0%{opacity:1;transform:translateY(-6px) rotate(0)}100%{opacity:0;transform:translateY(40px) rotate(180deg)}}",
     "@keyframes bd-puff{0%{opacity:0.6;transform:scale(0.6)}100%{opacity:0;transform:scale(1.5)}}",
-    "@media (prefers-reduced-motion: reduce){.b-move,.p-bang,.zz,.cf,.du,.b-arm{animation:none !important}}"
+    ".pose-walk .b-move{animation:bd-waddle .42s ease-in-out infinite !important}",
+    ".pose-sit .b-move{animation:bd-sit .5s ease-out both !important}",
+    ".pose-wave .b-move{animation:bd-hop .5s ease-in-out 2 !important}",
+    ".pose-wave .b-arm-r{animation:bd-wave .5s ease-in-out 3 !important;transform-origin:80px 58px}",
+    ".pose-walk .p-dust{visibility:visible}",
+    "@keyframes bd-waddle{0%,100%{transform:translateY(0) rotate(-5deg)}50%{transform:translateY(-5px) rotate(5deg)}}",
+    "@keyframes bd-sit{0%{transform:translateY(-10px)}55%{transform:translateY(2px) scale(1.12,.84)}100%{transform:none}}",
+    "@keyframes bd-hop{0%,100%{transform:translateY(0)}40%{transform:translateY(-10px)}}",
+    "@keyframes bd-wave{0%,100%{transform:rotate(0)}50%{transform:rotate(-40deg)}}",
+    "@media (prefers-reduced-motion: reduce){.b-move,.p-bang,.zz,.cf,.du,.b-arm,.pose-walk .b-move,.pose-sit .b-move,.pose-wave .b-move,.pose-wave .b-arm-r{animation:none !important}}"
   ].join("\n");
   var style = document.createElement("style");
   style.textContent = css;
