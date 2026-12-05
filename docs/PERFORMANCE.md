@@ -61,17 +61,35 @@ and off (Settings, Buddy). Don't measure right after launch: the first poll read
 - Clean-up sizes (`DiskCleaner.measure`) walk DerivedData and the npm/Homebrew caches and run
   `simctl` (several seconds): hourly, or when the System panel / the phone's system view opens and
   they are over 10 minutes old (`wantCleanable`).
-- The app list (`ProcessScan`, ~5 ms) stays at 5 s.
+- The app list (`ProcessScan`) stays at 5 s, but only `proc_pid_rusage` runs for every process each
+  time. A process's path, name and responsible process are read once per process (by pid and start
+  time, again after 2 minutes in case it exec'd: `ProcIdentityCache`), and each running app's bundle
+  and name once per pid (`NSRunningApplication.bundleURL` is an XPC call to LaunchServices).
+- Naming the Claude windows (every 30 s) runs profile discovery, which used to spawn `osadecompile`
+  for every launcher applet (~50 ms of CPU each, half a dozen of them, outside the app's own CPU).
+  Each script's answer is kept until its mtime changes (`LauncherScriptCache`).
 - The reading is pushed into SwiftUI (which redraws every view watching `WatchModel`) only while one
   of the app's windows is open, or when the level changes.
 
 ### Buddy (main thread)
 
-Each animation frame costs a few milliseconds of main thread (SwiftUI, Core Animation commit, GPU
-submit). The screen pet used to redraw at the display's refresh rate (120 Hz on ProMotion) and move
-its window 30 times a second at all times. See `BuddyPacing`:
+The buddy is drawn with Core Graphics (`CGBuddyCanvas`, `BuddyFrameView`), not SwiftUI. A SwiftUI
+`TimelineView` + `Canvas` cost the main thread ~3-5 ms a frame even for a 112-point drawing: a view
+graph update, an `NSHostingView` layout and constraint pass, then a RenderBox/Metal render. Now a
+frame marks one layer-backed view for display and draws a few paths into its backing store.
+`BuddyArt` draws on a `BuddyCanvas`, so the iPhone banner keeps using `GraphicsContext` and the
+Mac's pet, Dock tile (`NSDockTile.display`) and menu bar item (an `NSImage` drawing handler instead of an
+`ImageRenderer` per frame) share the same art.
 
-- Screen pet: 30 fps while something happens, 6 fps asleep; paused while its window is covered,
+- The pixel critter is four fills of prebuilt paths (`BuddyArt.PixelCells`), not ~150 cell fills.
+- Text ("z", "!") is laid out once and cached (`CTLine`); colors and gradients are resolved once.
+- Nothing per frame writes SwiftUI state: `PetWalk.facingLeft` changes only on a turn (every write
+  to a `@Published` re-evaluates the pet's whole view, bubble and context menu included).
+- Walking moves the panel with `setFrameOrigin`; `setFrame(_:display: true)` laid out and redrew it.
+
+Pacing (`BuddyPacing`):
+
+- Screen pet: 30 fps while something happens, 6 fps asleep; stopped while its window is covered,
   hidden, the displays sleep or another user is in front (`ScreenState`).
 - Its window moves at 30 fps only while it walks or eases back home; standing still nothing ticks
   (drags are caught by `NSWindow.didMoveNotification`).
@@ -93,6 +111,9 @@ its window 30 times a second at all times. See `BuddyPacing`:
   `URL.appendingPathComponent` in loops over many files, and `memchr`/`memmem` to byte loops.
 - Filter cheaply before parsing JSON or reading process arguments.
 - Animations and timers stop when nothing is visible and slow down when nothing changes.
+- No SwiftUI for anything redrawn several times a second: draw it with Core Graphics in a plain
+  `NSView`. Never write a `@Published` value on a timer unless it actually changed.
+- Don't spawn processes on a timer; cache what they answer by the input file's mtime.
 - Costly readings that nobody is looking at go hourly, with an on-demand refresh when a view opens.
 - Measure before and after (above) and put the numbers in the commit message.
 
