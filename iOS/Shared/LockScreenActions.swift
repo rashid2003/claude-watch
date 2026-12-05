@@ -31,6 +31,9 @@ struct AnswerPromptIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Answer a prompt"
     static let description = IntentDescription("Answers a Claude prompt waiting on your Mac.")
     static let isDiscoverable = false
+    /// Like the notifications' Allow: a locked phone asks for Face ID / the passcode first, so nobody approves a
+    /// command from someone else's Lock Screen.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Chat") var chatId: String
     @Parameter(title: "Prompt") var promptId: String
