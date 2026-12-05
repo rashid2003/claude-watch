@@ -101,6 +101,19 @@ final class PusherTests: XCTestCase {
         XCTAssertFalse(multi.mutableContent)
     }
 
+    /// The largest question a push still carries whole: 1,000-byte question, four 150-byte options, long title.
+    func testWorstCaseChoicePushFitsAPNs() {
+        var q = prompt("AskUserQuestion", always: false, kind: .question)
+        q.viewOnly = false
+        q.chatTitle = String(repeating: "پ", count: 400)
+        q.summary = String(repeating: "پ", count: 400)
+        let opt = String(repeating: "پ", count: 75)   // 150 bytes
+        q.questions = [PromptQuestion(question: String(repeating: "پ", count: 500), options: Array(repeating: .init(label: opt), count: 4))]
+        let n = PushNote.prompt(q, account: String(repeating: "پ", count: 100))
+        XCTAssertEqual(n.category, PushCategory.choice)
+        XCTAssertLessThan(n.payload().count, 4096)
+    }
+
     func testClearPayloadIsSilent() throws {
         let obj = try JSONSerialization.jsonObject(with: PushNote.clearPayload(["p1", "p2"])) as! [String: Any]
         let aps = obj["aps"] as! [String: Any]

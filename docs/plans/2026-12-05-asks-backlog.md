@@ -51,7 +51,14 @@ continue at reset, retry, open) + `ComposerPolicy`; perf pass 1 (26% → ~17% id
    app/CLI reachable — say why it can't start before trying.
 8. **Open a new terminal and type commands** from Session Watch (Terminal / iTerm2 / tmux).
 
-## Batch 4 — lock screen
+## Batch 4 — lock screen (built on `feat/lockscreen-actions`, needs a device test)
+
+Done: the Live Activity content state carries the top 3 asks (`LiveAsk`, trimmed to stay under 4 KB) and the
+Lock Screen / Dynamic Island show them with Allow / Deny, Approve / Keep planning and option buttons
+(`AnswerPromptIntent`, a `LiveActivityIntent` in both targets, pairing read from the shared Keychain group);
+anything else gets Open (`sessionwatch://chat/<id>`). Every new prompt is pushed once (`PromptPushLedger`,
+collapse id per chat) with Allow/Deny, Approve/Keep planning, or per-option buttons registered by the new
+`SessionWatchNotifications` service extension; a silent push clears it once answered elsewhere.
 
 9. **Live Activity lists chats needing action** with Approve / Deny / answer buttons on the lock
    screen (App Intents in the widget extension; content state carries the top prompts).
