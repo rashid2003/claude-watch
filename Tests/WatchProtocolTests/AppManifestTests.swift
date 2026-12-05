@@ -386,3 +386,17 @@ final class ManifestLoaderTests: XCTestCase {
         XCTAssertTrue(older.decision.status.isBlocked)
     }
 }
+
+final class AnnouncementInlineTests: XCTestCase {
+    func testKeepsHttpsLinksAndDropsOthers() {
+        let a = AnnouncementContentView.inline("**Hi** [ok](https://x.dev) [no](javascript:alert(1)) [nope](http://x.dev)")
+        let links = a.runs.compactMap(\.link)
+        XCTAssertEqual(links, [URL(string: "https://x.dev")!])
+        XCTAssertEqual(String(a.characters), "Hi ok no nope")
+    }
+
+    func testPlainTextSurvives() {
+        XCTAssertEqual(String(AnnouncementContentView.inline("a < b & [c").characters), "a < b & [c")
+        XCTAssertEqual(String(AnnouncementContentView.inline(nil).characters), "")
+    }
+}
