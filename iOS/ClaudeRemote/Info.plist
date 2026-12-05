@@ -52,6 +52,18 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.lajward.SessionWatch</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sessionwatch</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>

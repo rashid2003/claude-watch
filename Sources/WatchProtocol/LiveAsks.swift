@@ -74,6 +74,17 @@ public struct LiveAsk: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension LiveLimits {
+    /// The same state with this prompt answered (from a Live Activity button), until the Mac's next push lists
+    /// what still waits.
+    public func answered(_ promptId: String) -> LiveLimits {
+        guard let asks, asks.contains(where: { $0.id == promptId }) else { return self }
+        var l = self
+        let left = asks.filter { $0.id != promptId }
+        l.asks = left.isEmpty ? nil : left
+        l.prompts = max(0, prompts - 1)
+        return l
+    }
+
     /// Room for the content state in a 4 KB Live Activity push, leaving space for the `aps` fields around it.
     public static let maxStateBytes = 3200
 

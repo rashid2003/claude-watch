@@ -86,6 +86,18 @@ final class LiveAsksTests: XCTestCase {
         XCTAssertLessThanOrEqual(a.summary.count, 80)
     }
 
+    func testAnsweringTakesThePromptOff() {
+        let l = LiveLimits(snap([prompt("a", chat: "a"), prompt("b", chat: "b")]))
+        XCTAssertEqual(l.prompts, 2)
+        let one = l.answered("a")
+        XCTAssertEqual(one.asks?.map(\.id), ["b"])
+        XCTAssertEqual(one.prompts, 1)
+        XCTAssertEqual(one.answered("zzz"), one, "unknown prompt: unchanged")
+        let none = one.answered("b")
+        XCTAssertNil(none.asks)
+        XCTAssertEqual(none.prompts, 0)
+    }
+
     // MARK: Size
 
     /// Worst case: four accounts and three four-option questions in a two-byte script, with long questions.
