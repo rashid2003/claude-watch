@@ -158,6 +158,8 @@ final class RemoteStore {
             outbox = saved.outbox
             tombstones = saved.tombstones
             for e in outbox.entries where !macs.contains(where: { $0.key == e.mac }) { outbox.dismiss(e.cid) }
+            // Written by the last run but never acked: resent at the next connect (same cid), replies wait offline.
+            for m in macs { outbox.disconnected(mac: m.key) }
         }
         NetworkWatch.shared.start()
         rebuild()
@@ -461,7 +463,7 @@ final class RemoteStore {
     /// Retry now instead of waiting out the backoff (pull to refresh, the retry buttons). An attempt
     /// already under way is left to finish, so pulling or scrolling repeatedly doesn't restart it.
     func reconnect() {
-        for m in shown { m.reconnect() }
+        for m in shown { m.checkAlive() }   // connected: a 2 s liveness check; otherwise retry now
     }
 
     /// Which way the first Mac's stream reaches it right now.
