@@ -33,8 +33,9 @@ enum SnapshotCache {
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    /// Forgets one Mac's snapshot, and the older build's file (it was the first Mac's, which may be this one).
     static func clear(key: String) {
-        if let u = url(key) { try? FileManager.default.removeItem(at: u) }
+        for u in [url(key), legacyURL].compactMap({ $0 }) { try? FileManager.default.removeItem(at: u) }
     }
 
     static func clearAll() {
