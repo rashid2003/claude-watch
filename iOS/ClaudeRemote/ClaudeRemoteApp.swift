@@ -87,11 +87,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// A silent push from the Mac: prompts answered elsewhere (on the Mac, another phone, the Live Activity), so
     /// their notifications come off the Lock Screen.
-    func application(_ application: UIApplication,
-                     didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        guard let list = userInfo["clearPrompts"] as? String else { return .noData }
-        await Notifications.clear(promptIds: Set(list.split(separator: ",").map(String.init)))
-        return .newData
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard let list = userInfo["clearPrompts"] as? String else { return completionHandler(.noData) }
+        let ids = Set(list.split(separator: ",").map(String.init))
+        Task {
+            await Notifications.clear(promptIds: ids)
+            completionHandler(.newData)
+        }
     }
 
     // MARK: UNUserNotificationCenterDelegate
