@@ -142,3 +142,27 @@ Per operation (debug build, best of 3; release is faster):
 Expected after (estimate; measure the installed build with the steps above): idle ~1-2 % with the pet
 shown asleep (6 of the previous ~120 frames a second), well under 1 % with it hidden or the displays
 asleep; polls of tens of milliseconds instead of seconds.
+
+### Second pass (0.6.0 → this branch)
+
+Installed 0.6.0, pixel buddy shown and walking (agents working), 30 s: CPU 13-15 % (top 10-29 %), of
+which the main thread 8.7 % and the rest ~4.5 %. `sample` (20 s): the main thread busy ~17 % of the
+time in Core Animation commits, `NSHostingView.layout`/`updateConstraints` and
+`BuddyPet.step`/`BuddyView.body` (the TimelineView pet, ~150 fills per pixel-critter frame, the pet view
+re-evaluated on every step by `facingLeft` writes); the system queue in `ProcessScan.sample` (path and
+responsible pid for every process) and `NSRunningApplication.bundleURL` (LaunchServices XPC) every
+5 s; six `osadecompile` children every 30 s from profile discovery.
+
+Side-by-side debug build (`CLAUDE_WATCH_DATA_FOLDER=claude-watch-perfbench SW_NO_BRIDGE=1`, mood forced
+with `SW_BUDDY_MOOD`, pixel style, main window closed), main thread busy share from `sample` (10 s):
+
+| State | Before | After |
+|---|---|---|
+| Pet asleep (6 fps) | 4.2 % | 0.4 % |
+| Pet walking (30 fps + window moves) | 8.3 % | 3.2 % |
+| Pet walking + Dock tile + menu bar | 8.5 % | 5.6 % |
+
+Whole process (`ps` CPU time over 60 s, debug): pet hidden 0.82 % → 0.63 %; pet asleep 2.7 % → 1.05 %.
+Release builds are cheaper still; the walking pet also costs WindowServer for each window move,
+which no in-process measurement shows.
+
