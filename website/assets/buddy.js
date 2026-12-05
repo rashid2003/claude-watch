@@ -293,7 +293,7 @@
     ".pose-walk .b-move{animation:bd-waddle .42s ease-in-out infinite !important}",
     ".pose-sit .b-move{animation:bd-sit .5s ease-out both !important}",
     ".pose-wave .b-move{animation:bd-hop .5s ease-in-out 2 !important}",
-    ".pose-wave .b-arm-r{animation:bd-wave .5s ease-in-out 3 !important;transform-origin:80px 58px}",
+    ".pose-wave .b-arm-r{animation:bd-wave .5s ease-in-out 3 !important;transform-box:fill-box;transform-origin:30% 15%}",   // pivot at the shoulder, so Blobby's arm lifts too
     ".pose-walk .p-dust{visibility:visible}",
     "@keyframes bd-waddle{0%,100%{transform:translateY(0) rotate(-5deg)}50%{transform:translateY(-5px) rotate(5deg)}}",
     "@keyframes bd-sit{0%{transform:translateY(-10px)}55%{transform:translateY(2px) scale(1.12,.84)}100%{transform:none}}",
