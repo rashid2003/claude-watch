@@ -7,11 +7,14 @@
  *   GET /v1/mac/:macId/:sid     Mac data socket for one phone stream, same secret
  *   GET /v1/phone/:macId        one phone stream
  *   GET /v1/metrics             counters (no content, no ids), Authorization: Bearer <METRICS_TOKEN>
+ *   GET /app/v1/manifest.json   app versions + announcements (src/app.ts, app/manifest.json), public, 5 min cache
  *   GET /health
  */
 
 import { DurableObject } from "cloudflare:workers";
 import { RelayMetrics, type Counter, type Counts } from "./metrics";
+import { appManifest } from "./app";
+import MANIFEST from "../app/manifest.json";
 
 export { RelayMetrics };
 
@@ -38,6 +41,7 @@ export default {
     const p = url.pathname.split("/").filter(Boolean);
     if (p.length === 1 && p[0] === "health") return new Response("ok\n");
     if (p.length === 2 && p[0] === "v1" && p[1] === "metrics") return metrics(req, env);
+    if (p.length === 3 && p[0] === "app" && p[1] === "v1" && p[2] === "manifest.json") return appManifest(req, MANIFEST);
     if (p[0] !== "v1" || p.length < 3 || !MAC_ID.test(p[2])) return new Response("not found\n", { status: 404 });
     const valid =
       (p[1] === "mac" && (p.length === 3 || (p.length === 4 && SID.test(p[3])))) ||
