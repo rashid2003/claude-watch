@@ -440,9 +440,10 @@ struct LimitRow: View {
             Text(Fmt.percent(f.percent)).frame(width: 36, alignment: .trailing)
             Text(Fmt.forecast(f, pace: pace, now: now))
                 .foregroundStyle(soon ? Theme.clay : .secondary)
-                .frame(width: 150, alignment: .leading).lineLimit(1)
+                .frame(width: 150, alignment: .leading).lineLimit(f.percent == nil && f.error != nil ? 2 : 1)
         }
         .font(Theme.mono)
+        .help(f.percent == nil ? (f.error.map { "No usage data: " + $0 } ?? "") : (f.source.map { "From " + $0 } ?? ""))
     }
     var soon: Bool {
         guard let h = f.hitsAt, !f.resetsFirst, (f.percent ?? 0) < 100 else { return false }

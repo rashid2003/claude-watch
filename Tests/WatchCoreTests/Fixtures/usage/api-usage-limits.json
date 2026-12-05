@@ -1,0 +1,7 @@
+{
+  "limits": [
+    {"kind": "five_hour", "utilization": 65.5, "resets_at": "2026-12-05T17:30:00Z"},
+    {"kind": "seven_day", "utilization": 11, "resets_at": 1796795400},
+    {"kind": "seven_day_opus", "utilization": 0, "resets_at": null}
+  ]
+}

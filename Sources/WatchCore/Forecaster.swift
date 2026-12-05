@@ -62,7 +62,9 @@ public enum Forecaster {
         return dp / dt
     }
 
+    /// `knownReset`: the window's exact reset from a live usage reading, when there is one.
     public static func forecast(samples raw: [UsageSample], window w: Window, rateLimits: [RateLimitHit],
+                                knownReset: Date? = nil,
                                 tokens: (Date, Date) -> Double, now: Date = Date()) -> LimitForecast {
         let s = currentOrgSamples(raw)
         var f = LimitForecast(percent: nil, samplePercent: nil, sampleAt: nil, ratePerHour: nil,
@@ -71,7 +73,7 @@ public enum Forecaster {
         let start = s.isEmpty ? nil : windowStart(s, w)
 
         // Reset time: an explicit one from a rate-limit error wins.
-        let explicit = rateLimits.filter { $0.kind == w.kind }.compactMap(\.resetsAt).max()
+        let explicit = (rateLimits.filter { $0.kind == w.kind }.compactMap(\.resetsAt) + [knownReset].compactMap { $0 }).max()
         if let e = explicit, e > (start ?? .distantPast) { f.resetsAt = e }
         else if let start { f.resetsAt = start.addingTimeInterval(w.length) }
 

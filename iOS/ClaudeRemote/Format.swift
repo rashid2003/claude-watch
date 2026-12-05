@@ -51,6 +51,7 @@ enum Fmt {
         if let p = f.percent, p >= 100 {
             return f.resetsAt.map { "resets " + time($0, now: now) } ?? "at cap"
         }
+        if f.percent == nil, let e = f.error, !e.isEmpty { return "no data: " + e }
         if f.resetsFirst, let r = f.resetsAt { return "safe · resets " + time(r, now: now) }
         if let h = f.hitsAt { return "~" + duration(h.timeIntervalSince(now)) + " to cap" }
         if pace > 0 && (f.ratePerHour ?? 0) < 0.05 { return "learning pace…" }

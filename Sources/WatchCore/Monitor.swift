@@ -60,6 +60,10 @@ public final class Monitor {
     private let attribution = Attribution()
     private let scanner = TranscriptScanner()
     private var usageCache: [String: (mtime: Date, samples: [UsageSample])] = [:]
+    /// Plan usage straight from each CLI config dir (usage API, statusline cache fallback).
+    public let liveUsage: LiveUsageStore
+    /// Live readings seen per config dir, oldest first (8 days), so pace can be learned from them.
+    private var liveHistory: [String: [UsageSample]] = [:]
     private var lastStates: [String: AccountState] = [:]
     private var pendingFree: [String: Date] = [:]
     private var capWarned: [String: Date] = [:]   // "profile/kind" -> window reset it was warned for
@@ -71,8 +75,10 @@ public final class Monitor {
     public private(set) var liveRunners: [String: Int32] = [:]
 
     /// `cliDirs` finds the `claude` CLI config dirs whose terminal chats to show (read every poll).
-    public init(ownEngine: Bool = true, cliDirs: @escaping () -> [CLIConfigDir] = { CLIConfigDir.discover() }) {
+    public init(ownEngine: Bool = true, cliDirs: @escaping () -> [CLIConfigDir] = { CLIConfigDir.discover() },
+                liveUsage: LiveUsageStore = LiveUsageStore()) {
         self.cliDirs = cliDirs
+        self.liveUsage = liveUsage
         _config = Config.load()
         engine = RetryEngine(owner: ownEngine && EngineLock.acquire())
         engine.onEvent = { [weak self] item, msg in self?.onEvent?(.retry(item, msg)) }
@@ -149,7 +155,9 @@ public final class Monitor {
     public func stop() { timer?.cancel(); scanner.save(); engine.saveState() }
 
     /// Runs one poll synchronously (for `claude-watch status`).
-    public func pollOnce() -> Snapshot { queue.sync { autoreleasepool { poll() }; scanner.save(); return snapshot! } }
+    public func pollOnce() -> Snapshot {
+        liveUsage.prefetch(cliDirs().filter { $0.account != nil })
+        return queue.sync { autoreleasepool { poll() }; scanner.save(); return snapshot! } }
 
     public func setRetryMode(_ mode: RetryMode, for profileId: String) {
         updateConfig { cfg in
@@ -221,6 +229,24 @@ public final class Monitor {
         let s = UsageHistoryReader.read(profile: p)
         usageCache[p.id] = (m, s)
         return s
+    }
+
+    /// Desktop samples plus what the account's CLI dirs report live (monitor queue only).
+    private func liveAccountUsage(desktop: [UsageSample], org: String?, dirs: [CLIConfigDir], now: Date) -> AccountUsage {
+        let live = dirs.map { d in (dir: d, api: Optional(liveUsage.status(for: d, now: now)),
+                                    statusline: StatuslineCache.read(d, now: now)) }
+        let orgId = org ?? dirs.first?.account?.orgUuid ?? ""
+        let history = dirs.flatMap { liveHistory[$0.dir.path] ?? [] }
+        let usage = AccountUsage.combine(desktop: desktop, history: history, org: orgId, live: live, now: now)
+        for l in live {
+            var h = liveHistory[l.dir.dir.path] ?? []
+            for r in [l.api?.reading, try? l.statusline.get()].compactMap({ $0 })
+            where !h.contains(where: { abs($0.t.timeIntervalSince(r.at)) < 30 }) {
+                h.append(r.sample(org: orgId))
+            }
+            liveHistory[l.dir.dir.path] = h.sorted { $0.t < $1.t }.filter { now.timeIntervalSince($0.t) < 8 * 86400 }
+        }
+        return usage
     }
 
     private func poll() {
@@ -345,12 +371,21 @@ public final class Monitor {
             let hits = allHits.filter { $0.at > lastSuccess }
             // Use whichever member window sampled usage most recently.
             let org = accountUuid?.split(separator: "/").last.map(String.init)
-            let usage = windows.map { m in samples(for: m).filter { org == nil || $0.org == org } }
+            let desktop = windows.map { m in samples(for: m).filter { org == nil || $0.org == org } }
                 .max { ($0.last?.t ?? .distantPast) < ($1.last?.t ?? .distantPast) } ?? []
-            let five = Forecaster.forecast(samples: usage, window: .fiveHour, rateLimits: allHits,
-                                           tokens: acct.sum, now: now)
-            let week = Forecaster.forecast(samples: usage, window: .weekly, rateLimits: allHits,
-                                           tokens: acct.sum, now: now)
+            let usage = liveAccountUsage(desktop: desktop, org: org,
+                                         dirs: dirs.filter { d in memberIds.contains(d.profileId) },
+                                         now: now)
+            var five = Forecaster.forecast(samples: usage.samples, window: .fiveHour, rateLimits: allHits,
+                                           knownReset: usage.resets[.fiveHour], tokens: acct.sum, now: now)
+            var week = Forecaster.forecast(samples: usage.samples, window: .weekly, rateLimits: allHits,
+                                           knownReset: usage.resets[.weekly], tokens: acct.sum, now: now)
+            for i in 0..<2 {
+                var f = i == 0 ? five : week
+                f.source = usage.source
+                f.error = f.percent == nil ? (usage.failures.isEmpty ? nil : usage.failures.joined(separator: " · ")) : nil
+                if i == 0 { five = f } else { week = f }
+            }
 
             var statuses: [SessionStatus] = []
             for s in accountSessions where !s.isArchived && memberIds.contains(s.profileId) {

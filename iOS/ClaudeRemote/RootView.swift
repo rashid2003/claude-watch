@@ -6,10 +6,14 @@ struct RootView: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
     @Environment(\.scenePhase) private var phase
-    @State private var tab: AppTab = switch AppDelegate.demo("demoTab") {
+    // Not a `switch` expression inline: Xcode 27's @State macro rejects it in an initializer.
+    @State private var tab: AppTab = RootView.initialTab
+    private static var initialTab: AppTab {
+        switch AppDelegate.demo("demoTab") {
         case "accounts": .accounts
         case "mac": .mac
         default: .chats
+        }
     }
     @State private var chatsPath = NavigationPath()
     @State private var accountsPath = NavigationPath()
