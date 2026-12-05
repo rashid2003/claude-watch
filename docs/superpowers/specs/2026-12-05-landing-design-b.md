@@ -55,6 +55,72 @@ Behaviour to keep as it is:
 - `assets/buddy.js`, the art taken from the app; the landing's Buddy section uses it rather than the mockup's redrawn SVG.
 - `og.png` / `og.svg`, regenerated only if the headline text in them changes.
 
+## Buddy: on-screen companion and Buddy section
+
+The app's Buddy (`Sources/WatchProtocol/BuddyArt.swift`, `Sources/ClaudeWatch/Buddy/BuddyPet.swift`)
+is a desktop pet: it stands at the bottom of the screen, wanders while chats work, and shows a
+speech bubble (title + reason, coloured by mood) when a chat needs you, breaks or finishes. The
+site recreates it.
+
+### Companion (desktop only, ≥ 700px wide; landing page only)
+
+- **Character:** one of Blobby, Pixel or Bolt, picked at random per visit (`sessionStorage`).
+  It is fixed at the bottom-right.
+- **Idle:** blinks. **Working:** wanders left and right along the bottom (sine walk, reach ≤ 150px,
+  as `BuddyPet.step()`), faces its direction of travel, legs cycle. **Hover:** eyes follow the
+  cursor. **Tab hidden:** sleeping mood.
+- **Notifications:** every 12–20 s (random), one bubble in the app's format, picked at random
+  without immediate repeats. Each one is a real event type and links to the section that explains it:
+
+  | Mood | Title · reason | Scrolls to |
+  |---|---|---|
+  | needs you | `acme` · `5-hour cap in ~30 min` | forecast / limits |
+  | celebrating | `Acme is free again` · `resuming 3 chats` | auto-resume |
+  | error | `ios pairing flow` · `limit hit again, back in queue` | verification |
+  | needs you | `migrate d1 schema` · `Allow Bash: npm test?` | iPhone / prompts |
+  | error | `swap at 6 GB` · `Chrome is using 4.1 GB` | Mac health |
+  | celebrating | `refactor billing worker` · `Finished, verified` | verification |
+
+- A bubble shows for 6 s, then the buddy goes back to working.
+- Bubbles pause while pricing or the FAQ is on screen, and while the companion is seated.
+- **Click the buddy:** shows the next notification now.
+- **Click a bubble:** smooth-scrolls to its section; the buddy celebrates.
+- **Drag:** horizontal only, along the bottom; where it is dropped becomes its home for the visit.
+- **`×` on hover:** hides the companion for the visit. Its seat then shows it seated as normal.
+- **Reduced motion:** no wandering or walking; bubbles only on click; seat changes are crossfades.
+- **Accessibility:**
+  - the companion is a `button` with an `aria-label`
+  - bubbles go in an `aria-live="polite"` region
+  - everything is reachable by keyboard; Esc dismisses the bubble
+
+### Buddy section (landing page)
+
+- Three seats side by side, each with the character's name, a one-line personality and a soft
+  spotlight under it.
+- **The companion's seat starts empty:** a dashed silhouette of that character, with the caption
+  "Blobby is out on your screen ↘" (the name follows the chosen character).
+- **Arrive:** when the section is ≥ 50% in view, the companion walks from its home along the
+  bottom edge to the seat (FLIP from fixed position to the seat's rect, with a walking bob and
+  facing flip), hops in, squashes as it sits, the silhouette fades, and it waves with a "Home!" bubble.
+  It is then moved into the seat element, so it scrolls with the page.
+- **Leave:** when the section drops below 15% in view, it hops off, goes back to a fixed position
+  and walks back to its home. Every re-entry repeats the arrival.
+- **Fast jumps:** if the walk would take longer than the visitor's scroll (nav anchor, very fast
+  scroll), it skips the walk and crossfades into or out of the seat.
+- **Mood buttons** under the seats (sleeping, working, needs you, celebrating, error) set the
+  mood on all three seated characters at once, with the app's mood props (zzz, `!`, confetti, ✕).
+
+### Phones (< 700px)
+
+- No companion. The Buddy section shows all three seated, with the mood buttons.
+
+### Build
+
+- New `website/assets/companion.js`; no libraries, only CSS transforms and `requestAnimationFrame`.
+- Extend `website/assets/buddy.js`: a facing direction (mirror), a walk-legs cycle, and sit and wave
+  poses. Keep the public API (`Buddy.mount`, `Buddy.setMood`) backward compatible.
+- Only `index.html` loads `companion.js`.
+
 ## Out of scope
 
 - Waitlist or email capture for future agents (needs a backend).
@@ -72,3 +138,10 @@ Behaviour to keep as it is:
 3. Account names only from the example set (personal/Personal, acme/Acme, labs/Labs, Side project).
 4. `billing.js` targets still exist (`grep` the IDs it queries).
 5. Every link in the nav and footer resolves to an existing file.
+6. Buddy, checked in a real browser (Claude in Chrome or manual):
+   - the companion appears, wanders, and shows a bubble within 20 s
+   - clicking a bubble scrolls to the right section
+   - scrolling into the Buddy section walks it into the empty seat; scrolling out walks it back to its corner
+   - drag and `×` work
+   - reduced motion and < 700px behave as specified
+   - no console errors
