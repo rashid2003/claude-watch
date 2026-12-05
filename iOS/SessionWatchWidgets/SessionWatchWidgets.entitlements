@@ -5,6 +5,7 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)dev.lajward.SessionWatch.shared</string>
+		<string>$(AppIdentifierPrefix)dev.lajward.SessionWatch</string>
 	</array>
 </dict>
 </plist>

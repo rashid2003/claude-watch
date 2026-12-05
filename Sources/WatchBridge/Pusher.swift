@@ -46,28 +46,82 @@ public struct PushNote: Sendable {
     public var threadId: String?
     public var collapseId: String?
     public var userInfo: [String: String]
+    /// Lets the phone's notification service rework it before it shows (option buttons for a question).
+    public var mutableContent: Bool
 
     public init(category: String, title: String, body: String, threadId: String? = nil, collapseId: String? = nil,
-                userInfo: [String: String] = [:]) {
+                userInfo: [String: String] = [:], mutableContent: Bool = false) {
         self.category = category; self.title = String(title.prefix(120)); self.body = String(body.prefix(240))
         self.threadId = threadId; self.collapseId = collapseId.map { String($0.prefix(64)) }; self.userInfo = userInfo
+        self.mutableContent = mutableContent
     }
 
-    /// A pending prompt. Carries `chatId` and `promptId` so the phone can answer from the notification.
+    /// A pending prompt. Carries `chatId` and `promptId` so the phone can answer from the notification; a
+    /// single-choice question also carries its text (`question`) and options (`option0`…`option3`), from which
+    /// the phone's notification service makes one button per option. One collapse id per chat, so a chat's
+    /// next prompt replaces its last one on the Lock Screen.
     public static func prompt(_ p: PendingPrompt, account: String) -> PushNote {
-        PushNote(category: PushCategory.of(p), title: account + " · " + p.chatTitle,
-                 body: p.kind == .question ? p.summary
-                     : "\(p.toolName): \(p.summary)" + (p.viewOnly == true ? " · answer in the terminal" : ""),
-                 threadId: p.chatId, collapseId: "prompt-" + p.chatId,
-                 userInfo: ["chatId": p.chatId, "promptId": p.id, "profileId": p.profileId])
+        let category = PushCategory.of(p)
+        let body: String
+        if p.kind == .permission {
+            body = "\(p.toolName): \(p.summary)" + (p.viewOnly == true ? " · answer in the terminal" : "")
+        } else if p.isPlan {
+            body = p.isAnswerable ? "Plan ready. Approve it or keep planning." : "Plan ready. Review it on the Mac."
+        } else {
+            body = p.summary
+        }
+        var info = ["chatId": p.chatId, "promptId": p.id, "profileId": p.profileId]
+        if category == PushCategory.choice, let c = p.singleChoice {
+            info["question"] = c.question
+            for (i, label) in c.options.enumerated() { info["option\(i)"] = label }
+        }
+        return PushNote(category: category, title: account + " · " + p.chatTitle, body: body,
+                        threadId: p.chatId, collapseId: Self.promptCollapseId(chat: p.chatId), userInfo: info,
+                        mutableContent: category == PushCategory.choice)
     }
+
+    public static func promptCollapseId(chat: String) -> String { "prompt-" + chat }
 
     func payload() -> Data {
         var aps: [String: Any] = ["alert": ["title": title, "body": body], "sound": "default", "category": category]
         if let threadId { aps["thread-id"] = threadId }
+        if mutableContent { aps["mutable-content"] = 1 }
         var obj: [String: Any] = ["aps": aps]
         for (k, v) in userInfo { obj[k] = v }
         return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// A silent push telling the phone these prompts were answered (or went away), so it removes their
+    /// notifications: `{"aps":{"content-available":1},"clearPrompts":"id1,id2"}`.
+    static func clearPayload(_ promptIds: [String]) -> Data {
+        let obj: [String: Any] = ["aps": ["content-available": 1], "clearPrompts": promptIds.joined(separator: ",")]
+        return (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data()
+    }
+}
+
+/// Which prompts to push and which pushed ones to clear, from one snapshot to the next.
+///
+/// A prompt is pushed once, the first time it is seen, even if it drops out of a snapshot and comes back; ids are
+/// remembered for a day. A prompt that was pending and no longer is gets cleared from the phone.
+public struct PromptPushLedger: Sendable {
+    public static let memory: TimeInterval = 24 * 3600
+
+    private var seen: [String: Date] = [:]
+    private var pending: Set<String> = []
+
+    public init() {}
+
+    public mutating func update(_ prompts: [PendingPrompt], now: Date = Date()) -> (push: [PendingPrompt], cleared: [String]) {
+        seen = seen.filter { now.timeIntervalSince($0.value) < Self.memory }
+        var push: [PendingPrompt] = []
+        for p in prompts where seen[p.id] == nil {
+            seen[p.id] = now
+            push.append(p)
+        }
+        let ids = Set(prompts.map(\.id))
+        let cleared = pending.subtracting(ids).sorted()
+        pending = ids
+        return (push, cleared)
     }
 }
 
@@ -121,6 +175,31 @@ public final class Pusher: @unchecked Sendable {
         r.setValue("10", forHTTPHeaderField: "apns-priority")
         if let c = note.collapseId { r.setValue(c, forHTTPHeaderField: "apns-collapse-id") }
         r.httpBody = note.payload()
+        deliver(r, device: device)
+    }
+
+    /// Removes these prompts' notifications from the phone (a background push: best effort, iOS may hold it back).
+    public func sendClear(promptIds: [String], to device: Device) {
+        guard !promptIds.isEmpty, let r = clearRequest(promptIds, token: device.apnsToken ?? "",
+                                                       environment: device.apnsEnvironment) else { return }
+        deliver(r, device: device)
+    }
+
+    func clearRequest(_ promptIds: [String], token: String, environment: String?) -> URLRequest? {
+        guard let key, !token.isEmpty else { return nil }
+        let host = environment == "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
+        guard let url = URL(string: "https://\(host)/3/device/\(token)"), let jwt = try? jwt() else { return nil }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("bearer \(jwt)", forHTTPHeaderField: "authorization")
+        r.setValue(key.topic, forHTTPHeaderField: "apns-topic")
+        r.setValue("background", forHTTPHeaderField: "apns-push-type")
+        r.setValue("5", forHTTPHeaderField: "apns-priority")
+        r.httpBody = PushNote.clearPayload(promptIds)
+        return r
+    }
+
+    private func deliver(_ r: URLRequest, device: Device) {
         session.dataTask(with: r) { [weak self] data, resp, err in
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if status == 200 { self?.lastError = nil; return }

@@ -1,6 +1,7 @@
 import Foundation
 
-/// What the Live Activity and the widgets show: each account's 5-hour and weekly use, plus what needs you.
+/// What the Live Activity and the widgets show: each account's 5-hour and weekly use, plus what needs you
+/// (`asks`, answerable from the Lock Screen).
 /// It is also the Live Activity's `content-state`, sent by the Mac over APNs, so it stays small (APNs caps a
 /// Live Activity payload at 4 KB) and uses plain numbers for times (seconds since 1970) so the iPhone decodes
 /// the pushed JSON the same way it decodes its own.
@@ -46,6 +47,9 @@ public struct LiveLimits: Codable, Hashable, Sendable {
     /// That push also sets `connected` to false and a stale date of now, so widget builds that don't know this
     /// field still show the Mac as offline at once. A string, not an enum, so a reason added later still decodes.
     public var offline: String?
+    /// The chats waiting on you, at most `LiveAsk.maxCount`, with what the Lock Screen needs to answer them.
+    /// Nil when none (and from older Macs).
+    public var asks: [LiveAsk]?
 
     public enum Offline {
         public static let sleep = "sleep"
@@ -56,9 +60,9 @@ public struct LiveLimits: Codable, Hashable, Sendable {
     public static let staleAfter: TimeInterval = 12 * 60
 
     public init(accounts: [Account], hidden: Int = 0, prompts: Int = 0, working: Int = 0, updated: Double,
-                connected: Bool? = nil, offline: String? = nil) {
+                connected: Bool? = nil, offline: String? = nil, asks: [LiveAsk]? = nil) {
         self.accounts = accounts; self.hidden = hidden; self.prompts = prompts; self.working = working; self.updated = updated
-        self.connected = connected; self.offline = offline
+        self.connected = connected; self.offline = offline; self.asks = asks
     }
 
     public var updatedDate: Date { Date(timeIntervalSince1970: updated) }
@@ -106,8 +110,11 @@ public struct LiveLimits: Codable, Hashable, Sendable {
             let keep = Set(rows.sorted { rank($0) > rank($1) }.prefix(Self.maxAccounts).map(\.id))
             kept = rows.filter { keep.contains($0.id) }
         }
+        let asks = LiveAsk.list(snap)
         self.init(accounts: kept, hidden: rows.count - kept.count, prompts: snap.prompts.count,
-                  working: snap.sessions.filter(working).count, updated: snap.at.timeIntervalSince1970.rounded())
+                  working: snap.sessions.filter(working).count, updated: snap.at.timeIntervalSince1970.rounded(),
+                  asks: asks.isEmpty ? nil : asks)
+        self = fitted()
     }
 
     /// "rashid@lajward.dev (Hamagan)" → ("lajward.dev", "Hamagan"): the user part is the same on every account.

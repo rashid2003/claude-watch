@@ -40,7 +40,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// Transcripts read from their end, so opening a chat on the phone reads only its newest lines and reopening only what is new.
     private let transcripts: TranscriptCache
     private var lastActivity: [String: SessionStatus.Activity] = [:]
-    private var knownPrompts = Set<String>()
+    /// Which prompts were pushed already (one push per prompt) and which went away (their pushes get cleared).
+    private var promptPushes = PromptPushLedger()
     private var firstSnapshot = true
     private var sleepAssertion: IOPMAssertionID = 0
     private let work = DispatchQueue(label: "claude-watch.remote-actions")
@@ -851,11 +852,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     private func notifyTransitions(_ s: Snapshot) {
         var newPrompts: [PendingPrompt] = []
+        var gonePrompts: [String] = []
         var changes: [(SessionStatus, SessionStatus.Activity?)] = []
         lock.withLock {
-            let ids = Set(s.prompts.map(\.id))
-            newPrompts = s.prompts.filter { !knownPrompts.contains($0.id) }
-            knownPrompts = ids
+            (newPrompts, gonePrompts) = promptPushes.update(s.prompts)
             for sess in s.accounts.flatMap(\.sessions) {
                 let before = lastActivity[sess.id]
                 lastActivity[sess.id] = sess.activity
@@ -867,6 +867,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
         for p in newPrompts {
             push(.prompt(p, account: accountName(s, p.profileId)), .prompt)
+        }
+        // Answered here, on the Mac or on another phone: take its notification off the Lock Screen.
+        if !gonePrompts.isEmpty, pusher.isConfigured {
+            for d in server.devices.all where d.wants(.prompt) { pusher.sendClear(promptIds: gonePrompts, to: d) }
         }
         let recent = lock.withLock { touched }
         for (sess, before) in changes where recent[sess.id] != nil {

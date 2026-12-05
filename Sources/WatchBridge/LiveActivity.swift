@@ -152,9 +152,9 @@ public final class LiveActivityDriver: @unchecked Sendable {
         lock.withLock { sent[deviceId] = nil }
     }
 
-    /// A state change, a prompt appearing or going, an account joining or leaving, or a window crossing 90% or resetting.
+    /// A state change, a prompt appearing, going or changing, an account joining or leaving, or a window crossing 90% or resetting.
     static func isImportant(from a: LiveLimits, to b: LiveLimits) -> Bool {
-        guard a.prompts == b.prompts, a.accounts.map(\.id) == b.accounts.map(\.id) else { return true }
+        guard a.prompts == b.prompts, a.asks == b.asks, a.accounts.map(\.id) == b.accounts.map(\.id) else { return true }
         for (x, y) in zip(a.accounts, b.accounts) {
             if x.state != y.state || x.limitedUntil != y.limitedUntil { return true }
             for (p, q) in [(x.five, y.five), (x.week, y.week)] {

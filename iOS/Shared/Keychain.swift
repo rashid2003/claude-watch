@@ -25,6 +25,8 @@ enum ConnectVia: String, Codable, CaseIterable, Sendable {
 
 /// The pairing record, stored as JSON in one generic-password item. Readable after the first unlock
 /// so notification actions work while the phone is locked; never synced or backed up to other devices.
+/// The item lives in the app's own access group (`<team>.dev.lajward.SessionWatch`); the widget extension lists
+/// that group in its entitlements too, so Lock Screen buttons answer prompts with the same pairing.
 enum Keychain {
     private static let service = "dev.lajward.SessionWatch"
     private static let account = "pairing"
