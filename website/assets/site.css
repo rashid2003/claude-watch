@@ -391,8 +391,8 @@ footer{border-top:1px solid var(--line);padding:40px 0 60px;font-size:13.5px;col
 .moods button[aria-pressed="true"]{background:#fff;color:#111;border-color:#fff}
 
 /* ---------- Buddy companion (fixed, desktop only) ---------- */
-.cmp{position:fixed;left:0;bottom:14px;z-index:60;width:96px;opacity:0;pointer-events:none;transition:opacity .2s;will-change:transform}
-.cmp.on{opacity:1;pointer-events:auto}
+.cmp{position:fixed;left:0;bottom:14px;z-index:60;width:96px;opacity:0;pointer-events:none;visibility:hidden;transition:opacity .2s,visibility 0s .2s;will-change:transform}
+.cmp.on{opacity:1;pointer-events:auto;visibility:visible;transition:opacity .2s,visibility 0s}
 .cmp.fade{opacity:0}
 .cmp .cmp-pet{width:96px;height:96px}
 .cmp-pet{display:block;padding:0;border:0;background:none;cursor:grab;transform-origin:50% 100%;touch-action:none;border-radius:20px}

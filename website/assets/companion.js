@@ -83,6 +83,12 @@
     pet.style.transform = scale && scale !== 1 ? "scale(" + scale.toFixed(3) + ")" : "";
   }
   function setMood(m) { st.mood = m; B.setMood(petHost, m); }
+  /* Moving a focused element drops its focus to <body>: give it back, so a keyboard visitor keeps their place. */
+  function moveTo(parent) {
+    var had = document.activeElement === pet;
+    if (pet.parentNode !== parent) parent.insertBefore(pet, parent === layer ? closeBtn : null);
+    if (had) pet.focus({ preventScroll: true });
+  }
   function face(left) { st.facingLeft = left; B.setFacing(petHost, left); }
 
   /* ---------- notifications ---------- */
@@ -120,6 +126,7 @@
 
   function hideNote() {
     clearTimeout(st.bubbleTimer);
+    if (bubble.contains(document.activeElement)) pet.focus({ preventScroll: true });
     bubble.classList.remove("show");
     if (st.mode === "out") setMood(document.hidden ? "sleeping" : "busy");
   }
@@ -186,7 +193,7 @@
     st.drag = null;
   }
   pet.addEventListener("pointerup", endDrag);
-  pet.addEventListener("pointercancel", endDrag);
+  pet.addEventListener("pointercancel", function () { endDrag(); st.suppressClick = false; });   // no click follows a cancel
 
   /* ---------- eyes follow the cursor ---------- */
   window.addEventListener("pointermove", function (e) {
@@ -226,7 +233,7 @@
     st.drag = null;
     layer.classList.remove("on");
     pet.style.transform = "";
-    mySeat.host.appendChild(pet);
+    moveTo(mySeat.host);
     mySeat.el.classList.remove("is-away");
     face(false);
     B.setPose(petHost, null);
@@ -333,10 +340,10 @@
 
   function seatOut() {
     st.mode = "out";
-    if (pet.parentNode !== layer) layer.insertBefore(pet, closeBtn);
+    layer.classList.add("on");             // before the move: a hidden layer can't take the focus back
+    moveTo(layer);
     mySeat.el.classList.add("is-away");
     mySeat.el.classList.remove("say");
-    layer.classList.add("on");
     st.homeX = C.clamp(st.homeX, minX(), maxX());
     st.offset = 0; st.phase = 0;
     place(st.homeX);
@@ -388,9 +395,9 @@
     if (quick() || reduced.matches || offscreen) { crossfade(seatOut); return; }
     st.mode = "walking";
     var w = petSize(), sx = r.left + r.width / 2 - w / 2, sy = r.bottom - (vh() - BOTTOM), ss = r.width / w;
-    layer.insertBefore(pet, closeBtn);
     place(sx, sy, ss);
     showLayerNow();
+    moveTo(layer);
     mySeat.el.classList.add("is-away");
     mySeat.el.classList.remove("say");
     B.setPose(petHost, null);
