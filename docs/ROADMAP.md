@@ -15,7 +15,7 @@ Last updated: 2026-12-05.
 
 | | Item | Notes |
 |---|---|---|
-| ✅ | Relay at `relay.swatch.lajward.dev` (was `relay.sessionwatch.lajward.co`, still served) | Cloudflare Worker + Durable Object, end-to-end encrypted, key pinned in the pairing QR |
+| ✅ | Relay at `relay.swatch.lajward.dev` (`relay.sessionwatch.lajward.co` retired 2026-12-05) | Cloudflare Worker + Durable Object, end-to-end encrypted, key pinned in the pairing QR |
 | ✅ | Relay by default, Tailscale opt-in | PR rashid2003/claude-watch#1. Connect via: relay (default) · auto · direct |
 | ✅ | Phones paired before the relay pick up its details | `/v1/status` carries `relay` |
 | ✅ | Queue replies while Claude works | Mac `ReplyQueue`. A chat's queued replies are sent together when the turn ends. ✕ removes one. Installed Mac 0.4.0 |

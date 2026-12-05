@@ -24,6 +24,11 @@ ordered by what unblocks the most.
 
 ## Batch 2 — what blocks daily use
 
+0. **Bug: the Mac doesn't reconnect to the relay after a relay deploy.** Seen 2026-12-05: after
+   `wrangler deploy` the Mac had no socket for 100 s+ and only came back on an app restart
+   (`Sources/WatchBridge/Relay.swift` receive loop / backoff around line 145). Fix before the next
+   relay deploy, and add a watchdog: no pong for N s → reconnect.
+
 1. **Usage "no data" for 5h and 7d on every account** — bug, investigate first.
 2. **Accounts sorted by activity everywhere** (home widgets, lists, pickers); not-running and
    months-idle accounts always last.
