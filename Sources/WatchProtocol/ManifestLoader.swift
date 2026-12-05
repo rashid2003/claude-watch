@@ -119,6 +119,7 @@ public final class UpdateCenter {
     @ObservationIgnored private let seenStore: SeenIdsStore
     @ObservationIgnored private var seen: Set<String>
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var refreshing = false
     @ObservationIgnored private let clock: @Sendable () -> Date
 
     public init(platform: AppPlatform, currentVersion: String?, currentBuild: String? = nil,
@@ -159,7 +160,9 @@ public final class UpdateCenter {
     public func stop() { loop?.cancel(); loop = nil }
 
     public func refresh() async {
-        guard let loader else { return }
+        guard let loader, !refreshing else { return }   // launch and "came to the foreground" can overlap
+        refreshing = true
+        defer { refreshing = false }
         let m = await loader.refresh()
         if let m { manifest = m }
         lastChecked = clock()
