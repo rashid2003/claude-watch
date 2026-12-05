@@ -79,17 +79,21 @@ chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
 
 ## Design
 
-Matches the app (iOS `Theme.swift`): monospace everything (JetBrains Mono standing in for SF Mono),
-dark `#121212`, clay `#D97757`, status green/yellow/red, lowercase chrome, Claude CLI glyphs
-(`· ✢ ✳ ✶ ✻ ✽`). The buddy in `assets/buddy.js` is rebuilt in SVG from
-`Sources/WatchProtocol/BuddyArt.swift` — Blobby, Pixel and Bolt, five moods.
+Product-page look (spec: `docs/superpowers/specs/2026-12-05-landing-design-b.md`, mockup next to it):
+dark plum/graphite with clay glows, SF Pro / system sans for text and the system monospace font
+for code, white pill buttons, clay `#D97757` accent. No web fonts or CDNs: nothing is loaded from
+another host except the billing API.
 
-Two deliberate accessibility changes to the original palette, both in `assets/site.css`:
+The copy is agent-first: Claude Code and the Claude desktop app are supported today; Codex, Gemini CLI and
+Cursor appear only as "coming soon" (hero agent row) and "on the roadmap" (FAQ). `scripts/site-check.sh`
+enforces that.
 
-- `--dim` went 0.58 → 0.66 and `--faint` 0.32 → 0.50 alpha. At 0.32, small text was 2.6:1 on
-  `#121212` and failed AA badly.
-- Labels on clay (`.btn-primary`, `.tab.on`, `.price-card .flag`) are near-black `#140f0c`, not
-  white. White on `#d97757` is 3.1:1; near-black is 6:1 and keeps the brand colour exact.
+**Buddy** (`assets/buddy.js`) is rebuilt in SVG from `Sources/WatchProtocol/BuddyArt.swift`: Blobby, Pixel and
+Bolt, five moods, plus walk/sit/wave poses. On the landing page `assets/companion.js` (logic in
+`assets/companion-core.js`, tests in `Tests/website/`) puts one of them, chosen at random per visit, at the
+bottom of the screen:
+- it wanders and shows the app's notifications, each linking to its feature
+- it walks into its empty seat when the Buddy section scrolls in, and back out when it leaves
+- phones (< 700px) get no companion
 
-Every page is checked at 320 px. Wide tables live in `.table-scroll` and scroll sideways on their
-own; the nav links scroll horizontally below 720 px instead of disappearing.
+Check everything with `scripts/site-check.sh` (needs Node 22 and Google Chrome).
