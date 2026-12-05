@@ -366,6 +366,7 @@ footer{border-top:1px solid var(--line);padding:40px 0 60px;font-size:13.5px;col
 .agent.soon{color:var(--dim);border-style:dashed}
 
 /* ---------- Buddy seats ---------- */
+#buddy{z-index:2}   /* above #pricing (z-index 1, later in the page): .moods sits 28px low until revealed */
 .seats{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:64px}
 .seat{margin:0;text-align:center}
 .seat-spot{position:relative;width:150px;height:150px;margin:0 auto}
