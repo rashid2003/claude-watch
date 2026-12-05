@@ -426,7 +426,8 @@
   }
   window.addEventListener("scroll", function () {
     var now = performance.now();
-    st.velocity = Math.abs(window.scrollY - lastY) / Math.max(1, now - lastT);
+    /* Cap the interval: after an idle spell one big instant jump (scrollbar, find-in-page) is still fast. */
+    st.velocity = Math.abs(window.scrollY - lastY) / Math.min(100, Math.max(1, now - lastT));
     lastY = window.scrollY; lastT = now;
     if (st.jumped) { clearTimeout(jumpTimer); jumpTimer = setTimeout(function () { st.jumped = false; }, 250); }
   }, { passive: true });
