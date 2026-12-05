@@ -121,6 +121,31 @@ final class PusherTests: XCTestCase {
         let n = PushNote.prompt(q, account: String(repeating: "پ", count: 100))
         XCTAssertEqual(n.category, PushCategory.choice)
         XCTAssertLessThan(n.payload().count, 4096)
+        XCTAssertLessThan(PushNote.prompt(q, account: String(repeating: "پ", count: 100), live: ("ep", 1)).payload().count, 4096,
+                          "with the live keys too")
+    }
+
+    /// Protocol 5: the prompt rides along (as the phone reads it) with the live epoch and seq; a long detail is cut to fit.
+    func testPromptNoteCarriesTheLivePrompt() throws {
+        var p = prompt("Bash", always: false)
+        p.detail = String(repeating: "x", count: 300)
+        let n = PushNote.prompt(p, account: "Work", live: ("ep-1", 42))
+        let obj = try JSONSerialization.jsonObject(with: n.payload(extra: [PushKey.device: "dev-1", PushKey.mac: "mac-1"])) as! [String: Any]
+        XCTAssertEqual(obj["liveEpoch"] as? String, "ep-1")
+        XCTAssertEqual(obj["liveSeq"] as? String, "42")
+        let json = try XCTUnwrap(obj["livePrompt"] as? String)
+        let back = try WireCoder.decoder.decode(PendingPrompt.self, from: Data(json.utf8))
+        XCTAssertEqual(back.id, "p1")
+        XCTAssertEqual(back.detail, p.detail, "short detail kept whole")
+        XCTAssertNil(PushNote.prompt(p, account: "Work").userInfo["livePrompt"], "none without a live mark")
+
+        p.detail = String(repeating: "پ", count: 4000)   // 8 KB
+        let big = PushNote.prompt(p, account: "Work", live: ("ep-1", 43))
+        let bigPayload = big.payload(extra: [PushKey.device: String(repeating: "d", count: 36), PushKey.mac: String(repeating: "m", count: 36)])
+        XCTAssertLessThanOrEqual(bigPayload.count, 4096)
+        let cut = try WireCoder.decoder.decode(PendingPrompt.self, from: Data(try XCTUnwrap(big.userInfo["livePrompt"]).utf8))
+        XCTAssertTrue(cut.detail?.hasSuffix("…") == true)
+        XCTAssertGreaterThan(cut.detail?.count ?? 0, 100, "cut, not dropped")
     }
 
     func testClearPayloadIsSilent() throws {

@@ -139,7 +139,8 @@ extension ServerTests {
         _ = st.apply(try await phone.next().0)
 
         let cid = LiveID.make()
-        let cmd = try LiveCommand(cid: cid, path: "/v1/chats/local_1/stop", body: PlainCommand(requestId: cid))
+        // `p` is percent-encoded as REST paths are (the phone builds both the same way).
+        let cmd = try LiveCommand(cid: cid, path: "/v1/chats/local%5F1/stop", body: PlainCommand(requestId: cid))
         try await phone.send(.cmd(cmd))
         let f1 = try await phone.next(where: { $0.ack != nil })
         let ack = try XCTUnwrap(f1.ack)

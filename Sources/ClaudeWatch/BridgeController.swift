@@ -1017,8 +1017,12 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         if lock.withLock({ let f = firstSnapshot; firstSnapshot = false; return f }) { return }
 
-        for p in newPrompts {
-            push(.prompt(p, account: accountName(s, p.profileId)), .prompt)
+        if !newPrompts.isEmpty, pusher.isConfigured {
+            // Each push carries the prompt and the live seq that added it (wire protocol 5).
+            let notes = newPrompts.map { ($0, accountName(s, $0.profileId)) }
+            server.liveMark { [weak self] epoch, seq in
+                for (p, account) in notes { self?.push(.prompt(p, account: account, live: (epoch, seq)), .prompt) }
+            }
         }
         // Answered here, on the Mac or on another phone: take its notification off the Lock Screen.
         if !gonePrompts.isEmpty, pusher.isConfigured {

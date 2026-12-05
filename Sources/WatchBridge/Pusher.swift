@@ -39,6 +39,13 @@ public struct APNsKey: Codable, Sendable, Equatable {
     public func signingKey() throws -> P256.Signing.PrivateKey { try P256.Signing.PrivateKey(pemRepresentation: pem) }
 }
 
+/// `userInfo` keys of a prompt push from a Mac on wire protocol 5 (all strings).
+public enum PushLiveKey {
+    public static let prompt = "livePrompt"
+    public static let epoch = "liveEpoch"
+    public static let seq = "liveSeq"
+}
+
 public struct PushNote: Sendable {
     public var category: String       // a PushCategory
     public var title: String
@@ -60,7 +67,11 @@ public struct PushNote: Sendable {
     /// single-choice question also carries its text (`question`) and options (`option0`…`option3`), from which
     /// the phone's notification service makes one button per option. One collapse id per chat, so a chat's
     /// next prompt replaces its last one on the Lock Screen.
-    public static func prompt(_ p: PendingPrompt, account: String) -> PushNote {
+    ///
+    /// `live` (wire protocol 5): the hub's epoch and the seq of the change that added the prompt. The note then
+    /// also carries the prompt itself (`livePrompt`, its JSON, `detail` cut so the payload fits APNs' 4 KB),
+    /// `liveEpoch` and `liveSeq`, so the phone shows it before its socket is back and drops it once caught up.
+    public static func prompt(_ p: PendingPrompt, account: String, live: (epoch: String, seq: UInt64)? = nil) -> PushNote {
         let category = PushCategory.of(p)
         let body: String
         if p.kind == .permission {
@@ -75,9 +86,40 @@ public struct PushNote: Sendable {
             info["question"] = c.question
             for (i, label) in c.options.enumerated() { info["option\(i)"] = label }
         }
-        return PushNote(category: category, title: account + " · " + p.chatTitle, body: body,
-                        threadId: p.chatId, collapseId: Self.promptCollapseId(chat: p.chatId), userInfo: info,
-                        mutableContent: category == PushCategory.choice)
+        var note = PushNote(category: category, title: account + " · " + p.chatTitle, body: body,
+                            threadId: p.chatId, collapseId: Self.promptCollapseId(chat: p.chatId), userInfo: info,
+                            mutableContent: category == PushCategory.choice)
+        if let live {
+            note.userInfo[PushLiveKey.epoch] = live.epoch
+            note.userInfo[PushLiveKey.seq] = String(live.seq)
+            if let json = note.fittingPromptJSON(p) { note.userInfo[PushLiveKey.prompt] = json }
+        }
+        return note
+    }
+
+    /// APNs refuses alert payloads over 4096 bytes; room is kept for the device and Mac ids added at send time.
+    static let payloadLimit = 4096
+    static let sendTimeRoom = 160
+
+    /// The prompt's JSON, its `detail` shortened (then dropped) until the whole payload fits; nil if even that doesn't.
+    func fittingPromptJSON(_ p: PendingPrompt) -> String? {
+        let budget = Self.payloadLimit - Self.sendTimeRoom
+        func fits(_ q: PendingPrompt) -> String? {
+            guard let d = try? WireCoder.encoder.encode(q) else { return nil }
+            let json = String(decoding: d, as: UTF8.self)
+            var n = self
+            n.userInfo[PushLiveKey.prompt] = json
+            return n.payload().count <= budget ? json : nil
+        }
+        if let j = fits(p) { return j }
+        var q = p
+        var keep = (p.detail ?? "").count
+        while keep > 0 {
+            keep = keep * 2 / 3
+            q.detail = keep > 0 ? String(p.detail!.prefix(keep)) + "…" : nil
+            if let j = fits(q) { return j }
+        }
+        return nil
     }
 
     public static func promptCollapseId(chat: String) -> String { "prompt-" + chat }

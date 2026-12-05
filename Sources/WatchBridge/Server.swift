@@ -284,6 +284,15 @@ public final class BridgeServer: @unchecked Sendable {
         }
     }
 
+    /// The live epoch and seq at which everything published so far is out (pending changes are flushed first, so a
+    /// prompt just published is at or before this seq). Calls back on the server's queue.
+    public func liveMark(_ done: @escaping @Sendable (_ epoch: String, _ seq: UInt64) -> Void) {
+        queue.async { [self] in
+            hub.flush()
+            done(hub.epoch, hub.head)
+        }
+    }
+
     /// Sends the newest resource reading (newest history point only) to phones watching it.
     public func publish(system h: SystemHealth) {
         queue.async { [self] in
@@ -596,14 +605,20 @@ public final class BridgeServer: @unchecked Sendable {
     private func runCommand(_ conn: Conn, _ c: LiveCommand) {
         func ack(_ a: LiveAck) { sendLive(.ack(a), to: conn) }
         guard let device = conn.device else { return ack(LiveAck(cid: c.cid, st: .failed, reason: "Not paired")) }
-        var parts = c.p.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        // `p` is the percent-encoded path REST uses (a query, if any, read the same way as an HTTP request's).
+        var path = c.p, query: [String: String] = [:]
+        if let q = path.firstIndex(of: "?") {
+            for item in URLComponents(string: "x:/?" + path[path.index(after: q)...])?.queryItems ?? [] { query[item.name] = item.value ?? "" }
+            path = String(path[..<q])
+        }
+        var parts = path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
         if parts.first == "v1" { parts.removeFirst() }
         var body = (try? c.bodyData()) ?? Data("{}".utf8)
         if var obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
             obj["requestId"] = c.cid
             if let d = try? JSONSerialization.data(withJSONObject: obj) { body = d }
         }
-        let req = HTTPRequest(method: c.m.uppercased(), path: "/v1/" + parts.joined(separator: "/"), query: [:],
+        let req = HTTPRequest(method: c.m.uppercased(), path: path, query: query,
                               headers: [:], body: body)
         var acked = false
         beforeRun = { job in acked = true; ack(LiveAck(job)) }
