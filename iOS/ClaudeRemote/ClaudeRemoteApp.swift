@@ -12,6 +12,7 @@ struct ClaudeRemoteApp: App {
                 .environment(delegate.store)
                 .environment(delegate.lock)
                 .tint(Theme.clay)
+                .appUpdates()   // over-the-air manifest: blocking update cover, fetch schedule (AppUpdates.swift)
                 // `sessionwatch://chat/<id>`: the Live Activity's Open for prompts it can't answer itself.
                 .onOpenURL { url in
                     if let link = DeepLink(url: url) { delegate.store.deepLink = link }
