@@ -29,7 +29,7 @@ enum AppLink {
 /// the Keychain, then takes the prompt off the activity until the Mac's next update.
 struct AnswerPromptIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Answer a prompt"
-    static let description = IntentDescription("Answers a Claude prompt waiting on your Mac.")
+    static let description = IntentDescription("Answers a Claude prompt from the Lock Screen.")
     static let isDiscoverable = false
     /// Like the notifications' Allow: a locked phone asks for Face ID / the passcode first, so nobody approves a
     /// command from someone else's Lock Screen.
