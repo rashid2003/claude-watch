@@ -50,6 +50,8 @@ public enum Paths {
     public static var replyQueue: URL { support.appendingPathComponent("reply-queue.json") }
     /// Unsent composer text per chat (phone and desktop), 0600.
     public static var drafts: URL { support.appendingPathComponent("drafts.json") }
+    /// "Continue at reset" requests from the phone or the Mac, 0600.
+    public static var continueSchedule: URL { support.appendingPathComponent("continue-schedule.json") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
     /// Retry requests for the engine owner, one per line (see `RetryRequest`).

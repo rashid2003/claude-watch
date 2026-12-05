@@ -232,18 +232,20 @@ public struct Snapshot: Codable, Sendable {
     public var drafts: [String: ChatDraft] = [:]
     /// Accounts the user hid: left out of `accounts`, `profiles`, `locations`, `prompts` and `queue`.
     public var hiddenAccounts: [HiddenAccount] = []
+    /// "Continue at reset" the Mac will send by itself, one per chat (bridge only; empty from older Macs).
+    public var scheduled: [ScheduledContinue] = []
 
     public init(at: Date, accounts: [AccountStatus], queue: [RetryItem], engineOwner: Bool, scanning: Bool,
                 moves: [PendingMove] = [], locations: [ChatLocation] = [], profiles: [Profile] = [],
                 prompts: [PendingPrompt] = [], systemLevel: HealthLevel? = nil, replies: [QueuedReply] = [],
-                drafts: [String: ChatDraft] = [:], hiddenAccounts: [HiddenAccount] = []) {
+                drafts: [String: ChatDraft] = [:], hiddenAccounts: [HiddenAccount] = [], scheduled: [ScheduledContinue] = []) {
         self.at = at; self.accounts = accounts; self.queue = queue; self.engineOwner = engineOwner
         self.scanning = scanning; self.moves = moves; self.locations = locations; self.profiles = profiles
         self.prompts = prompts; self.systemLevel = systemLevel; self.replies = replies; self.drafts = drafts
-        self.hiddenAccounts = hiddenAccounts
+        self.hiddenAccounts = hiddenAccounts; self.scheduled = scheduled
     }
 
-    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts, hiddenAccounts }
+    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts, hiddenAccounts, scheduled }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -260,7 +262,11 @@ public struct Snapshot: Codable, Sendable {
         replies = try c.decodeIfPresent([QueuedReply].self, forKey: .replies) ?? []
         drafts = (try? c.decodeIfPresent([String: ChatDraft].self, forKey: .drafts)) ?? [:]
         hiddenAccounts = (try? c.decodeIfPresent([HiddenAccount].self, forKey: .hiddenAccounts)) ?? []
+        scheduled = (try? c.decodeIfPresent([ScheduledContinue].self, forKey: .scheduled)) ?? []
     }
+
+    /// The chat's pending "continue at reset", if any.
+    public func scheduled(forChat id: String) -> ScheduledContinue? { scheduled.first { $0.chatId == id } }
 
     /// Replies queued for one chat, oldest first.
     public func replies(forChat id: String) -> [QueuedReply] { replies.filter { $0.chatId == id } }

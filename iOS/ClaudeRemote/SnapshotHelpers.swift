@@ -22,9 +22,7 @@ extension SessionStatus {
     var isRateLimited: Bool { tail.last == .rateLimited }
 
     /// Failed on a usage limit — offer a one-tap Continue.
-    var canContinue: Bool {
-        activity != .working && (tail.last == .rateLimited || (activity == .failed && tail.lastRateLimit != nil))
-    }
+    var canContinue: Bool { LimitPolicy.isStoppedOnLimit(self) }
 
     var isWorking: Bool { activity == .working }
 }

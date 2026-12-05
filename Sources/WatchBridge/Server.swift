@@ -23,6 +23,13 @@ public enum BridgeCommand: Sendable {
     case cleanDisk(targets: [String])
     case setAutoAct(enabled: Bool)
     case setAccountHidden(key: String, hidden: Bool)
+    /// Copy a limited chat to another account (nil: the Mac picks) and continue it there.
+    case continueElsewhere(chatId: String, toProfileId: String?, text: String)
+    /// Send "continue" at `at`, or when the chat's limit resets (nil).
+    case scheduleContinue(chatId: String, at: Date?)
+    case cancelScheduledContinue(chatId: String)
+    /// Bring the chat up where it runs on the Mac: its terminal (a new one if none is open) or its Claude window.
+    case openOnMac(chatId: String)
 
     public var name: String {
         switch self {
@@ -45,12 +52,17 @@ public enum BridgeCommand: Sendable {
         case .cleanDisk: "clean-disk"
         case .setAutoAct: "auto-act"
         case .setAccountHidden(_, let hidden): hidden ? "hide-account" : "show-account"
+        case .continueElsewhere: "continue-elsewhere"
+        case .scheduleContinue: "schedule-continue"
+        case .cancelScheduledContinue: "schedule-cancel"
+        case .openOnMac: "open"
         }
     }
 
     public var target: String? {
         switch self {
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
+        case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c): c
         case .newChat(let p, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
@@ -511,6 +523,16 @@ public final class BridgeServer: @unchecked Sendable {
         case ("chats", 3, "prompt"):
             cmd = req.decode(PromptAnswerBody.self).map { .answer(chatId: p[1], promptId: $0.promptId, decision: $0.decision, answers: $0.answers) }
         case ("chats", 3, "stop"): cmd = .stop(chatId: p[1])
+        case ("chats", 3, "continue-elsewhere"):
+            let b = req.decode(ContinueElsewhereBody.self)
+            cmd = b.map { b in
+                let text = b.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .continueElsewhere(chatId: p[1], toProfileId: b.toProfileId,
+                                          text: text?.isEmpty == false ? text! : LimitPolicy.continueText)
+            }
+        case ("chats", 3, "schedule-continue"): cmd = req.decode(ScheduleContinueBody.self).map { .scheduleContinue(chatId: p[1], at: $0.at) }
+        case ("chats", 3, "schedule-cancel"): cmd = .cancelScheduledContinue(chatId: p[1])
+        case ("chats", 3, "open"): cmd = .openOnMac(chatId: p[1])
         case ("replies", 3, "cancel"): cmd = .cancelReply(id: p[1])
         case ("replies", 3, "send-now"): cmd = .sendNow(id: p[1])
         case ("queue", 3, "retry"): cmd = .retry(itemId: p[1])
