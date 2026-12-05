@@ -316,11 +316,21 @@ struct ChatView: View {
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
                                             removal: .scale(scale: 0.96, anchor: .bottom).combined(with: .opacity)))
             }
+            if let s = session, s.canContinue {
+                LimitCard(session: s, onContinue: { send(LimitPolicy.continueText) })
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             if session?.isWorking == true {
                 workingBar.transition(.opacity)
             }
-            composer
+            if let block = composerBlock {
+                blockedLine(block).transition(.opacity)
+            } else {
+                composer
+            }
         }
+        .animation(.snappy, value: composerBlock)
+        .animation(.snappy, value: session?.canContinue)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: prompts.map(\.id))
         .animation(.snappy, value: session?.isWorking)
         .padding(.horizontal, 12)
@@ -351,25 +361,37 @@ struct ChatView: View {
         .font(Theme.monoSmall)
     }
 
+    /// Why the composer is hidden, or nil while typing can work. Nothing is decided before the first snapshot.
+    private var composerBlock: ComposerPolicy.Block? {
+        guard store.snapshot != nil else { return nil }
+        return ComposerPolicy.block(chat: session, prompts: prompts)
+    }
+
+    /// One line in place of the composer, with a way to the Mac when the answer is there.
+    private func blockedLine(_ block: ComposerPolicy.Block) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("—").foregroundStyle(.secondary).fixedSize()
+            Text(block.reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if block == .waitingOnMac || block == .unreachable,
+               (store.bridgeStatus?.protocolVersion ?? WireProtocol.unversioned) >= WireProtocol.limitActions {
+                Button("open on mac") { Task { await store.perform(.openOnMac(chatId: chatId)) } }
+                    .buttonStyle(.clayLink)
+                    .fixedSize()
+                    .disabled(!store.canSend || store.isPending(Keys.limit(chatId)))
+            }
+        }
+        .font(Theme.monoSmall)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
     private var sending: Bool { store.isPending(Keys.reply(chatId)) }
     /// Claude is mid-turn (or waiting on a prompt), so a reply is queued on the Mac.
     private var busy: Bool { session?.isWorking == true || session?.activity == .waiting || !prompts.isEmpty || queued.contains { $0.error == nil } }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if session?.canContinue == true {
-                HStack(spacing: 10) {
-                    Button("⟳ continue") { send("continue") }
-                        .buttonStyle(.clay)
-                        .fixedSize()
-                        .disabled(!store.canSend || sending)
-                    Text(continueNote)
-                        .font(Theme.monoTiny)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .transition(.opacity)
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .center, spacing: 0) {
                     Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold)
@@ -464,12 +486,6 @@ struct ChatView: View {
         prefilledAt = next.isEmpty ? nil : remote?.at
         setDraft(next)
         saveDraft(post: false)
-    }
-
-    /// "stopped on a usage limit · resets 4:50pm"
-    private var continueNote: String {
-        let reset = session?.tail.lastRateLimit?.resetsAt.map { " · resets " + Fmt.time($0) } ?? ""
-        return "stopped on a usage limit" + reset
     }
 
     private func send(_ text: String) {

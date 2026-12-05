@@ -10,6 +10,7 @@ final class FakeSource: MessageSource {
 final class FakeHandler: BridgeHandler {
     var snap = Snapshot(at: Date(timeIntervalSince1970: 1_790_600_000), accounts: [], queue: [], engineOwner: true, scanning: false)
     var performed: [String] = []
+    var commands: [BridgeCommand] = []
     var busy = Set<String>()
     let source = FakeSource()
     var finish: ((JobStatus, String?) -> Void)?
@@ -42,6 +43,7 @@ final class FakeHandler: BridgeHandler {
     }
     func perform(_ command: BridgeCommand, device: Device, done: @escaping (JobStatus, String?) -> Void) {
         performed.append(command.name)
+        commands.append(command)
         finish = done
     }
     var drafts: [String: String] = [:]
@@ -144,6 +146,22 @@ final class ServerTests: XCTestCase {
 
         let (s4, _) = try await request("POST", "/v1/chats/local_1/reply", token: token, body: ReplyBody(text: "   "))
         XCTAssertEqual(s4, 400)
+    }
+
+    func testLimitActionRoutes() async throws {
+        let token = try await pair()
+        let (a, _) = try await request("POST", "/v1/chats/local_1/continue-elsewhere", token: token,
+                                       body: ContinueElsewhereBody(toProfileId: "terminal:claude-2"))
+        let (b, _) = try await request("POST", "/v1/chats/local_1/schedule-continue", token: token, body: ScheduleContinueBody())
+        let (c, _) = try await request("POST", "/v1/chats/local_1/schedule-cancel", token: token, body: PlainCommand())
+        let (d, _) = try await request("POST", "/v1/chats/local_1/open", token: token, body: PlainCommand())
+        XCTAssertEqual([a, b, c, d], [202, 202, 202, 202])
+        XCTAssertEqual(handler.performed, ["continue-elsewhere", "schedule-continue", "schedule-cancel", "open"])
+        XCTAssertEqual(handler.commands.first.map { cmd -> String? in
+            if case .continueElsewhere(_, let to, let text) = cmd { return (to ?? "-") + "|" + text } else { return nil } } ?? nil,
+                       "terminal:claude-2|continue")
+        let (bad, _) = try await request("POST", "/v1/chats/local_1/continue-elsewhere", token: token, body: ["nope": 1])
+        XCTAssertEqual(bad, 400)
     }
 
     func testDraftsAreStoredWithoutAJob() async throws {

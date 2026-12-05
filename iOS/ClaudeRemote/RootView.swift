@@ -6,11 +6,8 @@ struct RootView: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
     @Environment(\.scenePhase) private var phase
-    @State private var tab: AppTab = switch AppDelegate.demo("demoTab") {
-        case "accounts": .accounts
-        case "mac": .mac
-        default: .chats
-    }
+    // A plain call: newer compilers reject a `switch` expression inside the @State macro expansion.
+    @State private var tab: AppTab = RootView.demoTab()
     @State private var chatsPath = NavigationPath()
     @State private var accountsPath = NavigationPath()
     @State private var macPath = NavigationPath()
@@ -18,6 +15,14 @@ struct RootView: View {
     @State private var showNewChat = AppDelegate.demo("demoSheet") == "newchat"
     @State private var keyboardUp = false
     @State private var limitedSeen: Set<String> = []
+
+    private static func demoTab() -> AppTab {
+        switch AppDelegate.demo("demoTab") {
+        case "accounts": .accounts
+        case "mac": .mac
+        default: .chats
+        }
+    }
     @State private var recovered: Set<String> = []
 
     var body: some View {

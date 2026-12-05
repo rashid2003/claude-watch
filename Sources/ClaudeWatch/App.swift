@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UserNotifications
+import WatchBridge
 import WatchCore
 
 // MARK: - Model
@@ -41,6 +42,10 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     @Published var health: SystemHealth?
     /// Unsent text per chat from the paired phone or the desktop composer (bridge only).
     @Published var drafts: [String: ChatDraft] = [:]
+    /// "Continue at reset" per chat id (bridge only).
+    @Published var scheduled: [String: ScheduledContinue] = [:]
+    /// The last limit action's outcome per chat id, shown under its row until the chat changes.
+    @Published var limitNotes: [String: String] = [:]
     let monitor = Monitor(ownEngine: true)
     let system: SystemWatch
     private(set) var bridge: BridgeController?
@@ -68,6 +73,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             let b = BridgeController(monitor: monitor)
             b.onChange = { [weak self] in self?.bridgeTick += 1 }
             b.onDrafts = { [weak self] d in self?.drafts = d }
+            b.onSchedule = { [weak self] list in self?.scheduled = Dictionary(list.map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a }) }
             b.start()
             bridge = b
         }
@@ -77,6 +83,10 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             let cfg = self.monitor.config   // on the monitor queue: follows edits made outside the app
             DispatchQueue.main.async {
                 self.snapshot = s
+                if !self.limitNotes.isEmpty {   // a note lasts while its chat is still stopped on the limit
+                    let limited = Set(s.sessions.filter(LimitPolicy.isStoppedOnLimit).map(\.id))
+                    self.limitNotes = self.limitNotes.filter { limited.contains($0.key) }
+                }
                 self.trusted = UIRetry.isTrusted
                 if self.pendingWrites == 0, cfg != self.config { self.config = cfg }
             }
@@ -302,6 +312,54 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     func dismiss(_ id: String) { request([.dismiss(id)]) }
 
+    // MARK: Limit actions
+
+    /// The snapshot with the bridge's scheduled continues, which the monitor's own snapshot doesn't carry.
+    private var limitSnapshot: Snapshot? {
+        guard var snap = snapshot else { return nil }
+        snap.scheduled = Array(scheduled.values)
+        return snap
+    }
+
+    /// What a chat stopped on a limit can do from here. Without the bridge only the retry queue and opening work.
+    func limitActions(for s: SessionStatus) -> [LimitAction] {
+        guard let snap = limitSnapshot else { return [] }
+        let all = LimitPolicy.actions(for: s, in: snap)
+        return bridge == nil ? all.filter { $0 == .retryNow || $0 == .openOnMac } : all
+    }
+
+    func continueTargets(for s: SessionStatus) -> [ContinueTarget] {
+        limitSnapshot.map { LimitPolicy.continueTargets(for: s, in: $0) } ?? []
+    }
+
+    /// Runs one limit action for a chat; `target` picks the account for `.otherAccount` (nil: the one with most room).
+    func limitAction(_ a: LimitAction, _ s: SessionStatus, target: String? = nil) {
+        let cmd: BridgeCommand
+        switch a {
+        case .continueNow: cmd = .reply(chatId: s.id, text: LimitPolicy.continueText)
+        case .otherAccount: cmd = .continueElsewhere(chatId: s.id, toProfileId: target, text: LimitPolicy.continueText)
+        case .waitForReset:
+            cmd = scheduled[s.id] == nil ? .scheduleContinue(chatId: s.id, at: nil) : .cancelScheduledContinue(chatId: s.id)
+        case .retryNow:
+            if let snap = snapshot, let it = LimitPolicy.retryItem(for: s, in: snap) { retryNow(itemId: it.id) }
+            return
+        case .openOnMac:
+            guard let bridge else { BuddyOpen.openWhereItRuns(BuddyTracker.chat(s, prompts: snapshot?.prompts ?? []), model: self); return }
+            cmd = .openOnMac(chatId: s.id)
+            bridge.runFromMac(cmd) { [weak self] status, reason in
+                if status != .done { DispatchQueue.main.async { self?.limitNotes[s.id] = reason } }
+            }
+            return
+        }
+        guard let bridge else { return }
+        limitNotes[s.id] = "…"
+        bridge.runFromMac(cmd) { [weak self] status, reason in
+            DispatchQueue.main.async {
+                self?.limitNotes[s.id] = status == .done ? (reason ?? "Done") : "✗ " + (reason ?? "Failed")
+            }
+        }
+    }
+
     /// Runs queue actions here, or forwards them to the process that owns the retry engine.
     private func request(_ rs: [RetryRequest]) {
         monitor.perform { m in
@@ -482,6 +540,8 @@ struct SessionRow: View {
             if let t = s.tasks.first(where: { $0.status == .in_progress }) {
                 Text("◐ " + (t.activeForm ?? t.subject)).foregroundStyle(.secondary).lineLimit(1).padding(.leading, 14)
             }
+            let actions = model.limitActions(for: s)
+            if !actions.isEmpty { LimitActionsRow(s: s, actions: actions).padding(.leading, 14) }
             if let d = phoneDraft {
                 Text("✎ iPhone draft · \(Fmt.ago(d.at)): " + d.text.replacingOccurrences(of: "\n", with: " "))
                     .foregroundStyle(Theme.clay).lineLimit(1).truncationMode(.tail).padding(.leading, 14)
@@ -535,6 +595,58 @@ struct SessionRow: View {
         case .waiting: ("needs you", Theme.clay)
         case .failed: ("hit limit", Theme.red)
         case .idle: ("idle", .secondary)
+        }
+    }
+}
+
+/// The ways out of a usage limit for one chat, under its row: continue, another account, at reset, retry, open.
+struct LimitActionsRow: View {
+    let s: SessionStatus
+    let actions: [LimitAction]
+    @EnvironmentObject var model: WatchModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Text("⏸").foregroundStyle(Theme.red)
+                ForEach(actions, id: \.self) { a in button(a) }
+            }
+            .buttonStyle(.link)
+            if let c = model.scheduled[s.id] {
+                TimelineView(.periodic(from: .now, by: 30)) { t in
+                    Text("⏲ continues " + (c.fireAt > t.date ? "in " + Fmt.duration(c.fireAt.timeIntervalSince(t.date)) : "now")
+                         + (c.note.map { " · " + $0 } ?? ""))
+                        .foregroundStyle(Theme.clay)
+                }
+            }
+            if let note = model.limitNotes[s.id] { Text(note).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        .font(Theme.monoSmall)
+    }
+
+    @ViewBuilder func button(_ a: LimitAction) -> some View {
+        switch a {
+        case .continueNow:
+            Button("continue") { model.limitAction(a, s) }.help("Send “continue” now")
+        case .otherAccount:
+            Menu("other account") {
+                ForEach(model.continueTargets(for: s)) { t in
+                    Button(t.accountName + (t.fiveHour.map { " · 5h \(Int($0.rounded()))%" } ?? "")) { model.limitAction(a, s, target: t.profileId) }
+                }
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Copy the chat to an account under its limit and continue it there in the background")
+        case .waitForReset:
+            if model.scheduled[s.id] != nil {
+                Button("cancel at-reset") { model.limitAction(a, s) }.help("Don't continue automatically")
+            } else {
+                Button("at reset") { model.limitAction(a, s) }.help("Send “continue” by itself when the limit resets")
+            }
+        case .retryNow:
+            Button("retry now") { model.limitAction(a, s) }.help("Retry from the queue now, even if the limit hasn't reset")
+        case .openOnMac:
+            Button(s.info.isTerminalChat ? "terminal" : "open") { model.limitAction(a, s) }
+                .help(s.info.isTerminalChat ? "Open it in a terminal" : "Open it in Claude")
         }
     }
 }

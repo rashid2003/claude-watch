@@ -50,6 +50,32 @@ struct RemoteCommand: Sendable {
         return .init("/v1/chats/\(seg(chatId))/stop", b, requestId: b.requestId, key: Keys.stop(chatId), label: "Stop")
     }
 
+    /// Copies a limited chat to another account (nil: the Mac picks the one with most room) and continues it there.
+    static func continueElsewhere(chatId: String, toProfileId: String?) -> RemoteCommand {
+        let b = ContinueElsewhereBody(toProfileId: toProfileId)
+        return .init("/v1/chats/\(seg(chatId))/continue-elsewhere", b, requestId: b.requestId, key: Keys.limit(chatId),
+                     label: "Continue on another account")
+    }
+
+    /// Sends "continue" by itself when the chat's limit resets.
+    static func scheduleContinue(chatId: String) -> RemoteCommand {
+        let b = ScheduleContinueBody()
+        return .init("/v1/chats/\(seg(chatId))/schedule-continue", b, requestId: b.requestId, key: Keys.limit(chatId),
+                     label: "Continue at reset")
+    }
+
+    static func cancelScheduledContinue(chatId: String) -> RemoteCommand {
+        let b = PlainCommand()
+        return .init("/v1/chats/\(seg(chatId))/schedule-cancel", b, requestId: b.requestId, key: Keys.limit(chatId),
+                     label: "Cancel continue at reset")
+    }
+
+    /// Brings the chat up on the Mac: its terminal (a new one resuming it if none is open) or its Claude window.
+    static func openOnMac(chatId: String) -> RemoteCommand {
+        let b = PlainCommand()
+        return .init("/v1/chats/\(seg(chatId))/open", b, requestId: b.requestId, key: Keys.limit(chatId), label: "Open on Mac")
+    }
+
     static func newChat(profileId: String, cwd: String, prompt: String, trust: Bool,
                         target: NewChatTarget = .desktop) -> RemoteCommand {
         let b = NewChatBody(profileId: profileId, cwd: cwd, prompt: prompt, trust: trust ? true : nil, target: target)
@@ -121,6 +147,7 @@ struct RemoteCommand: Sendable {
 enum Keys {
     static func reply(_ chat: String) -> String { "reply:" + chat }
     static func stop(_ chat: String) -> String { "stop:" + chat }
+    static func limit(_ chat: String) -> String { "limit:" + chat }
     static func queued(_ id: String) -> String { "queued:" + id }
     static func prompt(_ id: String) -> String { "prompt:" + id }
     static func queue(_ id: String) -> String { "queue:" + id }

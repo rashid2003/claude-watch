@@ -15,8 +15,12 @@ import Foundation
 /// History:
 /// - 1: everything before versions were sent. A peer that sends no number is treated as 1.
 /// - 2: phones send `ClientInfo` headers; Macs report `protocolVersion`; Live Activity content may carry `offline`.
+/// - 3: limit actions: `continue-elsewhere`, `schedule-continue`, `schedule-cancel` and `open` chat commands, and
+///   `Snapshot.scheduled`. Phones offer those actions only to Macs at 3 or later (`limitActions`).
 public enum WireProtocol {
-    public static let current = 2
+    public static let current = 3
+    /// The first version whose Macs run the limit actions beyond "continue".
+    public static let limitActions = 3
     /// What a peer that says nothing about its version is taken to speak.
     public static let unversioned = 1
 
