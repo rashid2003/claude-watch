@@ -236,6 +236,16 @@ public struct ModeBody: Codable, Sendable {
     public init(requestId: String = UUID().uuidString, mode: RetryMode) { self.requestId = requestId; self.mode = mode }
 }
 
+/// Hide an account from Session Watch (or show it again). `key` is `AccountStatus.hideKey` / `HiddenAccount.id`.
+public struct AccountVisibilityBody: Codable, Sendable {
+    public var requestId: String
+    public var key: String
+    public var hidden: Bool
+    public init(requestId: String = UUID().uuidString, key: String, hidden: Bool) {
+        self.requestId = requestId; self.key = key; self.hidden = hidden
+    }
+}
+
 public struct MoveBody: Codable, Sendable {
     public var requestId: String
     public var sessionId: String

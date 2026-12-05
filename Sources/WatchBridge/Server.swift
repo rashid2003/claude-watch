@@ -22,6 +22,7 @@ public enum BridgeCommand: Sendable {
     case closeIdleClaude
     case cleanDisk(targets: [String])
     case setAutoAct(enabled: Bool)
+    case setAccountHidden(key: String, hidden: Bool)
 
     public var name: String {
         switch self {
@@ -43,6 +44,7 @@ public enum BridgeCommand: Sendable {
         case .closeIdleClaude: "close-idle-claude"
         case .cleanDisk: "clean-disk"
         case .setAutoAct: "auto-act"
+        case .setAccountHidden(_, let hidden): hidden ? "hide-account" : "show-account"
         }
     }
 
@@ -58,6 +60,7 @@ public enum BridgeCommand: Sendable {
         case .killProcess(let pid): "\(pid)"
         case .cleanDisk(let t): t.joined(separator: ",")
         case .setAutoAct(let on): on ? "on" : "off"
+        case .setAccountHidden(let key, _): key
         }
     }
 }
@@ -513,6 +516,8 @@ public final class BridgeServer: @unchecked Sendable {
         case ("queue", 3, "retry"): cmd = .retry(itemId: p[1])
         case ("queue", 3, "cancel"): cmd = .cancelRetry(itemId: p[1])
         case ("accounts", 3, "mode"): cmd = req.decode(ModeBody.self).map { .setMode(profileId: p[1], mode: $0.mode) }
+        case ("accounts", 2, "visibility"):
+            cmd = req.decode(AccountVisibilityBody.self).flatMap { $0.key.isEmpty ? nil : .setAccountHidden(key: $0.key, hidden: $0.hidden) }
         case ("moves", 1, _): cmd = req.decode(MoveBody.self).map { .move(sessionId: $0.sessionId, toLocationId: $0.toLocationId) }
         case ("moves", 2, "restart"): cmd = .restartMoves
         case ("moves", 3, "undo"): cmd = .undoMove(id: p[1])

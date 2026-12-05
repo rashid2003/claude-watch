@@ -632,6 +632,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .setAutoAct(let on):
             monitor.updateConfig({ $0.system.auto.enabled = on }, done: nil)
             return (.done, on ? "Auto-act on" : "Auto-act off")
+        case .setAccountHidden(let key, let hidden):
+            monitor.updateConfig({ $0.setAccount(key, hidden: hidden) }, done: nil)
+            return (.done, hidden ? "Account hidden" : "Account shown again")
         }
     }
 

@@ -15,7 +15,14 @@ struct AccountsView: View {
                         ForEach(snap.accounts) { a in
                             Divider()
                             AccountRowView(account: a, now: ctx.date)
+                                .contextMenu {
+                                    Button("Hide account", systemImage: "eye.slash") {
+                                        Task { await store.perform(.setAccountHidden(key: a.hideKey, hidden: true)) }
+                                    }
+                                    .disabled(!store.canSend)
+                                }
                         }
+                        HiddenAccountsSection(hidden: snap.hiddenAccounts)
                         LiveActivitySection()
                         QueueSection(queue: snap.queue, now: ctx.date)
                         MovesSection(moves: snap.moves)
@@ -39,6 +46,36 @@ struct AccountsView: View {
         .navigationTitle("accounts")
         .remoteHeader()
         .refreshable { store.reconnect() }
+    }
+}
+
+/// Accounts hidden on the Mac (long-press an account to hide it). Nothing of theirs was deleted.
+struct HiddenAccountsSection: View {
+    @Environment(RemoteStore.self) private var store
+    let hidden: [HiddenAccount]
+
+    var body: some View {
+        if !hidden.isEmpty {
+            Divider()
+            SectionTitle(title: "hidden accounts", count: hidden.count) { EmptyView() }
+            ForEach(hidden) { h in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(h.name).lineLimit(1).truncationMode(.middle)
+                        Text("last active " + Fmt.ago(h.lastActiveAt)).font(Theme.monoSmall).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if store.isPending(Keys.account(h.id)) { ProgressView().controlSize(.mini) }
+                    Button("show again") {
+                        Task { await store.perform(.setAccountHidden(key: h.id, hidden: false)) }
+                    }
+                    .font(Theme.monoSmall)
+                    .disabled(!store.canSend || store.isPending(Keys.account(h.id)))
+                }
+                .font(Theme.mono)
+                .padding(.vertical, 6)
+            }
+        }
     }
 }
 

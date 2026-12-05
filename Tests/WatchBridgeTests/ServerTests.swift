@@ -265,6 +265,21 @@ final class ServerTests: XCTestCase {
                      auto: AutoActSummary(enabled: false, afterSeconds: 120, quitApps: [], closeIdleClaude: false, cleanTargets: []))
     }
 
+    func testAccountVisibilityCommand() async throws {
+        let token = try await pair()
+        let (s1, _) = try await request("POST", "/v1/accounts/visibility", token: token,
+                                        body: AccountVisibilityBody(key: "acct/org", hidden: true))
+        XCTAssertEqual(s1, 202)
+        XCTAssertEqual(handler.performed.last, "hide-account")
+        let (s2, _) = try await request("POST", "/v1/accounts/visibility", token: token,
+                                        body: AccountVisibilityBody(key: "acct/org", hidden: false))
+        XCTAssertEqual(s2, 202)
+        XCTAssertEqual(handler.performed.last, "show-account")
+        let (s3, _) = try await request("POST", "/v1/accounts/visibility", token: token, body: AccountVisibilityBody(key: "", hidden: true))
+        XCTAssertEqual(s3, 400)
+        XCTAssertEqual(BridgeCommand.setAccountHidden(key: "acct/org", hidden: true).target, "acct/org")
+    }
+
     func testSystemRoutesAndCommands() async throws {
         let token = try await pair()
         let (none, _) = try await request("GET", "/v1/system", token: token)

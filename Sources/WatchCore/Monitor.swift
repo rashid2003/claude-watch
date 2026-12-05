@@ -429,18 +429,27 @@ public final class Monitor {
                 tokens7d: acct.sum(now.addingTimeInterval(-7 * 86400), now),
                 tokensPerHourNow: acct.sum(now.addingTimeInterval(-1800), now) * 2,
                 sessions: Array(statuses.prefix(10)),
-                retryMode: config.retryMode(for: p.id)))
+                retryMode: config.retryMode(for: p.id),
+                lastActiveAt: accountSessions.map(\.lastActivityAt).max()))
         }
+
+        // Hidden accounts keep their data; they just leave every list, counter, prompt and notification.
+        let hiddenKeys = Set(config.hiddenAccounts)
+        let hiddenProfiles = Snapshot.hiddenProfileIds(accounts, keys: hiddenKeys)
+        let visible = accounts.filter { !hiddenKeys.contains($0.hideKey) }
+        allStatuses.removeAll { hiddenProfiles.contains($0.info.profileId) }
 
         // Terminal chats are never retried: there's no window to type into, and the terminal may be open.
         engine.update(statuses: allStatuses.filter { !$0.info.isTerminalChat }, accounts: accounts, profiles: profiles,
                       config: config, scanner: scanner, now: now)
-        emitTransitions(accounts, now: now)
+        for a in accounts where hiddenKeys.contains(a.hideKey) { lastStates[a.id] = nil }   // showing it again shouldn't notify about the gap
+        emitTransitions(visible, now: now)
         firstPoll = false
 
         let snap = Snapshot(at: now, accounts: accounts, queue: engine.items,
                             engineOwner: engine.owner, scanning: false,
                             moves: moveList, locations: locations, profiles: profiles, prompts: prompts)
+            .hiding(hiddenKeys).ordered(now: now)
         snapshot = snap
         onSnapshot?(snap)
     }

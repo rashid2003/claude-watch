@@ -68,6 +68,23 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(partial.system.diskWarnGB, 50)
         XCTAssertEqual(partial.system.auto.afterSeconds, 120)
     }
+
+    func testHiddenAccountsDefaultEmptyAndRoundTrip() throws {
+        // config.json from before accounts could be hidden.
+        let old = #"{"pollSeconds": 20}"#
+        var cfg = try JSONCoder.decoder.decode(Config.self, from: Data(old.utf8))
+        XCTAssertEqual(cfg.hiddenAccounts, [])
+
+        cfg.setAccount("acct/org", hidden: true)
+        cfg.setAccount("acct/org", hidden: true)   // twice: still once
+        cfg.setAccount("profile:terminal", hidden: true)
+        XCTAssertEqual(cfg.hiddenAccounts, ["acct/org", "profile:terminal"])
+        let back = try JSONCoder.decoder.decode(Config.self, from: JSONCoder.pretty.encode(cfg))
+        XCTAssertEqual(back.hiddenAccounts, ["acct/org", "profile:terminal"])
+
+        cfg.setAccount("acct/org", hidden: false)
+        XCTAssertEqual(cfg.hiddenAccounts, ["profile:terminal"])
+    }
 }
 
 final class RelayAddressTests: XCTestCase {

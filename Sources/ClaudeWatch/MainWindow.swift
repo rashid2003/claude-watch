@@ -67,6 +67,7 @@ private struct AccountsFooter: View {
                         Text(a.state == .limited ? "⏸" : Fmt.percent(a.fiveHour.percent)).foregroundStyle(.secondary)
                     }
                     .help("\(a.profile.name): \(Theme.label(a.state)), 5h \(Fmt.percent(a.fiveHour.percent))")
+                    .contextMenu { HideAccountButton(a: a) }
                 }
                 Text("updated " + Fmt.ago(s.at)).foregroundStyle(.tertiary)
             }
@@ -427,6 +428,7 @@ struct AccountSwitcher: View {
                 .foregroundStyle(.secondary).lineLimit(1)
         }
         .help(a.profile.name)
+        .contextMenu { HideAccountButton(a: a) }
     }
 
     func shell<C: View>(selected: Bool, width: CGFloat, action: @escaping () -> Void, @ViewBuilder _ content: () -> C) -> some View {

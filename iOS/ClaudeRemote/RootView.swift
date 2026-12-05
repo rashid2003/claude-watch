@@ -6,11 +6,13 @@ struct RootView: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
     @Environment(\.scenePhase) private var phase
-    @State private var tab: AppTab = switch AppDelegate.demo("demoTab") {
+    @State private var tab: AppTab = { () -> AppTab in
+        switch AppDelegate.demo("demoTab") {
         case "accounts": .accounts
         case "mac": .mac
         default: .chats
-    }
+        }
+    }()
     @State private var chatsPath = NavigationPath()
     @State private var accountsPath = NavigationPath()
     @State private var macPath = NavigationPath()

@@ -49,6 +49,8 @@ struct SettingsView: View {
                 note("At least one of the menu bar item and the Dock icon stays on.")
             }
 
+            accountsSection
+
             Section {
                 Picker("Default retry mode", selection: bind(\.defaultRetryMode)) {
                     ForEach(RetryMode.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
@@ -199,6 +201,48 @@ struct SettingsView: View {
             if a.id.hasPrefix("claude:") { return nil }
             return a.id.hasPrefix("pid:") ? a.name : a.id
         }.filter { !have.contains($0) }
+    }
+
+    /// Every account, in the order the lists use, with a way to hide it; hidden ones below with "Show again".
+    @ViewBuilder var accountsSection: some View {
+        let shown = model.snapshot?.accounts ?? []
+        let hidden = model.snapshot?.hiddenAccounts ?? []
+        // Hidden in config.json but not found on this Mac right now (signed out, profile removed).
+        let missing = cfg.hiddenAccounts.filter { k in !hidden.contains { $0.id == k } }
+        Section {
+            ForEach(shown) { a in
+                LabeledContent {
+                    Button("Hide") { model.setAccount(a.hideKey, hidden: true) }
+                } label: {
+                    Text(a.profile.name)
+                    Text(Theme.label(a.state)).foregroundStyle(Theme.color(a.state))
+                }
+            }
+            if shown.isEmpty { note("No accounts found yet.") }
+        } header: { header("accounts") } footer: {
+            note("Running accounts come first, the most recently active on top; accounts idle for 30 days go last. "
+                 + "Hiding an account leaves it out of every list, counter, notification and the iPhone. Nothing is deleted.")
+        }
+        if !hidden.isEmpty || !missing.isEmpty {
+            Section {
+                ForEach(hidden) { h in
+                    LabeledContent {
+                        Button("Show again") { model.setAccount(h.id, hidden: false) }
+                    } label: {
+                        Text(h.name)
+                        Text("last active " + Fmt.ago(h.lastActiveAt)).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(missing, id: \.self) { k in
+                    LabeledContent {
+                        Button("Show again") { model.setAccount(k, hidden: false) }
+                    } label: {
+                        Text(k)
+                        Text("not found on this Mac right now").foregroundStyle(.secondary)
+                    }
+                }
+            } header: { header("hidden accounts") }
+        }
     }
 
     func header(_ t: String) -> some View { Text(t).font(Theme.mono.weight(.semibold)).foregroundStyle(Theme.clay) }
