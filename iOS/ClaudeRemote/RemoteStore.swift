@@ -275,7 +275,8 @@ final class RemoteStore {
     // MARK: Stream
 
     private func runStream() async {
-        var delay: Double = 1
+        // Jittered, so phones dropped together by a relay deploy don't all redial at the same instant.
+        var retry = ReconnectBackoff(base: 1, cap: 30)
         while !Task.isCancelled, let client {
             do {
                 let s = try await client.openStream()
@@ -290,7 +291,7 @@ final class RemoteStore {
                     lastMessageAt = Date()
                     if first {
                         first = false
-                        delay = 1
+                        retry.reset()
                         didConnect(s)
                     }
                     handle(m)
@@ -308,11 +309,11 @@ final class RemoteStore {
             connection = failures < 3 ? .reconnecting : .offline
             await client.forgetBase()
             RelayProxy.shared.reset()
+            let delay = retry.next()
             let wait = Task { _ = try? await Task.sleep(for: .seconds(delay)) }
             backoff = wait
             await wait.value
             backoff = nil
-            delay = min(delay * 2, 30)
         }
     }
 
