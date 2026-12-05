@@ -12,7 +12,7 @@ struct LimitCard: View {
     private var snap: Snapshot? { store.snapshot }
     private var chatId: String { session.id }
     private var macHasActions: Bool {
-        (store.bridgeStatus?.protocolVersion ?? WireProtocol.unversioned) >= WireProtocol.limitActions
+        (store.bridgeStatus(for: chatId)?.protocolVersion ?? WireProtocol.unversioned) >= WireProtocol.limitActions
     }
 
     private var actions: [LimitAction] {
@@ -23,7 +23,7 @@ struct LimitCard: View {
 
     private var targets: [ContinueTarget] { snap.map { LimitPolicy.continueTargets(for: session, in: $0) } ?? [] }
     private var scheduled: ScheduledContinue? { snap?.scheduled(forChat: chatId) }
-    private var busy: Bool { !store.canSend || store.isPending(Keys.limit(chatId)) || store.isPending(Keys.reply(chatId)) }
+    private var busy: Bool { !store.canSend(chatId) || store.isPending(Keys.limit(chatId)) || store.isPending(Keys.reply(chatId)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

@@ -5,6 +5,8 @@ import WatchProtocol
 /// Streams while visible (`watchSystem`).
 struct SystemSection: View {
     @Environment(RemoteStore.self) private var store
+    /// The Mac whose resources these are.
+    let mac: MacLink
     @State private var confirm: Pending?
     @State private var showClean = false
     @State private var autoPending: Bool?
@@ -24,7 +26,7 @@ struct SystemSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionTitle("system") {
-                if let h = store.system {
+                if let h = mac.system {
                     HStack(spacing: 5) {
                         Circle().fill(color(h.level)).frame(width: 7, height: 7)
                         Text(label(h.level)).foregroundStyle(color(h.level))
@@ -32,16 +34,16 @@ struct SystemSection: View {
                     .font(Theme.monoSmall)
                 }
             }
-            if let h = store.system {
+            if let h = mac.system {
                 content(h)
             } else {
-                Text(store.connection == .connected ? "reading the mac…" : "mac not connected")
+                Text(mac.connection == .connected ? "reading the mac…" : "mac not connected")
                     .font(Theme.monoSmall).foregroundStyle(.secondary).padding(.bottom, 10)
             }
         }
-        .onAppear { store.watchSystem() }
-        .onDisappear { store.unwatchSystem() }
-        .onChange(of: store.system?.auto.enabled) { _, _ in autoPending = nil }
+        .onAppear { store.watchSystem(mac) }
+        .onDisappear { store.unwatchSystem(mac) }
+        .onChange(of: mac.system?.auto.enabled) { _, _ in autoPending = nil }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible, presenting: confirm) { p in
             switch p {
@@ -57,7 +59,7 @@ struct SystemSection: View {
             }
         }
         .sheet(isPresented: $showClean) {
-            CleanSheet(targets: store.system?.cleanable ?? []) { ids in send(.cleanDisk(ids)) }
+            CleanSheet(targets: mac.system?.cleanable ?? []) { ids in send(.cleanDisk(ids)) }
                 .presentationDetents([.medium])
         }
     }
@@ -106,7 +108,7 @@ struct SystemSection: View {
         }
         .buttonStyle(.outline)
         .font(Theme.monoSmall)
-        .disabled(!store.canSend)
+        .disabled(!mac.canSend)
         .padding(.vertical, 10)
 
         Toggle(isOn: Binding(get: { autoPending ?? h.auto.enabled },
@@ -119,7 +121,7 @@ struct SystemSection: View {
         .font(Theme.monoSmall)
         .tint(Theme.clay)
         .frame(minHeight: 40)
-        .disabled(!store.canSend)
+        .disabled(!mac.canSend)
         Text(autoSummary(h.auto) + " · change what it does in the mac app's settings")
             .font(Theme.monoTiny).foregroundStyle(.secondary)
             .padding(.leading, 14).padding(.bottom, 10)
@@ -154,7 +156,7 @@ struct SystemSection: View {
             } label: {
                 if store.isPending(Keys.app(a.id)) { ProgressView().controlSize(.mini) } else { Image(systemName: "ellipsis.circle") }
             }
-            .disabled(!store.canSend || (!a.canQuit && !a.canKill) || store.isPending(Keys.app(a.id)))
+            .disabled(!mac.canSend || (!a.canQuit && !a.canKill) || store.isPending(Keys.app(a.id)))
             .frame(minWidth: 28, minHeight: 36)
             .accessibilityLabel("Actions for \(a.name)")
         }
@@ -177,7 +179,7 @@ struct SystemSection: View {
 
     func send(_ c: RemoteCommand) {
         Task {
-            if let j = await store.perform(c), j.status == .done, !store.isDemo {
+            if let j = await store.perform(c.on(mac.key)), j.status == .done, !store.isDemo {
                 store.toast = Toast(message: j.reason ?? "\(c.label) done", isError: false)
             }
         }

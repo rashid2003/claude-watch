@@ -76,6 +76,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         let tool = Self.cliPath()
         runner = HeadlessRunner(promptTool: { sid in tool.map { [$0, "prompt-tool", "--socket", socket, "--session", sid] } })
         server.handler = self
+        let macId = MacIdentity.load(at: Paths.devices.deletingLastPathComponent().appendingPathComponent("mac-id"))
+        server.macId = macId
+        pusher.macId = macId
         // Read the setting per connection, so turning it off or on in Settings applies right away.
         server.peerCheck = { [owner, monitor] in !monitor.config.requireTailnetOwner || owner.allows($0) }
         server.onDevicesChanged = { [weak self] in self?.devicesChanged() }
@@ -390,7 +393,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         if Self.cliPath() == nil { w.append("claude-watch CLI not found, so background replies can't ask you about tools.") }
         return BridgeStatus(macName: server.macName, version: Self.version, warnings: w, pushConfigured: pusher.isConfigured,
-                            deviceId: device.id, notify: device.notify, relay: relay?.info)
+                            deviceId: device.id, notify: device.notify, relay: relay?.info, macId: server.macId)
     }
 
     private func transcript(_ chatId: String) -> URL? {
@@ -1005,7 +1008,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         if let name = TailscaleAddresses.magicDNSName() { hosts.append(name) }
         hosts += TailscaleAddresses.current()
         hosts.append("127.0.0.1")
-        return PairingPayload(macName: server.macName, hosts: hosts, port: Int(server.port), code: code, relay: relay?.info)
+        return PairingPayload(macName: server.macName, hosts: hosts, port: Int(server.port), code: code, relay: relay?.info,
+                              macId: server.macId)
     }
 
     private func evaluateKeepAwake() {

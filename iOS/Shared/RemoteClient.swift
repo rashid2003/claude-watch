@@ -69,7 +69,7 @@ actor RemoteClient {
             let i = n - offset
             let url: URL
             if viaRelay, let relay {
-                do { url = try await RelayProxy.shared.baseURL(for: relay) } catch {
+                do { url = try await RelayProxy.proxy(for: relay).baseURL() } catch {
                     lastError = RemoteError.unreachable(error.localizedDescription); continue
                 }
             } else {
@@ -87,11 +87,11 @@ actor RemoteClient {
                 var ordered = urls
                 if !viaRelay { ordered.insert(ordered.remove(at: i), at: 0) }
                 return Credentials(baseURLs: ordered, token: r.token, deviceId: r.deviceId, macName: r.macName,
-                                   relay: relay)
+                                   relay: relay, macId: r.macId)
             } catch let e as RemoteError {
                 throw e
             } catch {
-                lastError = RemoteError.unreachable(viaRelay ? RelayProxy.shared.lastError ?? error.localizedDescription
+                lastError = RemoteError.unreachable(viaRelay ? relay.flatMap { RelayProxy.proxy(for: $0).lastError } ?? error.localizedDescription
                                                              : error.localizedDescription)
             }
         }
@@ -163,8 +163,13 @@ actor RemoteClient {
         return StreamSocket(task: session.webSocketTask(with: req))
     }
 
-    /// Called when the stream failed at the transport level, so the next attempt re-probes the hosts.
-    func forgetBase() { base = nil; path = nil }
+    /// Called when the stream failed at the transport level, so the next attempt re-probes the hosts (and redials
+    /// this Mac's relay room).
+    func forgetBase() {
+        base = nil
+        path = nil
+        if let relay = credentials.relay { RelayProxy.proxy(for: relay).reset() }
+    }
 
     // MARK: Plumbing
 
@@ -213,7 +218,7 @@ actor RemoteClient {
                 url = u
                 req = URLRequest(url: u.appending(path: "v1/status"))
             case .relay(let info):
-                do { url = try await RelayProxy.shared.baseURL(for: info) } catch {
+                do { url = try await RelayProxy.proxy(for: info).baseURL() } catch {
                     why = error.localizedDescription; continue
                 }
                 req = URLRequest(url: url.appending(path: "v1/status"))
@@ -230,7 +235,7 @@ actor RemoteClient {
             } catch let e as RemoteError {
                 throw e
             } catch {
-                if case .relay = candidate { why = RelayProxy.shared.lastError ?? error.localizedDescription }
+                if case .relay(let info) = candidate { why = RelayProxy.proxy(for: info).lastError ?? error.localizedDescription }
                 else { why = error.localizedDescription }
             }
         }
@@ -262,7 +267,11 @@ actor RemoteClient {
     private func promote(_ url: URL) {
         guard let i = credentials.baseURLs.firstIndex(of: url), i != 0 else { return }
         credentials.baseURLs.insert(credentials.baseURLs.remove(at: i), at: 0)
-        Keychain.save(credentials)
+        // Only the host order: the stored pairing may have changed since this client was made (renamed, route).
+        if var stored = Keychain.load(key: credentials.key) {
+            stored.baseURLs = credentials.baseURLs
+            Keychain.save(stored)
+        }
     }
 
     private static func decode<T: Decodable>(_ data: Data, _ resp: URLResponse) throws -> T {

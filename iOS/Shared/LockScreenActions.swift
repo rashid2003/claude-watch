@@ -51,10 +51,14 @@ struct AnswerPromptIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         guard let quick = QuickAnswer(token: answer) else { return .result() }
         let activities = Activity<LimitsActivityAttributes>.activities
-        let ask = activities.lazy.compactMap { $0.content.state.asks?.first { $0.id == promptId } }.first
-        if let failure = await CommandRunner.answer(chatId: chatId, promptId: promptId, quick, ask: ask) {
+        let owner = activities.first { $0.content.state.asks?.contains { $0.id == promptId } == true }
+        let ask = owner?.content.state.asks?.first { $0.id == promptId }
+        // The activity's Mac (its attributes name the pairing); older activities and Macs: the first Mac.
+        let device = owner?.attributes.deviceId
+        let chat = CommandRunner.scoped(chatId, device: device), prompt = CommandRunner.scoped(promptId, device: device)
+        if let failure = await CommandRunner.answer(chatId: chat, promptId: prompt, quick, ask: ask) {
             await CommandRunner.postFailure(title: "Your answer didn't reach your Mac",
-                                            body: failure + " Open the chat to answer there.", chatId: chatId)
+                                            body: failure + " Open the chat to answer there.", chatId: chat)
             return .result()
         }
         for a in activities {

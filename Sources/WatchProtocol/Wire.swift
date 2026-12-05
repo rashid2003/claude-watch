@@ -324,9 +324,12 @@ public struct PairingPayload: Codable, Sendable, Equatable {
     public var code: String
     /// v2: set when the Mac also listens through the relay.
     public var relay: RelayInfo?
-    public init(macName: String, hosts: [String], port: Int, code: String, relay: RelayInfo? = nil) {
+    /// The Mac's stable id (`BridgeStatus.macId`), so a phone can tell it already knows this Mac. Nil from older Macs.
+    public var macId: String?
+    public init(macName: String, hosts: [String], port: Int, code: String, relay: RelayInfo? = nil, macId: String? = nil) {
         self.v = relay == nil ? 1 : 2
         self.macName = macName; self.hosts = hosts; self.port = port; self.code = code; self.relay = relay
+        self.macId = macId
     }
 }
 
@@ -340,8 +343,10 @@ public struct PairResponse: Codable, Sendable {
     public var token: String
     public var deviceId: String
     public var macName: String
-    public init(token: String, deviceId: String, macName: String) {
-        self.token = token; self.deviceId = deviceId; self.macName = macName
+    /// The Mac's stable id; nil from older Macs.
+    public var macId: String?
+    public init(token: String, deviceId: String, macName: String, macId: String? = nil) {
+        self.token = token; self.deviceId = deviceId; self.macName = macName; self.macId = macId
     }
 }
 
@@ -356,12 +361,15 @@ public struct BridgeStatus: Codable, Sendable {
     public var relay: RelayInfo?
     /// The Mac's `WireProtocol.current`. Nil from Macs before versions were sent (protocol 1).
     public var protocolVersion: Int?
+    /// The Mac's stable id: a phone paired with several Macs tells them apart by it (and replaces a pairing when
+    /// the same Mac is paired again). Nil from older Macs.
+    public var macId: String?
     public init(macName: String, version: String, warnings: [String], pushConfigured: Bool,
                 deviceId: String? = nil, notify: [String: Bool] = [:], relay: RelayInfo? = nil,
-                protocolVersion: Int? = WireProtocol.current) {
+                protocolVersion: Int? = WireProtocol.current, macId: String? = nil) {
         self.macName = macName; self.version = version; self.warnings = warnings
         self.pushConfigured = pushConfigured; self.deviceId = deviceId; self.notify = notify; self.relay = relay
-        self.protocolVersion = protocolVersion
+        self.protocolVersion = protocolVersion; self.macId = macId
     }
 
     /// Which side should be updated, from this phone's point of view (`phoneProtocol` is its own number).

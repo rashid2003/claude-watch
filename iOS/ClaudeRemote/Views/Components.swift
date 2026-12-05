@@ -66,6 +66,7 @@ struct StatusStrip: View {
                 if store.connection == .offline {
                     Button("retry") { store.reconnect() }.buttonStyle(.clayLink).fixedSize()
                 }
+                if store.hasSeveralMacs { MacPicker() }
             }
             .font(Theme.monoSmall)
             .lineLimit(1)
@@ -79,6 +80,35 @@ struct StatusStrip: View {
         if store.isDemo { return "sample data" }
         guard let at = store.lastUpdated else { return "waiting for mac…" }
         return "updated " + Fmt.ago(at, now: now)
+    }
+}
+
+/// "all macs ▾" / one Mac's name: which Macs the chats and accounts lists show. Only with several Macs paired.
+struct MacPicker: View {
+    @Environment(RemoteStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        Menu {
+            Picker("Macs", selection: $store.macFilter) {
+                Text("All Macs").tag(String?.none)
+                ForEach(store.macs) { m in
+                    Text(m.name).tag(String?.some(m.key))
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text("⌘").foregroundStyle(Theme.clay)
+                Text(store.macFilter.flatMap { k in store.macs.first { $0.key == k }?.name } ?? "all macs")
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: 150, minHeight: 28, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Show chats and accounts of")
+        .sensoryFeedback(.selection, trigger: store.macFilter)
     }
 }
 

@@ -39,6 +39,15 @@ final class PusherTests: XCTestCase {
         XCTAssertEqual(obj["promptId"] as? String, "p1")
     }
 
+    func testPayloadCarriesTheDeviceAndMacForMultiMacPhones() throws {
+        let n = PushNote(category: "PROMPT", title: "t", body: "b", userInfo: ["chatId": "local_1"])
+        let obj = try JSONSerialization.jsonObject(with: n.payload(extra: [PushKey.device: "dev-1", PushKey.mac: "mac-1"]))
+            as! [String: Any]
+        XCTAssertEqual(obj["deviceId"] as? String, "dev-1")
+        XCTAssertEqual(obj["macId"] as? String, "mac-1")
+        XCTAssertEqual(obj["chatId"] as? String, "local_1")
+    }
+
     func prompt(_ tool: String, always: Bool, kind: PendingPrompt.Kind = .permission) -> PendingPrompt {
         PendingPrompt(id: "p1", chatId: "local_1", profileId: "account-1", chatTitle: "Fix bug", toolName: tool,
                       summary: "swift build", source: .desktop, kind: kind, at: Date(), canAllowAlways: always)

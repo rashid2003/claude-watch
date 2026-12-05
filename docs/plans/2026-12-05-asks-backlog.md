@@ -95,9 +95,38 @@ collapse id per chat) with Allow/Deny, Approve/Keep planning, or per-option butt
 16. **Many Macs × many accounts from every device**: the phone, the Watch and each Mac see and act on
     every paired Mac and its accounts (today a phone pairs to one Mac). Device picker, merged
     needs-you list across Macs.
+    - **iPhone: built on `feat/multi-mac`** (needs a device test with two Macs).
+      - Pairings are a list in the Keychain (`pairings`); the old single `pairing` item is read as a
+        list of one and moved over on first launch, nothing to pair again. The first Mac is still
+        written to `pairing`, so an older build keeps working.
+      - One `MacLink` (own WebSocket, relay room, status, cache) per Mac, all running at once. The
+        store merges their snapshots (`Snapshot.merged`): chats by recency, prompts oldest first,
+        accounts in `ProfileOrder` across Macs. Ids of every Mac but the first carry that Mac's tag
+        (`MacScope`); commands strip it and go to the tagged Mac (`RemoteCommand.mac`). A phone with
+        one Mac sees exactly the ids it saw before.
+      - "All Macs / Mac A / Mac B" picker in the status strip (only with 2+ Macs); rows show the
+        Mac's name; the Mac tab lists the Macs → each Mac's own screen (health, route, notify, run
+        command, rename, remove). "Add a Mac" from the Mac tab; pairing the same Mac again replaces
+        its old pairing (by `macId`, else relay room).
+      - Pushes carry `deviceId` + `macId`; Live Activities the Mac starts name `deviceId` in their
+        attributes; notification and Lock Screen actions route by them (missing → the first Mac).
+      - Live Activity and widgets follow the first Mac only (two Macs pushing one activity would
+        fight). Every Mac gets the APNs token, so every Mac's prompts notify.
+    - Mac: `macId` (stable, `~/Library/Application Support/…/mac-id`) in the QR, pair answer and
+      status; `deviceId` / `macId` in pushes.
+    - Not yet: a Mac seeing other Macs, the Watch, a merged Live Activity across Macs, the Mac name
+      in notification titles, dedupe of one Claude account signed in on two Macs (shows twice).
 17. **Two connection routes, both kept**:
     - Local: the Mac app itself (LAN / Tailscale / its own tunnel), never touches our servers.
     - Ours: the existing end-to-end-encrypted relay — free now, a paid tier later.
+    - **What exists (checked on `feat/multi-mac`)**: each pairing stores its route (`ConnectVia`:
+      relay (default) / auto = relay then direct / direct). Direct tries the Mac's Tailscale / LAN
+      hosts from the QR and never opens the relay. Now per Mac, labelled "local only · never our
+      relay", plus a "local only" switch on the pairing screen (pairs over the hosts, skips the
+      relay, stores `direct`). A Mac paired before the relay shows as local only.
+    - Missing: the Mac's own tunnel for "local" outside Tailscale / the LAN (no public endpoint without
+      our relay today); the Mac still keeps its relay connection while any phone may use it (turning
+      the relay off is a Mac setting); push notifications go through Apple (APNs), not our servers.
     - Before charging: Terms of Service + Privacy Policy + DPA written with a lawyer (limitation of
       liability, no-warranty, E2E means we can't read content, acceptable use, data retention,
       governing law). Not something to draft without one.

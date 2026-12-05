@@ -97,7 +97,8 @@ struct ChatView: View {
             if let s = session {
                 HStack(spacing: 4) {
                     Circle().fill(activityColor(s)).frame(width: 6, height: 6)
-                    Text("\(store.snapshot?.accountName(forProfile: s.info.profileId) ?? s.info.profileId) · \(Fmt.folderName(s.info.cwd))")
+                    Text("\(store.snapshot?.accountName(forProfile: s.info.profileId) ?? MacScope.raw(s.info.profileId)) · \(Fmt.folderName(s.info.cwd))"
+                         + (store.hasSeveralMacs ? store.mac(for: chatId).map { " · ⌘ " + $0.name } ?? "" : ""))
                     if s.info.isTerminalChat { TerminalTag() }
                 }
                 .font(Theme.monoTiny)
@@ -127,7 +128,7 @@ struct ChatView: View {
                 Text("■").font(Theme.mono).foregroundStyle(Theme.red)
             }
         }
-        .disabled(!store.canSend || store.isPending(Keys.stop(chatId)))
+        .disabled(!store.canSend(chatId) || store.isPending(Keys.stop(chatId)))
         .accessibilityLabel("Stop")
     }
 
@@ -142,7 +143,7 @@ struct ChatView: View {
                 } label: {
                     Label("Move to account…", systemImage: "arrow.left.arrow.right")
                 }
-                .disabled(destinations.isEmpty || !store.canSend || store.isPending(Keys.moveChat(chatId)))
+                .disabled(destinations.isEmpty || !store.canSend(chatId) || store.isPending(Keys.moveChat(chatId)))
             }
             Button {
                 hideTools.toggle()
@@ -158,7 +159,7 @@ struct ChatView: View {
                 }
             }
             Button {
-                UIPasteboard.general.string = session?.info.cliSessionId ?? chatId
+                UIPasteboard.general.string = MacScope.raw(session?.info.cliSessionId ?? chatId)
             } label: {
                 Label("Copy session id", systemImage: "doc.on.doc")
             }
@@ -174,7 +175,7 @@ struct ChatView: View {
 
     @ViewBuilder private var topPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if store.connection != .connected {
+            if store.connection(for: chatId) != .connected {
                 ConnectionBanner().padding(.horizontal, 12).padding(.vertical, 6)
             }
             if let tasks = session?.tasks, !tasks.isEmpty {
@@ -283,7 +284,7 @@ struct ChatView: View {
                                        sendNow: { Task { await store.perform(.sendNow(id: r.id)) } })
                         .transition(.opacity)
                     }
-                    if store.messagesStale && store.connection == .connected {
+                    if store.messagesStale && store.connection(for: chatId) == .connected {
                         Text("refreshing…").font(Theme.monoTiny).foregroundStyle(.secondary).padding(.horizontal, 8)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -355,7 +356,7 @@ struct ChatView: View {
                 }
                 .buttonStyle(OutlineButtonStyle(color: Theme.red))
                 .fixedSize()
-                .disabled(!store.canSend || store.isPending(Keys.stop(chatId)))
+                .disabled(!store.canSend(chatId) || store.isPending(Keys.stop(chatId)))
             }
         }
         .font(Theme.monoSmall)
@@ -374,11 +375,11 @@ struct ChatView: View {
             Text(block.reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if block == .waitingOnMac || block == .unreachable,
-               (store.bridgeStatus?.protocolVersion ?? WireProtocol.unversioned) >= WireProtocol.limitActions {
+               (store.bridgeStatus(for: chatId)?.protocolVersion ?? WireProtocol.unversioned) >= WireProtocol.limitActions {
                 Button("open on mac") { Task { await store.perform(.openOnMac(chatId: chatId)) } }
                     .buttonStyle(.clayLink)
                     .fixedSize()
-                    .disabled(!store.canSend || store.isPending(Keys.limit(chatId)))
+                    .disabled(!store.canSend(chatId) || store.isPending(Keys.limit(chatId)))
             }
         }
         .font(Theme.monoSmall)
@@ -395,11 +396,11 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .center, spacing: 0) {
                     Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold)
-                    TextField(store.canSend ? (busy ? "queue a message" : "reply") : Theme.label(store.connection) + "…",
+                    TextField(store.canSend(chatId) ? (busy ? "queue a message" : "reply") : Theme.label(store.connection(for: chatId)) + "…",
                               text: $draft, axis: .vertical)
                         .lineLimit(1...6)
                         .focused($composerFocused)
-                        .disabled(!store.canSend)
+                        .disabled(!store.canSend(chatId))
                         .submitLabel(.send)
                 }
                 .fieldBox(focused: composerFocused)
@@ -415,7 +416,7 @@ struct ChatView: View {
                         Text("↵").font(Theme.monoTitle).frame(width: 18)
                     }
                     .buttonStyle(.clay)
-                    .disabled(!store.canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!store.canSend(chatId) || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Send")
                 }
             }
