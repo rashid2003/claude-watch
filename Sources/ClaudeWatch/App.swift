@@ -882,6 +882,7 @@ struct PopoverView: View {
                 }
 
                 if showStats { StatsView().padding(.vertical, 4) }
+                UpdateMenuItem()
 
                 Divider().padding(.top, 2)
                 HStack(spacing: 14) {
@@ -953,6 +954,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Terminal prompts answerable from the phone out of the box (the hook does nothing when no phone is paired).
         if model.config.bridgeEnabled { DispatchQueue.global(qos: .utility).async { TerminalHookItem.applyDefault() } }
         Task { @MainActor in BuddyController.shared.start(self.model) }
+        Task { @MainActor in AppUpdates.start() }   // over-the-air manifest: forced / soft update, announcements
         // SwiftUI opens the main window as the first scene; make sure it's in front, also as an accessory app.
         DispatchQueue.main.async { self.model.showMain() }
     }
@@ -975,25 +977,25 @@ struct ClaudeWatchApp: App {
 
     var body: some Scene {
         Window("Session Watch", id: MainWindow.id) {
-            MainWindow().environmentObject(model)
+            MainWindow().environmentObject(model).updateGate()
         }
         .defaultSize(width: 1040, height: 720)
 
         MenuBarExtra(isInserted: Binding(get: { model.config.showInMenuBar },
                                          set: { model.setShowInMenuBar($0) })) {
-            PopoverView().environmentObject(model)
+            PopoverView().environmentObject(model).updateGate(compact: true)
         } label: {
             Text(model.label).monospacedDigit().capturesOpenWindow(model)
         }
         .menuBarExtraStyle(.window)
 
         Window("All chats", id: "chats") {
-            ChatsWindow().environmentObject(model)
+            ChatsWindow().environmentObject(model).updateGate()
         }
         .defaultSize(width: 820, height: 560)
 
         Settings {
-            SettingsView().environmentObject(model).frame(width: 560, height: 640)
+            SettingsView().environmentObject(model).updateGate().frame(width: 560, height: 640)
         }
     }
 }

@@ -84,6 +84,11 @@ collapse id per chat) with Allow/Deny, Approve/Keep planning, or per-option butt
       (WKWebView / SwiftUI-rendered content from the manifest), not Safari. Cache, dismiss once seen.
     - Mac: pairs with the planned self-updater (Sparkle-style appcast) from `docs/HANDOFF.md` step 4.
     - App Store rule: OTA may change content, never ship new executable code (guideline 2.5.2).
+    - **Built on `feat/ota-update`** (not deployed): `AppManifest` / `UpdatePolicy` / `ManifestLoader` /
+      `UpdateCenter` in WatchProtocol, served by the relay at `GET /app/v1/manifest.json` from
+      `relay/app/manifest.json` (not the site worker: `swatch.lajward.dev` is the website). Mac: every window gated
+      below the minimum, banner + cards in Overview, popover line. iPhone: full-screen cover, banner + cards on the
+      chats tab. Watch and the Sparkle-style self-updater still to do.
 15. **Apple Watch app**: needs-you list, Allow / Deny / pick an option, accounts and limits at a
     glance, complication. Talks to the iPhone (WatchConnectivity), and straight to the relay when
     the phone is away.

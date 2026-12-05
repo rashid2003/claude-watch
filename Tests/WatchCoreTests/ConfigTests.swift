@@ -96,3 +96,15 @@ final class RelayAddressTests: XCTestCase {
         XCTAssertEqual(Config().relayURL, "wss://relay.swatch.lajward.dev")
     }
 }
+
+final class ManifestURLConfigTests: XCTestCase {
+    func testDefaultsToTheRelayAndCanBeOverridden() throws {
+        XCTAssertEqual(Config().manifestURL, "https://relay.swatch.lajward.dev/app/v1/manifest.json")
+        let old = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+        XCTAssertEqual(old.manifestURL, Config().manifestURL, "a config from before the setting gets the default")
+        let own = try JSONDecoder().decode(Config.self, from: Data(#"{"manifestURL":"https://example.dev/m.json"}"#.utf8))
+        XCTAssertEqual(own.manifestURL, "https://example.dev/m.json")
+        let off = try JSONDecoder().decode(Config.self, from: Data(#"{"manifestURL":""}"#.utf8))
+        XCTAssertEqual(off.manifestURL, "", "empty turns the check off")
+    }
+}

@@ -47,6 +47,32 @@ curl -H "Authorization: Bearer <token>" https://relay.sessionwatch.lajward.co/v1
 
 Locally, put `METRICS_TOKEN=…` in `relay/.dev.vars` (gitignored), run `wrangler dev` on port 8788 and `npm run smoke:metrics`.
 
+## App manifest
+
+`GET /app/v1/manifest.json` serves [`app/manifest.json`](app/manifest.json), bundled into the Worker at deploy
+(`src/app.ts`): `Cache-Control: public, max-age=300`, an `ETag` and `304` for `If-None-Match`. The Mac and iPhone apps
+read it at launch and every 6 h (iPhone: also when it comes to the foreground, at most hourly). Schema and rules:
+`AppManifest` / `UpdatePolicy` in `Sources/WatchProtocol/AppManifest.swift`.
+
+- `platforms.<mac|ios>.minimumVersion` (and optional `minimumBuild`, the iPhone `CFBundleVersion`): below it the
+  app shows a blocking "Update required" screen. It only blocks when there is a usable link (`downloadURL` on the
+  Mac, `storeURL` then `downloadURL` on the iPhone; https, `itms-apps://` or `itms-beta://`) and the minimum is not
+  above `latestVersion`.
+- `latestVersion` (+ optional `latestBuild`): a dismissible "update available" banner.
+- `announcements`: cards `{id, title, summary, body (small markdown) or blocks, platforms, minVersion, maxVersion,
+  startsAt, endsAt (ISO 8601), priority}`; tapping one opens it rendered in the app. Dismissed ids are remembered,
+  so give a changed card a new `id`. Content only, never code (App Store 2.5.2).
+- The apps fail open: a missing, unreachable or broken manifest never blocks; they keep the last good copy.
+
+To change it: edit `app/manifest.json`, run `npm run test:app` and `swift test --filter AppManifestTests`, then
+`npm run deploy`. Example announcement:
+
+```json
+{"id": "2026-12-relay-tier", "title": "Relay stays free", "summary": "What changes next year",
+ "body": "# Relay stays free\n\nNothing changes for you.\n\n- point one\n- point two",
+ "platforms": ["mac", "ios"], "startsAt": "2026-12-10T00:00:00Z", "endsAt": "2027-01-31T00:00:00Z", "priority": 1}
+```
+
 ## Limits
 
 - 32 streams per Mac.

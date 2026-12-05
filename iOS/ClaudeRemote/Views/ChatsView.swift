@@ -34,6 +34,7 @@ struct ChatsView: View {
                 StatusStrip(section: filterName.map { "chats · \(AccountSwitcher.shortName($0))" } ?? "chats")
                 AccountSwitcher(selection: $accountFilter)
                 BuddyBanner()
+                UpdateNotices()   // update banner + announcement cards (AppUpdates.swift)
                 if store.snapshot == nil {
                     Divider()
                     EmptyNote(text: "waiting for your mac…", hint: "chats appear once ClaudeWatch answers", busy: true)

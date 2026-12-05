@@ -1,4 +1,5 @@
 import Foundation
+import WatchProtocol
 
 public enum Paths {
     public static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
@@ -51,6 +52,9 @@ public enum Paths {
     /// Unsent composer text per chat (phone and desktop), 0600.
     public static var drafts: URL { support.appendingPathComponent("drafts.json") }
     /// "Continue at reset" requests from the phone or the Mac, 0600.
+    /// Last good app manifest (+ `.etag`) and the announcements dismissed on this Mac.
+    public static var manifestCache: URL { support.appendingPathComponent("manifest-cache.json") }
+    public static var announcementsSeen: URL { support.appendingPathComponent("announcements-seen.json") }
     public static var continueSchedule: URL { support.appendingPathComponent("continue-schedule.json") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
@@ -160,6 +164,9 @@ public struct Config: Codable, Sendable, Equatable {
     public var terminalApp: TerminalApp? = nil
     /// Let a paired iPhone open a terminal and run any command in it. Off by default: it is arbitrary command execution.
     public var remoteRunCommand: Bool = false
+    /// The over-the-air manifest: minimum / latest app version and announcements (relay `GET /app/v1/manifest.json`).
+    /// Empty: never checked.
+    public var manifestURL: String = AppManifest.defaultURL
 
     public init() {}
 
@@ -191,6 +198,7 @@ public struct Config: Codable, Sendable, Equatable {
         hiddenAccounts = try c.decodeIfPresent([String].self, forKey: .hiddenAccounts) ?? []
         terminalApp = try? c.decodeIfPresent(TerminalApp.self, forKey: .terminalApp)
         remoteRunCommand = try c.decodeIfPresent(Bool.self, forKey: .remoteRunCommand) ?? d.remoteRunCommand
+        manifestURL = try c.decodeIfPresent(String.self, forKey: .manifestURL) ?? d.manifestURL
     }
 
     /// Hides (or shows again) the account with this `hideKey`.
