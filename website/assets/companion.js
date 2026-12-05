@@ -66,7 +66,8 @@
     paused: false,
     dismissed: store(HIDE_KEY) === "1",
     drag: null, suppressClick: false,
-    ratio: 0, velocity: 0, jumped: false
+    ratio: 0, velocity: 0, jumped: false,
+    walk: null                   // "seat" | "home" while walking along the bottom: decide() may turn it round
   };
 
   function enabled() { return wide.matches && !st.dismissed; }
@@ -267,6 +268,7 @@
   var gen = 0;                       // bumped to cancel whatever walk, hop or crossfade is in flight
   function stopMotion() {
     gen++;
+    st.walk = null;
     layer.classList.remove("fade");
     pet.style.transition = ""; pet.style.opacity = "";
   }
@@ -350,7 +352,9 @@
     var x0 = st.x;
     face(st.homeX < x0);
     B.setPose(petHost, "walk");
-    animate(C.walkDuration(st.homeX - x0), function (p) { place(C.lerp(x0, st.homeX, ease(p))); }, seatOut);
+    st.walk = "home";
+    animate(C.walkDuration(st.homeX - x0), function (p) { place(C.lerp(x0, st.homeX, ease(p))); },
+      function () { st.walk = null; seatOut(); });
   }
 
   function arrive() {
@@ -363,9 +367,11 @@
     var from = st.x, tgt = seatTarget();
     face(tgt.x < from);
     B.setPose(petHost, "walk");
+    st.walk = "seat";
     animate(C.walkDuration(tgt.x - from), function (p) {
       place(C.lerp(from, seatTarget().x, ease(p)), 0, 1);
     }, function () {
+      st.walk = null;
       /* The visitor scrolled on while it walked: don't hop into a seat that is off screen. */
       if (seatsRatio() < 0.15) { walkHome(); return; }
       var x0 = st.x;
@@ -394,7 +400,11 @@
   }
 
   function decide() {
-    if (!enabled() || st.mode === "walking") return;
+    if (!enabled()) return;
+    /* Mid-walk along the bottom, the visitor scrolled back: turn round from where it is. */
+    if (st.walk === "home" && st.ratio >= 0.5) { stopMotion(); arrive(); return; }
+    if (st.walk === "seat" && st.ratio < 0.15) { stopMotion(); walkHome(); return; }
+    if (st.mode === "walking") return;
     var a = C.seatAction(st.mode, st.ratio);
     if (a === "arrive") arrive(); else if (a === "leave") leave();
   }
