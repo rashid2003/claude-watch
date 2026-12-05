@@ -45,6 +45,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     private var firstSnapshot = true
     private var sleepAssertion: IOPMAssertionID = 0
     private let work = DispatchQueue(label: "claude-watch.remote-actions")
+    /// CLI dirs and whether the `claude` CLI is found: looked up off the snapshot path, at most once a minute.
+    private var cliInfo: (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)?
+    private var cliInfoLoading = false
+    private let cliInfoQueue = DispatchQueue(label: "claude-watch.cli-info", qos: .utility)
     /// Set by WatchModel; the source of `systemHealth()` and of re-measuring after a clean.
     weak var systemWatch: SystemWatch?
     private var health: SystemHealth?
@@ -217,6 +221,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         m.replies = replies.all
         m.drafts = drafts.all
         m.scheduled = schedule.all
+        m.newChat = newChatSupport()
         let extra = broker.prompts
         guard !extra.isEmpty else { return m }
         // A terminal prompt the phone can answer (through the hook) replaces its view-only copy.
@@ -230,6 +235,62 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             }
         }
         return m
+    }
+
+    // MARK: New chat
+
+    /// What the phone's new-chat sheet needs to know about this Mac. The CLI lookup runs in the background; until the
+    /// first one finishes there is none.
+    private func newChatSupport() -> NewChatSupport? {
+        let info = lock.withLock { () -> (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)? in
+            if (cliInfo.map { Date().timeIntervalSince($0.at) > 60 } ?? true) && !cliInfoLoading {
+                cliInfoLoading = true
+                cliInfoQueue.async { [weak self] in self?.loadCLIInfo() }
+            }
+            return cliInfo
+        }
+        guard let info else { return nil }
+        let cfg = monitor.config
+        return NewChatSupport(cliFound: info.cliFound, cliDirs: info.dirs,
+                              terminalApp: cfg.terminalApp ?? (info.iterm ? .iterm2 : .terminal),
+                              runCommandAllowed: cfg.remoteRunCommand)
+    }
+
+    @discardableResult
+    private func loadCLIInfo() -> (cliFound: Bool, dirs: [CLIDir]) {
+        let dirs = CLIConfigDir.discover().map {
+            CLIDir(id: $0.profileId, name: $0.profile.name, accountUuid: $0.account?.identity, email: $0.account?.email)
+        }
+        let found = CLIRetry.binary(for: CLIConfigDir.profile(id: Profile.terminalId) ?? Profile(id: Profile.terminalId, name: "Terminal",
+                                                                                                    dataDir: Paths.home.appendingPathComponent(".claude"))) != nil
+        let iterm = TerminalInjector.isRunning("iTerm2")
+        lock.withLock { cliInfo = (Date(), found, dirs, iterm); cliInfoLoading = false }
+        return (found, dirs)
+    }
+
+    /// The phone's pre-flight, run again here on what the Mac sees now: the first thing that blocks, if any.
+    private func preflight(profileId: String, profile p: Profile, cwd: String, prompt: String, target: NewChatTarget,
+                           openWindow: Bool) -> NewChatPreflight.Issue? {
+        let info = lock.withLock({ cliInfo }).map { ($0.cliFound, $0.dirs) } ?? loadCLIInfo()
+        var snap = lock.withLock { latest }
+        snap?.newChat = NewChatSupport(cliFound: info.0, cliDirs: info.1)
+        let choice = NewChatChoice.list(target, snapshot: snap).first { $0.id == profileId }
+            ?? NewChatChoice(id: profileId, name: p.name, account: snap?.account(forProfile: profileId) ?? snap?.accounts.first { $0.id == profileId },
+                             cliDir: info.1.first { $0.id == profileId })
+        let check = checkFolder(cwd)
+        let folder: NewChatPreflight.Folder = check.map { !$0.exists ? .missing : $0.trusted ? .trusted : .untrusted } ?? .unknown
+        return NewChatPreflight.check(.init(target: target, openWindow: openWindow, connected: true, choice: choice,
+                                            support: snap?.newChat, folder: cwd, folderStatus: folder, prompt: prompt)).blocking.first
+    }
+
+    /// "Start in Terminal": a new terminal window in the folder running `claude` under the account's CLI login.
+    private func newChatWindow(profile p: Profile, cwd: String, prompt: String) -> (JobStatus, String?) {
+        guard let run = terminalProfile(for: p) else { return (.failed, "\(p.name) has no terminal (CLI) login on the Mac") }
+        guard let bin = CLIRetry.binary(for: run) else { return (.failed, "claude CLI not found") }
+        // The default dir runs with no CLAUDE_CONFIG_DIR, like HeadlessRunner does.
+        let dir = run.id == Profile.terminalId ? nil : CLIConfigDir(dir: run.dataDir, isDefault: false).env
+        let app = TerminalLaunch.app(for: monitor.config.terminalApp)
+        return result(TerminalLaunch.open(TerminalLaunch.newChat(binary: bin, cwd: cwd, configDir: dir, prompt: prompt), in: app))
     }
 
     // MARK: Drafts
@@ -406,12 +467,26 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.info.isTerminalChat, !runner.isRunning(sessionId: id) { return (409, "Stop this chat in the terminal on the Mac") }
         case .move(let id, _):
             if session(id)?.info.isTerminalChat == true { return (409, "Terminal chats can't be moved to another window") }
-        case .newChat(let p, let cwd, let prompt, let trust, let target):
+        case .newChat(let p, let cwd, let prompt, let trust, let target, let window):
             guard let prof = profile(p) else { return (404, "Unknown account") }
             if target == .desktop, prof.isTerminal { return (400, "Start terminal chats in a terminal on the Mac") }
             guard FileManager.default.fileExists(atPath: cwd) else { return (400, "No such folder on the Mac: \(cwd)") }
-            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (400, "Write a prompt first") }
-            if !trust && !WorkspaceTrust.isTrusted(cwd) { return (409, DesktopActions.untrustedMessage) }
+            if let issue = preflight(profileId: p, profile: prof, cwd: cwd, prompt: prompt, target: target, openWindow: window) {
+                switch issue.code {
+                case .noFolder, .folderMissing, .noPrompt, .promptTooLong, .noAccount: return (400, issue.message)
+                default: return (409, issue.message)
+                }
+            }
+            // In a window, claude asks about the folder itself.
+            if !trust && !window && !WorkspaceTrust.isTrusted(cwd) { return (409, DesktopActions.untrustedMessage) }
+        case .runCommand(let cwd, _):
+            guard monitor.config.remoteRunCommand else {
+                return (403, "Running commands from the iPhone is off. Turn it on in Session Watch → Settings on the Mac")
+            }
+            var dir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: cwd, isDirectory: &dir), dir.boolValue else {
+                return (400, "No such folder on the Mac: \(cwd)")
+            }
         case .retry(let item), .cancelRetry(let item):
             guard lock.withLock({ latest })?.queue.contains(where: { $0.id == item }) == true else { return (404, "Not in the retry queue") }
         case .quitApp(let id):
@@ -589,8 +664,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.info.isTerminalChat { return (.failed, "Stop this chat in the terminal on the Mac") }
             return result(DesktopActions.stop(session: s.info, profile: p))
 
-        case .newChat(let pid, let cwd, let prompt, let trust, let target):
+        case .newChat(let pid, let cwd, let prompt, let trust, let target, let window):
             guard let p = profile(pid), target == .terminal || !p.isTerminal else { return (.failed, "Unknown account") }
+            if target == .terminal, window {
+                let r = newChatWindow(profile: p, cwd: cwd, prompt: prompt)
+                monitor.refreshNow()
+                return r
+            }
             if target == .terminal {
                 // The account's own terminal login when it has one, else its desktop token.
                 let run = terminalProfile(for: p) ?? p
@@ -676,6 +756,11 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
         case .openOnMac(let id):
             return openOnMac(id)
+
+        case .runCommand(let cwd, let command):
+            // Checked again here: the setting may have been turned off since the check.
+            guard monitor.config.remoteRunCommand else { return (.failed, "Running commands from the iPhone is off on the Mac") }
+            return result(TerminalLaunch.open(TerminalLaunch.inFolder(cwd, command), in: TerminalLaunch.app(for: monitor.config.terminalApp)))
         }
     }
 

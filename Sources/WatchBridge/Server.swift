@@ -9,7 +9,8 @@ public enum BridgeCommand: Sendable {
     case sendNow(id: String)
     case answer(chatId: String, promptId: String, decision: PromptDecision, answers: [String: String]? = nil)
     case stop(chatId: String)
-    case newChat(profileId: String, cwd: String, prompt: String, trust: Bool, target: NewChatTarget)
+    /// `openWindow` (terminal target): a new terminal window running `claude`, not a background run.
+    case newChat(profileId: String, cwd: String, prompt: String, trust: Bool, target: NewChatTarget, openWindow: Bool = false)
     case retry(itemId: String)
     case cancelRetry(itemId: String)
     case setMode(profileId: String, mode: RetryMode)
@@ -30,6 +31,8 @@ public enum BridgeCommand: Sendable {
     case cancelScheduledContinue(chatId: String)
     /// Bring the chat up where it runs on the Mac: its terminal (a new one if none is open) or its Claude window.
     case openOnMac(chatId: String)
+    /// Open a new terminal window in `cwd` and type `command` (only when the Mac's Settings allow it).
+    case runCommand(cwd: String, command: String)
 
     public var name: String {
         switch self {
@@ -56,6 +59,7 @@ public enum BridgeCommand: Sendable {
         case .scheduleContinue: "schedule-continue"
         case .cancelScheduledContinue: "schedule-cancel"
         case .openOnMac: "open"
+        case .runCommand: "run-command"
         }
     }
 
@@ -63,7 +67,7 @@ public enum BridgeCommand: Sendable {
         switch self {
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
         case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c): c
-        case .newChat(let p, _, _, _, _), .setMode(let p, _): p
+        case .newChat(let p, _, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
         case .undoMove(let i), .cancelMove(let i): i
@@ -73,6 +77,8 @@ public enum BridgeCommand: Sendable {
         case .cleanDisk(let t): t.joined(separator: ",")
         case .setAutoAct(let on): on ? "on" : "off"
         case .setAccountHidden(let key, _): key
+        // The audit log keeps what was run, and where.
+        case .runCommand(let cwd, let command): cwd + " $ " + String(command.prefix(500))
         }
     }
 }
@@ -522,7 +528,13 @@ public final class BridgeServer: @unchecked Sendable {
         switch (p.first, p.count, p.last) {
         case ("chats", 2, "new"):
             let b = req.decode(NewChatBody.self)
-            cmd = b.map { .newChat(profileId: $0.profileId, cwd: $0.cwd, prompt: $0.prompt, trust: $0.trust == true, target: $0.target ?? .desktop) }
+            cmd = b.map { .newChat(profileId: $0.profileId, cwd: $0.cwd, prompt: $0.prompt, trust: $0.trust == true,
+                                   target: $0.target ?? .desktop, openWindow: $0.target == .terminal && $0.openWindow == true) }
+        case ("terminal", 2, "run"):
+            cmd = req.decode(RunCommandBody.self).flatMap { b in
+                let c = b.command.trimmingCharacters(in: .whitespacesAndNewlines)
+                return c.isEmpty || b.cwd.isEmpty ? nil : .runCommand(cwd: b.cwd, command: c)
+            }
         case ("chats", 3, "reply"):
             let b = req.decode(ReplyBody.self)
             cmd = b.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .reply(chatId: p[1], text: $0.text) }

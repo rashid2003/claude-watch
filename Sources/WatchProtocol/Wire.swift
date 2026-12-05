@@ -246,10 +246,13 @@ public struct NewChatBody: Codable, Sendable {
     /// Where the chat starts: the account's desktop window, or a background `claude` run (a terminal chat).
     /// Absent from older phones, which mean the desktop.
     public var target: NewChatTarget?
+    /// Terminal target: open a new terminal window on the Mac running `claude` (the prompt may be empty) instead of
+    /// a background run. Phones send it only to Macs that list `Snapshot.newChat`; older Macs ignore it.
+    public var openWindow: Bool?
     public init(requestId: String = UUID().uuidString, profileId: String, cwd: String, prompt: String, trust: Bool? = nil,
-                target: NewChatTarget? = nil) {
+                target: NewChatTarget? = nil, openWindow: Bool? = nil) {
         self.requestId = requestId; self.profileId = profileId; self.cwd = cwd; self.prompt = prompt; self.trust = trust
-        self.target = target
+        self.target = target; self.openWindow = openWindow
     }
 }
 

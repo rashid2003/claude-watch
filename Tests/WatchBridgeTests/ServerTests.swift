@@ -298,6 +298,33 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(BridgeCommand.setAccountHidden(key: "acct/org", hidden: true).target, "acct/org")
     }
 
+    func testNewChatWindowAndRunCommandRoutes() async throws {
+        let token = try await pair()
+        // "Start in Terminal": the window flag only counts for the terminal target; older phones send none.
+        let (a, _) = try await request("POST", "/v1/chats/new", token: token,
+                                       body: NewChatBody(profileId: "terminal:claude-1", cwd: "/tmp", prompt: "", target: .terminal, openWindow: true))
+        let (b, _) = try await request("POST", "/v1/chats/new", token: token,
+                                       body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .desktop, openWindow: true))
+        let (c, _) = try await request("POST", "/v1/chats/new", token: token,
+                                       body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .terminal))
+        XCTAssertEqual([a, b, c], [202, 202, 202])
+        let windows = handler.commands.map { cmd -> Bool? in
+            if case .newChat(_, _, _, _, _, let w) = cmd { return w } else { return nil }
+        }
+        XCTAssertEqual(windows, [true, false, false])
+
+        let (d, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: " make test "))
+        XCTAssertEqual(d, 202)
+        XCTAssertEqual(handler.performed.last, "run-command")
+        guard case .runCommand(let cwd, let command)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual([cwd, command], ["/tmp", "make test"])
+        XCTAssertEqual(handler.commands.last?.target, "/tmp $ make test", "the audit log keeps what was run")
+
+        let (e, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: "  "))
+        let (f, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "", command: "ls"))
+        XCTAssertEqual([e, f], [400, 400])
+    }
+
     func testSystemRoutesAndCommands() async throws {
         let token = try await pair()
         let (none, _) = try await request("GET", "/v1/system", token: token)

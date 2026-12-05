@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 import WatchCore
+import WatchProtocol
 
 /// Edits config.json (through `WatchModel.updateConfig`). Used by the main window's Settings
 /// section and the standard Settings scene (⌘,).
@@ -136,6 +137,15 @@ struct SettingsView: View {
                 if let e = terminalHook.error {
                     Text(e).font(Theme.monoSmall).foregroundStyle(Theme.red)
                 }
+                Picker("New terminals open in", selection: bind(\.terminalApp)) {
+                    Text("Auto (iTerm2 if running)").tag(TerminalApp?.none)
+                    ForEach(TerminalApp.allCases, id: \.self) { Text($0.label).tag(TerminalApp?.some($0)) }
+                }
+                Toggle("Run commands from iPhone", isOn: bind(\.remoteRunCommand))
+                Text(cfg.remoteRunCommand
+                     ? "A paired iPhone can open a terminal here and run any command in it. Every one is written to the remote log."
+                     : "Off: the iPhone can start claude in a new terminal, but not run other commands.")
+                    .font(Theme.monoSmall).foregroundStyle(cfg.remoteRunCommand ? Theme.yellow : .secondary)
                 if bridgeNeedsRestart {
                     HStack {
                         Text("Restart Session Watch to apply the bridge change.").foregroundStyle(Theme.yellow)

@@ -1,4 +1,5 @@
 import Foundation
+import WatchProtocol
 
 /// Continues a chat under another account: copies its transcript into that account's `claude` config dir under a
 /// fresh session id (the source is never touched), so `claude --resume <new id>` there picks it up.
@@ -62,21 +63,59 @@ public enum TranscriptCopier {
     }
 }
 
-/// Opens a new Terminal window that resumes a chat with the `claude` CLI.
+/// Opens a new terminal window (Terminal, iTerm2, or a tmux window) and types a command into it: resuming a chat,
+/// starting a new one, or a command the phone sent.
 public enum TerminalLaunch {
+    public typealias Exec = @Sendable (String, [String]) -> (status: Int32, out: String)
+
     /// `cd '<cwd>' && CLAUDE_CONFIG_DIR='<dir>' '<claude>' --resume '<id>'` (no config dir for `~/.claude`).
     public static func command(binary: String, cliSessionId: String, cwd: String, configDir: String?) -> String {
+        claude(binary: binary, args: ["--resume", quote(cliSessionId)], cwd: cwd, configDir: configDir)
+    }
+
+    /// `cd '<cwd>' && CLAUDE_CONFIG_DIR='<dir>' '<claude>' -- '<prompt>'`: an interactive chat that starts on the
+    /// prompt (none: an empty chat). `--` keeps a prompt that starts with "-" from reading as a flag.
+    public static func newChat(binary: String, cwd: String, configDir: String?, prompt: String?) -> String {
+        let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return claude(binary: binary, args: p.isEmpty ? [] : ["--", quote(p)], cwd: cwd, configDir: configDir)
+    }
+
+    /// `cd '<cwd>' && <command>`: the command as typed, run in the folder.
+    public static func inFolder(_ cwd: String, _ command: String) -> String {
+        let c = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cwd.isEmpty ? c : "cd " + quote(cwd) + " && " + c
+    }
+
+    private static func claude(binary: String, args: [String], cwd: String, configDir: String?) -> String {
         var parts: [String] = []
         if !cwd.isEmpty { parts.append("cd " + quote(cwd) + " &&") }
         if let configDir { parts.append("CLAUDE_CONFIG_DIR=" + quote(configDir)) }
-        parts += [quote(binary), "--resume", quote(cliSessionId)]
+        parts += [quote(binary)] + args
         return parts.joined(separator: " ")
     }
 
     /// Single-quoted for zsh/bash: `'` becomes `'\''`.
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    static let script = """
+    /// Where a new window opens. The setting wins when it can work (tmux needs a running server); with no
+    /// setting, iTerm2 when it's running, else Terminal.
+    public static func pick(_ preference: TerminalApp?, itermRunning: Bool, tmuxRunning: Bool) -> TerminalApp {
+        switch preference {
+        case .tmux? where tmuxRunning: .tmux
+        case .iterm2?: .iterm2
+        case .terminal?: .terminal
+        default: itermRunning ? .iterm2 : .terminal
+        }
+    }
+
+    /// `pick` with what's running on this Mac now.
+    public static func app(for preference: TerminalApp?) -> TerminalApp {
+        let tmux = preference == .tmux ? TerminalInjector.findTmux() : nil
+        return pick(preference, itermRunning: preference == nil && TerminalInjector.isRunning("iTerm2"),
+                    tmuxRunning: tmux.map { TerminalInjector.run($0, ["has-session"]).status == 0 } ?? false)
+    }
+
+    static let terminalScript = """
     on run argv
       tell application "Terminal"
         activate
@@ -86,12 +125,41 @@ public enum TerminalLaunch {
     end run
     """
 
-    /// Runs `command` in a new Terminal window.
-    public static func open(_ command: String) -> Result<String, RetryError> {
-        let r = TerminalInjector.run("/usr/bin/osascript", ["-e", script, command])
-        guard r.status == 0 else {
-            return .failure(RetryError(message: "Couldn't open Terminal (allow Session Watch to control it in System Settings → Privacy → Automation)"))
+    static let itermScript = """
+    on run argv
+      tell application "iTerm2"
+        activate
+        set w to (create window with default profile)
+        tell current session of w to write text (item 1 of argv)
+      end tell
+      return "ok"
+    end run
+    """
+
+    /// Runs `command` in a new window of `app`. tmux: a new window in the most recent session, the command typed
+    /// into its shell (so the window stays when it ends).
+    public static func open(_ command: String, in app: TerminalApp = .terminal, exec: Exec = TerminalInjector.run,
+                            tmuxPath: String? = TerminalInjector.findTmux()) -> Result<String, RetryError> {
+        switch app {
+        case .tmux:
+            guard let tmux = tmuxPath else { return .failure(RetryError(message: "tmux isn't installed on the Mac")) }
+            let w = exec(tmux, ["new-window", "-P", "-F", "#{pane_id}"])
+            let pane = w.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard w.status == 0, !pane.isEmpty else {
+                return .failure(RetryError(message: "tmux couldn't open a window (is a tmux session running?)"))
+            }
+            let r = exec(tmux, ["send-keys", "-t", pane, "-l", command])
+            guard r.status == 0, exec(tmux, ["send-keys", "-t", pane, "Enter"]).status == 0 else {
+                return .failure(RetryError(message: "tmux refused the command: \(r.out)"))
+            }
+            return .success("Opened in a new tmux window")
+        case .terminal, .iterm2:
+            let r = exec("/usr/bin/osascript", ["-e", app == .iterm2 ? itermScript : terminalScript, command])
+            guard r.status == 0 else {
+                return .failure(RetryError(message: "Couldn't open \(app.label) (allow Session Watch to control it in "
+                                           + "System Settings → Privacy & Security → Automation)"))
+            }
+            return .success("Opened in a new \(app.label) window")
         }
-        return .success("Opened in a new Terminal window")
     }
 }
