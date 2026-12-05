@@ -101,6 +101,8 @@ public struct TerminalInjector: Sendable {
     }
 
     /// The visible text of the tab/session on a tty ("none" when the app has no such tab).
+    /// Index specifiers, not `repeat with t in tabs`: `contents of t` on a loop variable dereferences the
+    /// variable and returns "tab 1 of window id …" instead of the screen text.
     static func contentsScript(app: App) -> String {
         if app == iTerm {
             return """
@@ -108,9 +110,9 @@ public struct TerminalInjector: Sendable {
               set theTTY to item 1 of argv
               tell application "iTerm2"
                 repeat with w in windows
-                  repeat with t in tabs of w
-                    repeat with s in sessions of t
-                      if tty of s is theTTY then return contents of s
+                  repeat with i from 1 to (count tabs of w)
+                    repeat with j from 1 to (count sessions of tab i of w)
+                      if tty of session j of tab i of w is theTTY then return contents of session j of tab i of w
                     end repeat
                   end repeat
                 end repeat
@@ -124,8 +126,8 @@ public struct TerminalInjector: Sendable {
           set theTTY to item 1 of argv
           tell application "Terminal"
             repeat with w in windows
-              repeat with t in tabs of w
-                if tty of t is theTTY then return contents of t
+              repeat with i from 1 to (count tabs of w)
+                if tty of tab i of w is theTTY then return contents of tab i of w
               end repeat
             end repeat
           end tell

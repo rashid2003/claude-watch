@@ -116,6 +116,39 @@ final class AnswerEverywhereTests: XCTestCase {
         XCTAssertFalse(TerminalInjector.showsPrompt(idle), "a typed '1.' in the input box is not a prompt")
     }
 
+    /// `contents of t` on a `repeat with t in tabs` variable returns "tab 1 of window id …", not the
+    /// screen, so every terminal answer failed with "The prompt isn't showing" (2026-12-05).
+    func testScreenScriptsReadTextNotTheTabReference() {
+        for app in [TerminalInjector.iTerm, TerminalInjector.terminalApp] {
+            let script = TerminalInjector.contentsScript(app: app)
+            XCTAssertFalse(script.contains("contents of t\n") || script.contains("contents of s\n"), app.name)
+            XCTAssertTrue(script.contains(" of tab i of w"), app.name)
+        }
+    }
+
+    func testRealTerminalScreenWhenAvailable() throws {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        probe.arguments = ["-x", "Terminal"]
+        try probe.run(); probe.waitUntilExit()
+        try XCTSkipIf(probe.terminationStatus != 0 || ProcessInfo.processInfo.environment["CI"] != nil, "Terminal not running")
+        let tty = Process(), ttyOut = Pipe()
+        tty.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        tty.arguments = ["-e", "tell application \"Terminal\" to get tty of tab 1 of window 1"]
+        tty.standardOutput = ttyOut; tty.standardError = Pipe()
+        try tty.run(); tty.waitUntilExit()
+        let name = String(decoding: ttyOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try XCTSkipIf(tty.terminationStatus != 0 || name.isEmpty, "no Terminal window / no Automation permission")
+        let run = Process(), out = Pipe()
+        run.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        run.arguments = ["-e", TerminalInjector.contentsScript(app: TerminalInjector.terminalApp), name]
+        run.standardOutput = out; run.standardError = Pipe()
+        try run.run(); run.waitUntilExit()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertFalse(text.hasPrefix("tab "), "got the tab reference instead of its text: \(text.prefix(40))")
+    }
+
     func testNoKeyWhenThePromptIsGone() {
         var sent = false
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("inj-\(UUID().uuidString.prefix(6))")
