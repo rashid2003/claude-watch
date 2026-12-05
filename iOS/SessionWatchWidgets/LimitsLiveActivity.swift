@@ -12,6 +12,8 @@ struct LimitsLiveActivity: Widget {
         ActivityConfiguration(for: LimitsActivityAttributes.self) { context in
             LockScreenLimits(limits: context.state, macName: context.attributes.macName,
                              offline: context.isStale || context.state.disconnected)
+                // A tap outside the buttons opens the first chat waiting, or the app.
+                .widgetURL(context.state.asks?.first.map { AppLink.chat($0.chat) })
                 .activityBackgroundTint(WTheme.graphite.opacity(0.92))
                 .activitySystemActionForegroundColor(WTheme.clay)
         } dynamicIsland: { context in
@@ -32,7 +34,11 @@ struct LimitsLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 6) {
-                        ForEach(l.accounts.prefix(3)) { AccountLine(account: $0, compact: true).dimmed(offline) }
+                        if let asks = l.asks, !asks.isEmpty, !offline {
+                            AskList(asks: asks, total: max(l.prompts, asks.count), limit: 1)
+                        } else {
+                            ForEach(l.accounts.prefix(3)) { AccountLine(account: $0, compact: true).dimmed(offline) }
+                        }
                         if offline { OfflineNote(lastSeen: l.updatedDate, reason: l.offline) }
                     }
                     .padding(.horizontal, 4)
@@ -75,6 +81,7 @@ struct LimitsLiveActivity: Widget {
                 .tint(offline ? Color.gray : head?.state == .limited ? WTheme.red : WTheme.level(head?.pressure))
                 .opacity(offline ? 0.5 : 1)
             }
+            .widgetURL(l.asks?.first.map { AppLink.chat($0.chat) })
             .keylineTint(WTheme.clay)
         }
     }
@@ -96,9 +103,14 @@ struct LockScreenLimits: View {
                 StatusTags(limits: limits, offline: offline)
             }
             .font(WTheme.mono(12))
-            ForEach(limits.accounts) { AccountLine(account: $0, compact: limits.accounts.count > 2).dimmed(offline) }
-            if limits.hidden > 0 {
-                Text("+\(limits.hidden) more").font(WTheme.mono(10)).foregroundStyle(WTheme.dim)
+            if let asks = limits.asks, !asks.isEmpty {
+                // What needs you comes first; the limits come back once it's answered (160 pt is all there is).
+                AskList(asks: asks, total: max(limits.prompts, asks.count), limit: offline ? 1 : 2, offline: offline)
+            } else {
+                ForEach(limits.accounts) { AccountLine(account: $0, compact: limits.accounts.count > 2).dimmed(offline) }
+                if limits.hidden > 0 {
+                    Text("+\(limits.hidden) more").font(WTheme.mono(10)).foregroundStyle(WTheme.dim)
+                }
             }
             if offline { OfflineNote(lastSeen: limits.updatedDate, reason: limits.offline) }
         }
@@ -225,6 +237,7 @@ extension View {
     LimitsLiveActivity()
 } contentStates: {
     LiveLimits.sample
+    LiveLimits.sampleAsks
     LiveLimits.sampleOffline
     LiveLimits.sampleAsleep
 }
@@ -232,5 +245,15 @@ extension View {
 private extension LiveLimits {
     static var sampleOffline: LiveLimits { var l = sample; l.connected = false; return l }
     static var sampleAsleep: LiveLimits { sample.goingOffline(LiveLimits.Offline.sleep) }
+    static var sampleAsks: LiveLimits {
+        var l = sample
+        l.prompts = 3
+        l.asks = [LiveAsk(id: "p1", chat: "c1", title: "Fix the login bug", account: "lajward.dev", summary: "Bash: swift test",
+                          kind: .permission),
+                  LiveAsk(id: "p2", chat: "c2", title: "Pick a database", account: "hamagan.com", summary: "Which database?",
+                          kind: .choice, options: ["Postgres", "SQLite", "Neither"], question: "Which database?"),
+                  LiveAsk(id: "p3", chat: "c3", title: "Plan the migration", account: "lajward.dev", summary: "Plan ready", kind: .plan)]
+        return l
+    }
 }
 #endif
