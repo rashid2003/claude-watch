@@ -107,16 +107,18 @@ document.documentElement.classList.add("js");
 
 <!-- ================= LIMITS ================= -->
 <section class="sec wrap" id="limits">
-  <div class="center reveal">
-    <span class="kicker">Limits</span>
-    <h2>Every chat comes back. Not just the one you left open.</h2>
-    <p class="intro">Dead chats wait in a queue on your Mac, not inside a session. Close the window at midnight, let the Mac sleep, hit a weekly cap that resets on Thursday — the chat still comes back, on the account it belongs to. For Claude, that means the 5-hour and weekly caps.</p>
-  </div>
-  <div class="visual v-limits reveal d1">
-    <figure class="shot shot-mac" id="forecast">
-      <picture><source type="image/webp" srcset="assets/shots/mac-overview-light.webp"><img src="assets/shots/mac-overview-light.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Session Watch overview window in light mode. Personal is at 38% of its 5-hour limit and safe. Acme is limited until 4:00 AM, with three chats that hit the limit. Labs is at 81%, about 42 minutes from its cap at this pace. Each account has UI, CLI and Off retry buttons, and the retry queue is below."></picture>
-      <figcaption id="resume"><i aria-hidden="true"></i>Under the accounts is the retry queue. Acme's chats go out when its cap resets. Personal's chat came back and replied in 14 s. A chat that stayed silent three times waits for you.</figcaption>
-    </figure>
+  <div class="split">
+    <div class="split-copy reveal">
+      <span class="kicker">Limits</span>
+      <h2>Every chat comes back. Not just the one you left open.</h2>
+      <p class="intro">Dead chats wait in a queue on your Mac, not inside a session. Close the window at midnight, let the Mac sleep, hit a weekly cap that resets on Thursday — the chat still comes back, on the account it belongs to. For Claude, that means the 5-hour and weekly caps.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <figure class="shot shot-mac" id="forecast">
+        <picture><source type="image/webp" srcset="assets/shots/mac-overview-light.webp"><img src="assets/shots/mac-overview-light.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Session Watch overview window in light mode. Personal is at 38% of its 5-hour limit and safe. Acme is limited until 4:00 AM, with three chats that hit the limit. Labs is at 81%, about 42 minutes from its cap at this pace. Each account has UI, CLI and Off retry buttons, and the retry queue is below."></picture>
+        <figcaption id="resume"><i aria-hidden="true"></i>Under the accounts is the retry queue. Acme's chats go out when its cap resets. Personal's chat came back and replied in 14 s. A chat that stayed silent three times waits for you.</figcaption>
+      </figure>
+    </div>
   </div>
   <div class="feats f3 reveal d2">
     <div class="feat"><h3><span class="fi">▸</span>Usage per account</h3><p>5-hour and weekly usage, token totals and your current pace, for every account you run.</p></div>
@@ -130,7 +132,7 @@ document.documentElement.classList.add("js");
 
 <!-- ================= COMPARISON ================= -->
 <section class="sec wrap" id="fair">
-  <div class="center reveal">
+  <div class="sec-head reveal">
     <span class="kicker">To be fair</span>
     <h2>What Claude Code already does, and where it stops.</h2>
     <p class="intro">Claude Code ships <code>autoContinueAtUsageLimit</code>, on by default in interactive sessions on a claude.ai subscription since v2.1.234. It's good, it's free, and it covers the common case. Here is exactly what it covers, from Anthropic's own documentation.</p>
@@ -157,19 +159,21 @@ document.documentElement.classList.add("js");
 
 <!-- ================= ACCOUNTS ================= -->
 <section class="sec wrap" id="accounts">
-  <div class="center reveal">
-    <span class="kicker">Many accounts</span>
-    <h2>Your personal account and every work org, in one window.</h2>
-    <p class="intro">The Claude desktop app makes you open a separate window for each account. Session Watch finds every profile and every Claude Code config folder on your Mac, groups them by the real account and org, and shows them side by side.</p>
-  </div>
-  <div class="visual v-accounts reveal d1">
-    <div class="duo">
-      <figure class="shot shot-mac back">
-        <picture><source type="image/webp" srcset="assets/shots/mac-chats.webp"><img src="assets/shots/mac-chats.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Chats view: cards for all accounts, Personal (free), Acme (limited until 4:00 AM) and Labs (working), with their 5-hour and weekly usage. Below them, chats are grouped into needs you, working and recent."></picture>
-      </figure>
-      <figure class="shot shot-mac front">
-        <picture><source type="image/webp" srcset="assets/shots/mac-allchats.webp"><img src="assets/shots/mac-allchats.png" width="1640" height="1120" loading="lazy" decoding="async" alt="The All chats window for Acme: seven chats, each with its folder, when it was last active and a Move to button. Under them, recent moves with Undo links."></picture>
-      </figure>
+  <div class="split split-flip">
+    <div class="split-copy reveal">
+      <span class="kicker">Many accounts</span>
+      <h2>Your personal account and every work org, in one window.</h2>
+      <p class="intro">The Claude desktop app makes you open a separate window for each account. Session Watch finds every profile and every Claude Code config folder on your Mac, groups them by the real account and org, and shows them side by side.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <div class="duo">
+        <figure class="shot shot-mac back">
+          <picture><source type="image/webp" srcset="assets/shots/mac-chats.webp"><img src="assets/shots/mac-chats.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Chats view: cards for all accounts, Personal (free), Acme (limited until 4:00 AM) and Labs (working), with their 5-hour and weekly usage. Below them, chats are grouped into needs you, working and recent."></picture>
+        </figure>
+        <figure class="shot shot-mac front">
+          <picture><source type="image/webp" srcset="assets/shots/mac-allchats.webp"><img src="assets/shots/mac-allchats.png" width="1640" height="1120" loading="lazy" decoding="async" alt="The All chats window for Acme: seven chats, each with its folder, when it was last active and a Move to button. Under them, recent moves with Undo links."></picture>
+        </figure>
+      </div>
     </div>
   </div>
   <div class="feats reveal d2">
@@ -182,15 +186,17 @@ document.documentElement.classList.add("js");
 
 <!-- ================= MAC HEALTH ================= -->
 <section class="sec wrap" id="mac">
-  <div class="center reveal">
-    <span class="kicker">This Mac</span>
-    <h2>Long agent runs wear a Mac down. This keeps it alive.</h2>
-    <p class="intro">Memory, swap, CPU load, thermal state and free disk, sampled every five seconds with a 30-minute trend — plus the apps using the most of each. When it goes bad you hear about it, and you can act without being at the desk.</p>
-  </div>
-  <div class="visual v-mac reveal d1">
-    <figure class="shot shot-mac">
-      <picture><source type="image/webp" srcset="assets/shots/mac-health.webp"><img src="assets/shots/mac-health.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The System view: the Mac is under pressure, with swap at 8 GB of 10 GB. Memory, swap, CPU load and disk are shown as bars with 30-minute trends. Below are the top apps, Claude · Labs first at 6.4 GB, each with Quit and Kill buttons, and actions to close idle Claude windows or free up disk."></picture>
-    </figure>
+  <div class="split">
+    <div class="split-copy reveal">
+      <span class="kicker">This Mac</span>
+      <h2>Long agent runs wear a Mac down. This keeps it alive.</h2>
+      <p class="intro">Memory, swap, CPU load, thermal state and free disk, sampled every five seconds with a 30-minute trend — plus the apps using the most of each. When it goes bad you hear about it, and you can act without being at the desk.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <figure class="shot shot-mac">
+        <picture><source type="image/webp" srcset="assets/shots/mac-health.webp"><img src="assets/shots/mac-health.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The System view: the Mac is under pressure, with swap at 8 GB of 10 GB. Memory, swap, CPU load and disk are shown as bars with 30-minute trends. Below are the top apps, Claude · Labs first at 6.4 GB, each with Quit and Kill buttons, and actions to close idle Claude windows or free up disk."></picture>
+      </figure>
+    </div>
   </div>
   <div class="feats reveal d2">
     <div class="feat"><h3><span class="fi">✳</span>Rated, not just graphed</h3><p>OK, under pressure or critical — from swap, free disk, load per core, memory pressure and thermals.</p></div>
@@ -202,7 +208,7 @@ document.documentElement.classList.add("js");
 
 <!-- ================= IPHONE ================= -->
 <section class="sec wrap" id="phone">
-  <div class="center reveal">
+  <div class="sec-head reveal">
     <span class="kicker">iPhone</span>
     <h2>The Mac does the work. Your iPhone is how you reach it.</h2>
     <p class="intro">Follow a chat as it streams, reply, answer a permission prompt, start a new run in any folder, retry the queue or close idle windows — from the sofa, the train or bed. Face ID locks the app; widgets and a Live Activity keep usage on your lock screen.</p>
@@ -218,7 +224,7 @@ document.documentElement.classList.add("js");
       <picture><source type="image/webp" srcset="assets/shots/ios-mac.webp"><img src="assets/shots/ios-mac.png" width="804" height="1748" loading="lazy" decoding="async" alt="The Mac tab on the iPhone: the Mac is under pressure, with memory, swap, CPU and disk bars, the top apps with stop buttons, and buttons to close idle Claude windows or free up disk."></picture>
     </figure>
   </div>
-  <p class="center reveal phones-note">The iPhone app is in TestFlight today. The Mac app is the whole product without it.</p>
+  <p class="reveal phones-note">The iPhone app is in TestFlight today. The Mac app is the whole product without it.</p>
 </section>
 
 <!-- ================= PRIVACY ================= -->

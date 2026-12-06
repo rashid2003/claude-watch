@@ -154,27 +154,38 @@ section{position:relative;z-index:1}
 .sec .intro{font-size:clamp(18px,2vw,20px);color:var(--dim);margin-top:20px;max-width:620px;line-height:1.55}
 .center{text-align:center}
 .center .intro{margin-left:auto;margin-right:auto}
-.visual{margin:64px auto 0}
-.v-limits{max-width:900px}
-.v-accounts{max-width:1000px}
-.v-mac{max-width:880px}
-.feats{display:grid;grid-template-columns:repeat(4,1fr);gap:30px 34px;margin:72px auto 0;max-width:1040px}
-.feats.f3{grid-template-columns:repeat(3,1fr);max-width:900px}
+/* Feature sections: copy (~40%) beside the shot (~60%), alternating sides; the shot runs a little
+   past the text column into the page margin when there is room. Stacked, copy first, under 1000px. */
+.split{display:grid;grid-template-columns:minmax(0,1fr);gap:48px}
+.split h2{font-size:clamp(32px,3.6vw,46px);line-height:1.08}
+.split .intro{font-size:clamp(17px,1.5vw,19px)}
+.split-shot{min-width:0;max-width:860px}
+@media (min-width:1000px){
+  .split{grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:64px;align-items:center}
+  .split-flip{grid-template-columns:minmax(0,6fr) minmax(0,4fr)}
+  .split-flip .split-copy{order:2}
+  .split-shot{max-width:none}
+}
+@media (min-width:1240px){
+  .split-shot{margin-right:-72px}
+  .split-flip .split-shot{margin-right:0;margin-left:-72px}
+}
+.sec-head .intro{max-width:640px}
+.feats{display:grid;grid-template-columns:repeat(4,1fr);gap:30px 34px;margin:80px 0 0;padding-top:40px;border-top:1px solid var(--line)}
+.feats.f3{grid-template-columns:repeat(3,1fr)}
 @media (max-width:900px){.feats,.feats.f3{grid-template-columns:1fr 1fr}}
 @media (max-width:560px){.feats,.feats.f3{grid-template-columns:1fr}}
 .feat h3{font-size:16px;font-weight:650;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}
 .feat h3 .fi{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:rgba(217,119,87,.14);color:var(--clay);font-size:13px;flex:none}
 .feat p{font-size:15px;color:var(--dim);margin-top:7px;line-height:1.5}
 
-.visual{position:relative}
-.visual::before{content:"";position:absolute;inset:10%;background:radial-gradient(50% 50% at 50% 50%,rgba(217,119,87,.25),transparent 70%);filter:blur(50px);z-index:-1}
 /* ---------- real screenshots ---------- */
 .shot{margin:0;position:relative}
 .shot img{display:block;width:100%;height:auto}
 /* Mac windows: the screenshots are the window itself, with macOS's 10pt corners (20px of 2080). */
 .shot-mac > picture:not(.hero-pet) > img{border-radius:.96%/1.16%;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 40px 90px rgba(0,0,0,.55),0 24px 70px rgba(217,119,87,.16)}
 .shot-mac.front > picture > img{border-radius:1.22%/1.79%}
-.shot figcaption{display:flex;gap:10px;align-items:baseline;margin:26px auto 0;font-size:14px;line-height:1.5;color:var(--faint);max-width:56ch}
+.shot figcaption{display:flex;gap:10px;align-items:baseline;margin:22px 0 0;font-size:14px;line-height:1.5;color:var(--faint);max-width:56ch}
 .shot figcaption i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--clay);box-shadow:0 0 10px var(--clay);transform:translateY(-1px)}
 .duo{position:relative;padding-bottom:16%}
 .duo .back{width:88%}
