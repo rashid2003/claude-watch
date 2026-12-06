@@ -12,7 +12,7 @@ not exist yet.
 ## Positioning
 
 - **Hero headline:** "Every coding agent. Every account. Back the moment the cap resets."
-- **Hero subline:** states what works today: Claude Code (any terminal) and the Claude desktop app.
+- **Hero subline:** one short line on what it does; the agent row says what works today.
 - **Agent row** directly under the hero CTAs:
   - `✓ Claude Code + desktop app` (live)
   - `Codex` · `Gemini CLI` · `Cursor`, each tagged `coming soon`
@@ -43,6 +43,28 @@ Taken from mockup B:
   ≥ 4.5:1.
 - **No external requests:** no web fonts, no CDNs.
 
+## Landing visuals: only the real app (2026-12-06)
+
+- **Every picture of the app is the app.** Screens are the real screenshots in `assets/shots/`
+  (PNG + WebP, in `<picture>` with explicit width/height, `loading="lazy"` below the fold);
+  Buddy is the real sprite art in `assets/buddy/`. No HTML mock-ups of app screens, no redrawn art.
+- Mac shots float like a window: macOS's own rounded corners, a soft shadow and a clay glow.
+  iPhone shots sit in a plain rounded outline (no glare, no hardware).
+- Feature sections are centred: kicker, h2 and intro, then a large shot, then the feature grid.
+  - Limits: `mac-overview-light` (`#forecast`), its caption explains the retry queue (`#resume`).
+  - Many accounts: `mac-chats` with `mac-allchats` in front.
+  - This Mac (`#mac`): `mac-health`. iPhone (`#phone`): `ios-chats`, `ios-prompt`, `ios-mac`
+    (only the middle one under 760px).
+- **Hero** (layout after myclaw.ai, not its content): a centred two-line headline with a
+  clay→plum→blue gradient on "Every account."; one subline; a single white "Download for Mac →"
+  pill with a note under it; the agent row; an arc of seven chats, each a real Buddy in a soft
+  round tile with its title and status (working, resumes 4:00, needs you, done, limit hit again,
+  resumed); then `mac-overview-dark`, large, with `buddy-pet` at its lower right corner.
+  The arc shows five tiles under 1000px and three under 700px.
+- **Weight:** sprite sheets load only when shown and near the screen (`[data-buddy]` elements,
+  mounted by buddy.js after `load`). `<head>` picks the visit's character and preloads only its
+  busy sheet; the arc's two "working" chats are that character, so they cost nothing extra.
+
 ## Pages
 
 | Page | Change |
@@ -64,7 +86,8 @@ site recreates it.
 
 ### Companion (desktop only, ≥ 700px wide; landing page only)
 
-- **Character:** one of Blobby, Pixel or Bolt, picked at random per visit (`sessionStorage`).
+- **Character:** one of Blobby, Pixel or Bolt, picked at random per visit (`sessionStorage`),
+  until the visitor picks one in the Buddy section.
   It is fixed at the bottom-right.
 - **Idle:** blinks. **Working:** wanders left and right along the bottom (sine walk, reach ≤ 150px,
   as `BuddyPet.step()`), faces its direction of travel, legs cycle. **Hover:** eyes follow the
@@ -86,8 +109,8 @@ site recreates it.
 - **Click the buddy:** shows the next notification now.
 - **Click a bubble:** smooth-scrolls to its section; the buddy celebrates.
 - **Drag:** horizontal only, along the bottom; where it is dropped becomes its home for the visit.
-- **`×` on hover:** hides the companion for the visit. Its seat then shows it seated as normal.
-- **Reduced motion:** no wandering or walking; bubbles only on click; seat changes are crossfades.
+- **`×` on hover:** hides the companion for the visit. The stage then shows it seated as normal.
+- **Reduced motion:** no wandering or walking; bubbles only on click; stage changes are crossfades.
 - **Accessibility:**
   - the companion is a `button` with an `aria-label`
   - bubbles go in an `aria-live="polite"` region
@@ -95,24 +118,31 @@ site recreates it.
 
 ### Buddy section (landing page)
 
-- Three seats side by side, each with the character's name, a one-line personality and a soft
-  spotlight under it.
-- **The companion's seat starts empty:** a dashed silhouette of that character, with the caption
-  "Blobby is out on your screen ↘" (the name follows the chosen character).
-- **Arrive:** when the section is ≥ 50% in view, the companion walks from its home along the
-  bottom edge to the seat (FLIP from fixed position to the seat's rect, with a walking bob and
-  facing flip), hops in, squashes as it sits, the silhouette fades, and it waves with a "Home!" bubble.
-  It is then moved into the seat element, so it scrolls with the page.
-- **Leave:** when the section drops below 15% in view, it hops off, goes back to a fixed position
+Two columns (one under 960px, the stage on top):
+- **Left: the stage**, a 300px spot under a soft spotlight, holding the visitor's character with
+  its name and one-line personality. It is the companion's seat.
+- **The stage starts empty** while the companion is out: a dashed outline round the character's
+  silhouette and "Blobby is out on your screen ↘" (the name follows the character).
+- **Arrive:** when the stage is ≥ 50% in view, the companion walks from its home along the
+  bottom edge to the stage, hops in (growing to fill it), squashes as it sits, the silhouette fades,
+  and it waves with a "Home!" bubble. It is then moved into the stage, so it scrolls with the page.
+- **Leave:** when the stage drops below 15% in view, it hops off, goes back to a fixed position
   and walks back to its home. Every re-entry repeats the arrival.
 - **Fast jumps:** if the walk would take longer than the visitor's scroll (nav anchor, very fast
-  scroll), it skips the walk and crossfades into or out of the seat.
-- **Mood buttons** under the seats (sleeping, working, needs you, celebrating, error) set the
-  mood on all three seated characters at once, with the app's mood props (zzz, `!`, confetti, ✕).
+  scroll), it skips the walk and crossfades into or out of the stage.
+- **Right:** kicker, h2 and intro, then the app's Buddy settings (`BuddySettings.swift`):
+  - **Character picker:** three cards, each a live thumbnail and the name. Picking one swaps the
+    one Buddy wherever it is (it shrinks away and the new one grows in) and saves it in
+    `sessionStorage['sw-buddy-char']` for the visit. Thumbnails play the previewed mood, as in the app.
+  - **Preview a mood:** sleeping, working, needs you, celebrating, error: sets the stage and thumbnails.
+  - **Switches** (≥ 700px only): "On the screen" (off = the `×`), "Walks around while chats work"
+    (the wander) and "Speech bubble with the chat name" (the notifications). The last two are
+    disabled while it is off the screen, as in the app. Saved for the visit. The Dock and menu bar
+    options are left out: the page has nothing they could change.
 
 ### Phones (< 700px)
 
-- No companion. The Buddy section shows all three seated, with the mood buttons.
+- No companion. The Buddy section shows the stage, the picker and the mood buttons.
 
 ### Build
 
@@ -141,7 +171,8 @@ site recreates it.
 6. Buddy, checked in a real browser (Claude in Chrome or manual):
    - the companion appears, wanders, and shows a bubble within 20 s
    - clicking a bubble scrolls to the right section
-   - scrolling into the Buddy section walks it into the empty seat; scrolling out walks it back to its corner
+   - scrolling into the Buddy section walks it into the empty stage; scrolling out walks it back to its corner
+   - picking a character swaps it on the stage and on the screen, and survives a reload
    - drag and `×` work
    - reduced motion and < 700px behave as specified
    - no console errors

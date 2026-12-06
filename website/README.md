@@ -94,11 +94,17 @@ enforces that.
 and mood (`assets/buddy/`, 200px frames, loop lengths in `frames.json`), and buddy.js plays them. Blobby,
 Pixel and Bolt, five moods, plus walk (busy, faster), sit (a squash) and wave (celebrating) poses. Re-run the
 script after any change to BuddyArt.swift; `Tests/website/buddy-poses.html?still` shows frame 0 of every
-sheet next to `render-buddy compare`. On the landing page `assets/companion.js` (logic in
+sheet next to `render-buddy compare`. Sheets load only when shown: an element with `data-buddy="pixel"
+data-mood="error"` mounts itself after the page's `load` once it nears the screen, and the page's `<head>`
+preloads only the visitor's busy sheet. On the landing page `assets/companion.js` (logic in
 `assets/companion-core.js`, tests in `Tests/website/`) puts one of them, chosen at random per visit, at the
 bottom of the screen:
 - it wanders and shows the app's notifications, each linking to its feature
-- it walks into its empty seat when the Buddy section scrolls in, and back out when it leaves
+- it walks onto its stage when the Buddy section scrolls in, and back out when it leaves
+- the Buddy section's picker swaps the character (saved for the visit), and its switches mirror the
+  app's settings: on the screen, walks around, speech bubble
 - phones (< 700px) get no companion
+
+**Screens** are the app's own screenshots (`assets/shots/`, PNG + WebP). Never draw an app screen in HTML.
 
 Check everything with `scripts/site-check.sh` (needs Node 22 and Google Chrome).
