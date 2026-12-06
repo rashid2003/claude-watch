@@ -34,6 +34,34 @@ for p in pro_monthly pro_yearly lifetime; do
 done
 ok "billing hooks checked"
 
+# 4b. The landing's Buddy and notification hooks (companion.js, companion-core.js) still exist.
+for t in $(grep -oE 'target: "#[a-z-]+"' website/assets/companion-core.js | sed 's/.*#//; s/"//' | sort -u); do
+  grep -q "id=\"$t\"" website/index.html || bad "index.html lost #$t (a companion note scrolls to it)"
+done
+grep -q 'id="stage"' website/index.html || bad "index.html lost #stage (the companion's seat)"
+for c in stage-spot stage-host stage-ghost stage-name stage-desc stage-away; do
+  grep -q "class=\"$c\"" website/index.html || bad "index.html lost .$c"
+done
+for ch in blobby pixel bolt; do grep -q "class=\"pick-c\" data-char=\"$ch\"" website/index.html || bad "index.html lost the $ch picker card"; done
+for p in pet walks bubble; do grep -q "data-pref=\"$p\"" website/index.html || bad "index.html lost the $p switch"; done
+ok "buddy hooks checked"
+
+# 4c. App visuals are the real screenshots: every one used exists as PNG + WebP, sits in a <picture>
+#     with a WebP source, and has width, height and alt text.
+for n in $(grep -ohE 'assets/shots/[a-z0-9-]+\.(png|webp)' website/*.html | sed 's/.*\///; s/\.[a-z]*$//' | sort -u); do
+  [ -f "website/assets/shots/$n.png" ] && [ -f "website/assets/shots/$n.webp" ] || bad "shot $n is missing its PNG or WebP"
+done
+imgs=$(grep -ohE '<img [^>]*assets/shots/[^>]*>' website/*.html)
+[ -n "$imgs" ] || bad "no screenshots on the site"
+while IFS= read -r t; do
+  [ -z "$t" ] && continue
+  echo "$t" | grep -qE ' width="[0-9]+"' && echo "$t" | grep -qE ' height="[0-9]+"' && echo "$t" | grep -qE ' alt="[^"]{12,}"' \
+    || bad "screenshot without width/height/alt: ${t:0:90}"
+done <<<"$imgs"
+pics=$(grep -oE '<picture[^>]*><source type="image/webp" srcset="assets/shots/[a-z0-9-]+\.webp"><img src="assets/shots/[a-z0-9-]+\.png"' website/*.html | wc -l | tr -d ' ')
+[ "$pics" -eq "$(echo "$imgs" | wc -l | tr -d ' ')" ] || bad "a screenshot is not in a <picture> with a WebP source ($pics of $(echo "$imgs" | wc -l | tr -d ' '))"
+ok "screenshots checked"
+
 # 5. Every local link resolves (file, and #anchor where given).
 for f in website/*.html; do
   for href in $(grep -oE 'href="[^"#:]*\.html(#[a-z0-9-]+)?"|href="#[a-z0-9-]+"' "$f" | sed 's/href="//;s/"$//'); do
