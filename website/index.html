@@ -50,34 +50,48 @@ document.documentElement.classList.add("js");
 <main id="top">
 
 <!-- ================= HERO ================= -->
-<header class="hero wrap">
-  <h1 class="reveal">Every coding agent. <span class="grad">Every account.</span><br> Back the moment the cap&nbsp;resets.</h1>
-  <p class="lede reveal d1">Session Watch watches the usage limits on every account you run. When one resets, every chat that stopped on it comes back, even the ones you closed hours ago.</p>
-  <div class="ctas reveal d2">
-    <a class="btn btn-white btn-cta" href="download.html">Download for Mac <span class="arr" aria-hidden="true">→</span></a>
+<header class="hero">
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <span class="kicker reveal">Session Watch for Mac</span>
+      <h1 class="reveal">Every coding agent.<br> Every account.<br> Back the moment the cap&nbsp;<em>resets.</em></h1>
+      <p class="lede reveal d1">Session Watch watches the usage limits on every account you run. When one resets, every chat that stopped on it comes back, even the ones you closed hours ago.</p>
+      <div class="ctas reveal d2">
+        <a class="btn btn-white btn-cta" href="download.html"><svg class="apple" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2.1-.9-3.4-.9C3.5 4.8 1.9 5.8 1 7.4c-1.9 3.2-.5 8 1.3 10.6.9 1.3 1.9 2.7 3.3 2.6 1.3-.1 1.8-.8 3.4-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.9-1.1-2.9-4.4zM11.5 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg>Download for Mac</a>
+        <a class="btn btn-ghost" href="#limits">See how it works <span class="chev" aria-hidden="true">›</span></a>
+      </div>
+      <p class="hero-note reveal d2">Free for one account · macOS 14+ · Nothing leaves your Mac</p>
+      <ul class="agents reveal d3" aria-label="Agents">
+        <li class="agent live"><span class="agent-dot" aria-hidden="true"></span>Claude Code + desktop app<em>Supported</em></li>
+        <li class="agent soon">Codex<em>Coming soon</em></li>
+        <li class="agent soon">Gemini CLI<em>Coming soon</em></li>
+        <li class="agent soon">Cursor<em>Coming soon</em></li>
+      </ul>
+    </div>
+
+    <div class="hero-art reveal d2">
+      <figure class="shot shot-mac hero-shot">
+        <picture><source type="image/webp" srcset="assets/shots/mac-overview-dark.webp"><img src="assets/shots/mac-overview-dark.png" width="2080" height="1720" decoding="async" alt="The Session Watch overview window. Personal is at 38% of its 5-hour limit and safe. Acme is limited until 4:00 AM, with three chats that hit the limit. Labs is at 81%, about 42 minutes from its cap. Below them, a retry queue of six chats: three resume in 28 minutes, one resumed and replied in 14 seconds, and one stopped after three tries."></picture>
+        <picture class="hero-pet"><source type="image/webp" srcset="assets/shots/buddy-pet.webp"><img src="assets/shots/buddy-pet.png" width="420" height="356" decoding="async" alt="Buddy waving under an orange speech bubble: Tune the relay timeouts, npx wrangler deploy --env staging."></picture>
+      </figure>
+
+      <!-- The reset moment for Acme, the limited account in the shot. Final state in the markup;
+           landing.js plays it from the countdown (not with reduced motion). -->
+      <div class="reset-card is-reset is-back" id="reset-card" role="img" aria-label="At 4:00 AM Acme's limit resets, and its three stopped chats, Refactor the billing worker, Migrate the D1 schema and Fix flaky invoice tests, are resumed.">
+        <div class="rc-head">
+          <span class="rc-acct"><i class="rc-dot" aria-hidden="true"></i>Acme</span>
+          <span class="rc-pill"><span class="rc-lim">limited · 4:00am</span><span class="rc-free">reset</span></span>
+        </div>
+        <div class="rc-clock"><span class="rc-time">4:00:00</span><span class="rc-ampm">AM</span><span class="rc-msg">5-hour cap reset</span></div>
+        <ul class="rc-rows">
+          <li class="done"><b>Refactor the billing worker</b><span class="rc-st"><span class="rc-wait">hit limit</span><span class="rc-done">resumed</span></span></li>
+          <li class="done"><b>Migrate the D1 schema</b><span class="rc-st"><span class="rc-wait">hit limit</span><span class="rc-done">resumed</span></span></li>
+          <li class="done"><b>Fix flaky invoice tests</b><span class="rc-st"><span class="rc-wait">hit limit</span><span class="rc-done">resumed</span></span></li>
+        </ul>
+        <div class="rc-foot"><span class="rc-buddy" data-buddy="current" data-mood="celebrating"></span><span>3 of 3 back on Acme · checking replies</span></div>
+      </div>
+    </div>
   </div>
-  <p class="hero-note reveal d2">Free for one account · macOS 14+ · Nothing leaves your Mac</p>
-  <ul class="agents reveal d3" aria-label="Agents">
-    <li class="agent live"><span class="agent-dot" aria-hidden="true"></span>Claude Code + desktop app<em>Supported</em></li>
-    <li class="agent soon">Codex<em>Coming soon</em></li>
-    <li class="agent soon">Gemini CLI<em>Coming soon</em></li>
-    <li class="agent soon">Cursor<em>Coming soon</em></li>
-  </ul>
-
-  <ul class="crew reveal d3" aria-label="Chats Buddy is watching, with their status">
-    <li class="crew-i m-celebrating" style="--y:0.0"><span class="crew-av"><span class="crew-b" data-buddy="bolt" data-mood="celebrating" data-left data-phase=".4"></span></span><b>Docs pass</b><em>done</em></li>
-    <li class="crew-i m-error" style="--y:0.556"><span class="crew-av"><span class="crew-b" data-buddy="blobby" data-mood="error"></span></span><b>Fix flaky invoice tests</b><em>limit hit again</em></li>
-    <li class="crew-i m-busy" style="--y:0.889"><span class="crew-av"><span class="crew-b" data-buddy="current" data-mood="busy"></span></span><b>Refactor billing worker</b><em>working</em></li>
-    <li class="crew-i m-needsyou" style="--y:1.0"><span class="crew-av"><span class="crew-b" data-buddy="blobby" data-mood="needsyou"></span></span><b>iOS pairing flow</b><em>needs you</em></li>
-    <li class="crew-i m-sleeping" style="--y:0.889"><span class="crew-av"><span class="crew-b" data-buddy="pixel" data-mood="sleeping"></span></span><b>Migrate D1 schema</b><em>resumes 4:00</em></li>
-    <li class="crew-i m-celebrating" style="--y:0.556"><span class="crew-av"><span class="crew-b" data-buddy="bolt" data-mood="celebrating"></span></span><b>Write the release notes</b><em>resumed · replied</em></li>
-    <li class="crew-i m-busy" style="--y:0.0"><span class="crew-av"><span class="crew-b" data-buddy="current" data-mood="busy" data-left data-phase=".5"></span></span><b>Tune the relay timeouts</b><em>working</em></li>
-  </ul>
-
-  <figure class="shot shot-mac hero-shot reveal d3">
-    <picture><source type="image/webp" srcset="assets/shots/mac-overview-dark.webp"><img src="assets/shots/mac-overview-dark.png" width="2080" height="1720" decoding="async" alt="The Session Watch overview window. Personal is at 38% of its 5-hour limit and safe. Acme is limited until 4:00 AM, with three chats that hit the limit. Labs is at 81%, about 42 minutes from its cap. Below them, a retry queue of six chats: three resume in 28 minutes, one resumed and replied in 14 seconds, and one stopped after three tries."></picture>
-    <picture class="hero-pet"><source type="image/webp" srcset="assets/shots/buddy-pet.webp"><img src="assets/shots/buddy-pet.png" width="420" height="356" decoding="async" alt="Buddy waving under an orange speech bubble: Tune the relay timeouts, npx wrangler deploy --env staging."></picture>
-  </figure>
 </header>
 
 <!-- ================= STRIP ================= -->
