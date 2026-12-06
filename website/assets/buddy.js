@@ -66,10 +66,11 @@
     load(want, function () {
       if (p.wanted !== want) return;
       p.shown = want;
-      p.phase = 0; p.frame = -1;
+      p.phase = p.phase0; p.frame = -1;
       p.sprite.style.backgroundImage = "url(\"" + DIR + want + ".webp\")";
       p.sprite.style.backgroundSize = SHEETS[want][0] * 100 + "% 100%";
       draw(p);
+      p.sprite.classList.add("on");
       kick();
     });
   }
@@ -96,7 +97,7 @@
     if (any && !reduced.matches) requestAnimationFrame(tick); else running = false;
   }
   function onReduced() {
-    players.forEach(function (p) { p.phase = 0; draw(p); });
+    players.forEach(function (p) { p.phase = p.phase0; draw(p); });
     kick();
   }
   if (reduced.addEventListener) reduced.addEventListener("change", onReduced);
@@ -121,9 +122,11 @@
       host.appendChild(wrap);
       var p = {
         host: host, wrap: wrap, sprite: sprite, char: charName, mood: "busy", pose: null,
-        wanted: null, shown: null, phase: 0, frame: -1,
-        still: !!host.closest(".seat-ghost, [data-buddy-still]")   // silhouettes hold frame 0
+        wanted: null, shown: null, frame: -1,
+        phase0: Math.min(0.99, Math.max(0, parseFloat(host.getAttribute("data-phase")) || 0)),   // two copies of one sheet don't move in step
+        still: !!host.closest(".stage-ghost, [data-buddy-still]")   // silhouettes hold frame 0
       };
+      p.phase = p.phase0;
       host._buddy = p;
       players.push(p);
       this.setMood(host, mood || "busy");
@@ -156,14 +159,37 @@
 
   var css = [
     ".buddy-canvas{position:relative;aspect-ratio:1}",
-    ".b-sprite{position:absolute;inset:0;background-repeat:no-repeat;background-position:0 0}",
+    ".b-sprite{position:absolute;inset:0;background-repeat:no-repeat;background-position:0 0;opacity:0;transition:opacity .35s}",
+    ".b-sprite.on{opacity:1}",
     ".b-sprite.is-left{transform:scaleX(-1)}",
     ".b-pixel .b-sprite{image-rendering:pixelated}",
     ".buddy-canvas.pose-sit{transform-origin:50% 100%;animation:bd-sit .5s ease-out both}",
     "@keyframes bd-sit{0%{transform:translateY(-10%)}55%{transform:translateY(2%) scale(1.12,.84)}100%{transform:none}}",
-    "@media (prefers-reduced-motion: reduce){.buddy-canvas.pose-sit{animation:none}}"
+    "@media (prefers-reduced-motion: reduce){.buddy-canvas.pose-sit{animation:none}.b-sprite{transition:none}}"
   ].join("\n");
   var style = document.createElement("style");
   style.textContent = css;
   document.head.appendChild(style);
+
+  /* <span data-buddy="pixel" data-mood="error" data-left data-phase=".5"> draws itself, but only once
+     the page has loaded and the element is near the screen: a hidden one (display:none) never loads
+     its sheet. data-buddy="current" is the visitor's character (the page's <html data-buddy-char>). */
+  function autoMount() {
+    var els = Array.prototype.slice.call(document.querySelectorAll("[data-buddy]"));
+    function go(el) {
+      var c = el.getAttribute("data-buddy");
+      if (c === "current") c = document.documentElement.getAttribute("data-buddy-char");
+      if (!SHEETS[c + "-busy"]) c = "blobby";
+      window.Buddy.mount(el, c, el.getAttribute("data-mood") || "busy");
+      if (el.hasAttribute("data-left")) window.Buddy.setFacing(el, true);
+    }
+    if (!("IntersectionObserver" in window)) { els.forEach(go); return; }
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); go(e.target); } });
+    }, { rootMargin: "200px" });
+    els.forEach(function (el) { io.observe(el); });
+  }
+  if (window.addEventListener) {
+    if (document.readyState === "complete") autoMount(); else window.addEventListener("load", autoMount);
+  }
 })();
