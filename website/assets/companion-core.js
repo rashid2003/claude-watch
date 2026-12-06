@@ -9,6 +9,11 @@
 
   var CHARACTERS = ["blobby", "pixel", "bolt"];
   var NAMES = { blobby: "Blobby", pixel: "Pixel", bolt: "Bolt" };
+  var BLURBS = {
+    blobby: "The mint blob. Soft, loyal, a little dramatic.",
+    pixel: "The retro critter. Eight bits, all heart.",
+    bolt: "The little robot. Calm, precise, glows when it's thinking."
+  };
 
   /* Each one is an event the app really shows, pointing at the section that explains it. */
   var NOTES = [
@@ -26,6 +31,14 @@
   function pickCharacter(r) {
     return CHARACTERS[clamp(Math.floor(r * CHARACTERS.length), 0, CHARACTERS.length - 1)];
   }
+
+  /* The character saved for this visit, or a random one when there is none (or it isn't one of ours). */
+  function resolveCharacter(saved, r) {
+    return CHARACTERS.indexOf(saved) >= 0 ? saved : pickCharacter(r);
+  }
+
+  /* The Buddy settings on the page default to on, as in the app; a saved "0" turns one off. */
+  function prefOn(saved) { return saved !== "0"; }
 
   /* A random note index that is never `last` (pass -1 for "none yet"). */
   function nextNote(last, r) {
@@ -46,7 +59,7 @@
     return Math.min(150, Math.max(0, Math.min(homeX - minX, maxX - homeX)));
   }
 
-  /* mode: "out" | "walking" | "seated"; ratio: how much of the seats row is visible. */
+  /* mode: "out" | "walking" | "seated"; ratio: how much of the stage is visible. */
   function seatAction(mode, ratio) {
     if (mode === "out" && ratio >= 0.5) return "arrive";
     if (mode === "seated" && ratio < 0.15) return "leave";
@@ -58,8 +71,9 @@
   function isFastScroll(pxPerMs) { return pxPerMs > 2.5; }
 
   return {
-    CHARACTERS: CHARACTERS, NAMES: NAMES, NOTES: NOTES,
-    clamp: clamp, lerp: lerp, pickCharacter: pickCharacter, nextNote: nextNote, nextDelay: nextDelay,
+    CHARACTERS: CHARACTERS, NAMES: NAMES, BLURBS: BLURBS, NOTES: NOTES,
+    clamp: clamp, lerp: lerp, pickCharacter: pickCharacter, resolveCharacter: resolveCharacter, prefOn: prefOn,
+    nextNote: nextNote, nextDelay: nextDelay,
     wander: wander, reachFor: reachFor, seatAction: seatAction, walkDuration: walkDuration,
     isFastScroll: isFastScroll
   };

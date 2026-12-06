@@ -11,6 +11,27 @@ test("pickCharacter maps [0,1) onto the three characters", () => {
   assert.equal(C.pickCharacter(1), "bolt"); // defensive: never out of range
 });
 
+test("resolveCharacter keeps a saved character and picks one otherwise", () => {
+  assert.equal(C.resolveCharacter("bolt", 0), "bolt");
+  assert.equal(C.resolveCharacter("pixel", 0.99), "pixel");
+  assert.equal(C.resolveCharacter(null, 0), "blobby");
+  assert.equal(C.resolveCharacter("robot", 0.99), "bolt");
+  assert.equal(C.resolveCharacter("", 0.5), "pixel");
+});
+
+test("every character has a name and a one-line blurb", () => {
+  C.CHARACTERS.forEach((c) => {
+    assert.ok(C.NAMES[c]);
+    assert.match(C.BLURBS[c], /^[A-Z].*\.$/);
+  });
+});
+
+test("prefOn: settings are on unless saved as \"0\"", () => {
+  assert.equal(C.prefOn(null), true);
+  assert.equal(C.prefOn("1"), true);
+  assert.equal(C.prefOn("0"), false);
+});
+
 test("every note has a mood, title, reason and an in-page target", () => {
   assert.ok(C.NOTES.length >= 6);
   C.NOTES.forEach((n) => {
