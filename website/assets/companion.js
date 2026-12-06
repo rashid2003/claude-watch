@@ -1,43 +1,40 @@
 /* Buddy on the landing page: the companion that walks along the bottom of the screen showing
-   notifications, and its seat in the Buddy section. Needs buddy.js and companion-core.js.
+   notifications, and its stage in the Buddy section, where the visitor picks the character, previews
+   moods and flips the app's on-screen settings. Needs buddy.js and companion-core.js.
    Spec: docs/superpowers/specs/2026-12-05-landing-design-b.md ("Buddy"). */
 (function () {
   "use strict";
   var B = window.Buddy, C = window.CompanionCore;
-  var seatsEl = document.getElementById("seats");
-  if (!B || !C || !seatsEl) return;
+  var stageEl = document.getElementById("stage");
+  if (!B || !C || !stageEl) return;
 
   var BOTTOM = 14;                               // px, matches .cmp { bottom }
   var reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   var wide = window.matchMedia("(min-width: 700px)");
-  var HIDE_KEY = "sw-buddy-hidden", CHAR_KEY = "sw-buddy-char";
+  var HIDE_KEY = "sw-buddy-hidden", CHAR_KEY = "sw-buddy-char", WALK_KEY = "sw-buddy-walks", BUBBLE_KEY = "sw-buddy-bubble";
 
   function store(k, v) { try { if (v == null) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) { return null; } }
 
-  var charName = store(CHAR_KEY);
-  if (C.CHARACTERS.indexOf(charName) < 0) { charName = C.pickCharacter(Math.random()); store(CHAR_KEY, charName); }
+  /* The page's <head> already picked this visit's character (and preloaded its busy sheet). */
+  var charName = C.resolveCharacter(store(CHAR_KEY) || document.documentElement.getAttribute("data-buddy-char"), Math.random());
+  store(CHAR_KEY, charName);
+  document.documentElement.setAttribute("data-buddy-char", charName);
   var name = C.NAMES[charName];
 
-  /* ---------- seats ---------- */
-  var seats = {};
-  Array.prototype.forEach.call(seatsEl.querySelectorAll(".seat"), function (s) {
-    var n = s.getAttribute("data-char");
-    seats[n] = { el: s, spot: s.querySelector(".seat-spot"), host: s.querySelector(".seat-host"), ghost: s.querySelector(".seat-ghost") };
-    if (n !== charName) B.mount(seats[n].host, n, "busy");
-  });
-  var mySeat = seats[charName];
-  if (!mySeat) return;
-  B.mount(mySeat.ghost, charName, "busy");
-  B.setPose(mySeat.ghost, null);
-  mySeat.el.querySelector(".seat-away").textContent = name + " is out on your screen ↘";
+  /* ---------- the stage: the one seat, in the Buddy section ---------- */
+  var mySeat = {
+    el: stageEl, spot: stageEl.querySelector(".stage-spot"),
+    host: stageEl.querySelector(".stage-host"), ghost: stageEl.querySelector(".stage-ghost")
+  };
+  var picker = document.querySelector("#buddy .pick");
+  var prefsEl = document.querySelector("#buddy .bd-prefs");
 
   /* ---------- the one pet element that moves between the screen and its seat ---------- */
   var pet = document.createElement("button");
   pet.type = "button";
   pet.className = "cmp-pet";
-  pet.setAttribute("aria-label", name + ", the Session Watch buddy. Show a notification");
   var petHost = document.createElement("div");
-  petHost.style.cssText = "width:100%;height:100%";
+  petHost.className = "cmp-pet-in";
   pet.appendChild(petHost);
   B.mount(petHost, charName, "busy");
 
@@ -50,7 +47,6 @@
   var closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "cmp-x";
-  closeBtn.setAttribute("aria-label", "Hide " + name + " for this visit");
   closeBtn.textContent = "×";
   layer.appendChild(bubble);
   layer.appendChild(pet);
@@ -65,6 +61,8 @@
     noteIdx: -1, noteTimer: 0, bubbleTimer: 0,
     paused: false,
     dismissed: store(HIDE_KEY) === "1",
+    walks: C.prefOn(store(WALK_KEY)), bubbles: C.prefOn(store(BUBBLE_KEY)),
+    poseUntil: 0,                // a wave holds its pose until then
     drag: null, suppressClick: false,
     ratio: 0, velocity: 0, jumped: false,
     walk: null                   // "seat" | "home" while walking along the bottom: decide() may turn it round
@@ -92,11 +90,11 @@
   function face(left) { st.facingLeft = left; B.setFacing(petHost, left); }
 
   /* ---------- notifications ---------- */
-  function canTalk() { return st.mode === "out" && !st.paused && !document.hidden && enabled() && !st.drag; }
+  function canTalk() { return st.mode === "out" && !st.paused && !document.hidden && enabled() && !st.drag && st.bubbles; }
 
   function scheduleNote(ms) {
     clearTimeout(st.noteTimer);
-    if (reduced.matches) return;          // reduced motion: bubbles only on click
+    if (reduced.matches || !st.bubbles) return;   // reduced motion: bubbles only on click
     st.noteTimer = setTimeout(function () {
       if (canTalk()) showNote(); else scheduleNote(4000);
     }, ms == null ? C.nextDelay(Math.random()) : ms);
@@ -143,21 +141,25 @@
 
   pet.addEventListener("click", function () {
     if (st.suppressClick) { st.suppressClick = false; return; }
-    if (st.mode === "seated") { wave(); return; }
+    if (st.mode === "seated" || (st.mode === "out" && !st.bubbles)) { wave(); return; }
     if (st.mode === "out") showNote();
   });
 
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideNote(); });
 
-  closeBtn.addEventListener("click", function () {
-    var hadFocus = document.activeElement === closeBtn;
+  function dismiss() {
     st.dismissed = true;
     store(HIDE_KEY, "1");
     hideNote();
     clearTimeout(st.noteTimer);
     stopMotion();
     seatInstant();
-    /* × hides with the layer, so a keyboard visitor would drop to <body>: follow Buddy to its seat. */
+    syncPrefs();
+  }
+  closeBtn.addEventListener("click", function () {
+    var hadFocus = document.activeElement === closeBtn;
+    dismiss();
+    /* × hides with the layer, so a keyboard visitor would drop to <body>: follow Buddy to its stage. */
     if (hadFocus) pet.focus({ preventScroll: true });
   });
 
@@ -214,7 +216,9 @@
     if (st.mode === "out" && !st.drag && enabled()) {
       var lo = minX(), hi = maxX();
       st.homeX = C.clamp(st.homeX, lo, hi);
-      if (st.mood === "busy" && !reduced.matches && !document.hidden) {
+      if (performance.now() < st.poseUntil) {
+        /* waving: hold still */
+      } else if (st.mood === "busy" && st.walks && !reduced.matches && !document.hidden) {
         st.phase += (dt / 1000) * 0.7;
         var w = C.wander(st.phase, C.reachFor(st.homeX, lo, hi));
         st.offset += (w.offset - st.offset) * (1 - Math.pow(0.75, dt / 33));
@@ -243,8 +247,71 @@
     setMood(st.seatMood);
   }
   function wave() {
+    st.poseUntil = performance.now() + 1200;
     B.setPose(petHost, "wave");
-    setTimeout(function () { if (st.mode === "seated") B.setPose(petHost, null); }, 1200);
+    setTimeout(function () { if (st.mode !== "walking") B.setPose(petHost, null); }, 1200);
+  }
+
+  /* ---------- the character: names, the stage caption and the picker ---------- */
+  var thumbs = {};
+  function labels() {
+    pet.setAttribute("aria-label", name + ", the Session Watch buddy. Show a notification");
+    closeBtn.setAttribute("aria-label", "Hide " + name + " for this visit");
+    mySeat.el.querySelector(".stage-name").textContent = name;
+    mySeat.el.querySelector(".stage-desc").textContent = C.BLURBS[charName];
+    mySeat.el.querySelector(".stage-away").textContent = name + " is out on your screen ↘";
+    mySeat.el.setAttribute("data-char", charName);
+    if (picker) Array.prototype.forEach.call(picker.querySelectorAll(".pick-c"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-char") === charName ? "true" : "false");
+    });
+  }
+  function mountGhost() {
+    B.mount(mySeat.ghost, charName, "busy");
+    B.setPose(mySeat.ghost, null);
+  }
+
+  /* Picking a character swaps the one Buddy: it shrinks away wherever it is (screen, walk or stage)
+     and the new one grows into its place. The choice lasts for the visit. */
+  var swapGen = 0;
+  function pickCharacter(c) {
+    if (c === charName || C.CHARACTERS.indexOf(c) < 0) return;
+    charName = c; name = C.NAMES[c];
+    store(CHAR_KEY, c);
+    document.documentElement.setAttribute("data-buddy-char", c);
+    labels();
+    mountGhost();
+    var g = ++swapGen;
+    function apply() {
+      if (g !== swapGen) return;
+      B.mount(petHost, c, st.mood);
+      B.setFacing(petHost, st.facingLeft);
+      B.setPose(petHost, st.mode === "walking" && st.walk ? "walk" : null);
+      petHost.classList.remove("swap-out");
+    }
+    if (reduced.matches) { apply(); return; }
+    petHost.classList.add("swap-out");
+    setTimeout(apply, 200);
+  }
+  if (picker) picker.addEventListener("click", function (e) {
+    var b = e.target.closest(".pick-c");
+    if (b) pickCharacter(b.getAttribute("data-char"));
+  });
+  /* The thumbnails play the mood being previewed, as the app's picker does. They load with the section. */
+  function mountThumbs() {
+    if (!picker || Object.keys(thumbs).length) return;
+    Array.prototype.forEach.call(picker.querySelectorAll(".pick-c"), function (b) {
+      var c = b.getAttribute("data-char"), host = b.querySelector(".pick-av");
+      thumbs[c] = host;
+      B.mount(host, c, st.seatMood);
+    });
+  }
+  if (picker) {
+    if ("IntersectionObserver" in window) {
+      var tio = new IntersectionObserver(function (es) {
+        if (es.some(function (e) { return e.isIntersecting; })) { tio.disconnect(); mountThumbs(); }
+      }, { rootMargin: "300px" });
+      tio.observe(picker);
+    } else mountThumbs();
   }
 
   /* ---------- mood buttons ---------- */
@@ -254,16 +321,50 @@
     if (!b) return;
     st.seatMood = b.getAttribute("data-mood");
     Array.prototype.forEach.call(moods.querySelectorAll("button"), function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
-    Object.keys(seats).forEach(function (n) { if (n !== charName) B.setMood(seats[n].host, st.seatMood); });
+    Object.keys(thumbs).forEach(function (n) { B.setMood(thumbs[n], st.seatMood); });
     if (st.mode === "seated") setMood(st.seatMood);
+  });
+
+  /* ---------- the app's settings: on the screen, walks around, speech bubble ---------- */
+  function prefInput(k) { return prefsEl && prefsEl.querySelector('input[data-pref="' + k + '"]'); }
+  function syncPrefs() {
+    var on = !st.dismissed, v = { pet: on, walks: st.walks, bubble: st.bubbles };
+    Object.keys(v).forEach(function (k) {
+      var i = prefInput(k);
+      if (!i) return;
+      i.checked = v[k];
+      if (k !== "pet") { i.disabled = !on; i.closest(".tgl").classList.toggle("off", !on); }   // as in the app
+    });
+  }
+  if (prefsEl) prefsEl.addEventListener("change", function (e) {
+    var k = e.target.getAttribute("data-pref"), on = e.target.checked;
+    if (k === "pet") {
+      if (!on) { dismiss(); return; }
+      st.dismissed = false;
+      store(HIDE_KEY, "0");
+      syncPrefs();
+      /* Back on: it steps out as soon as the stage is mostly off screen (now, if it already is). */
+      st.ratio = stageRatio();
+      if (wide.matches && st.mode === "seated" && st.ratio < 0.15) seatOut();
+    } else if (k === "walks") {
+      st.walks = on;
+      store(WALK_KEY, on ? "1" : "0");
+    } else if (k === "bubble") {
+      st.bubbles = on;
+      store(BUBBLE_KEY, on ? "1" : "0");
+      if (on) { if (st.mode === "out") scheduleNote(); } else { hideNote(); clearTimeout(st.noteTimer); }
+    }
   });
 
   /* ---------- start ---------- */
   function start() {
+    labels();
+    mountGhost();
+    syncPrefs();
     requestAnimationFrame(tick);            // always: tick idles while disabled, and widening later needs it
     st.homeX = vw() - petSize() - 40;
-    st.ratio = seatsRatio();
-    /* Disabled, or a load already part-way down with the seats in view: it is simply home. */
+    st.ratio = stageRatio();
+    /* Disabled, or a load already part-way down with the stage in view: it is simply home. */
     if (!enabled() || st.ratio >= 0.5) { seatInstant(); return; }
     mySeat.el.classList.add("is-away");
     place(st.homeX);
@@ -294,13 +395,13 @@
   }
   function ease(p) { return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
 
-  /* How much of the seats row is in view (what the observer reports, but available synchronously). */
-  function seatsRatio() {
-    var r = seatsEl.getBoundingClientRect();
+  /* How much of the stage is in view (what the observer reports, but available synchronously). */
+  function stageRatio() {
+    var r = stageEl.getBoundingClientRect();
     return r.height ? Math.max(0, Math.min(r.bottom, vh()) - Math.max(r.top, 0)) / r.height : 0;
   }
 
-  /* Where the layer must be, and how much the 96px pet must scale, to fill the 150px seat exactly. */
+  /* Where the layer must be, and how much the 96px pet must scale, to fill the stage exactly. */
   function seatTarget() {
     var r = mySeat.spot.getBoundingClientRect(), w = petSize();
     return { x: r.left + r.width / 2 - w / 2, y: r.bottom - (vh() - BOTTOM), scale: r.width / w };
@@ -383,7 +484,7 @@
     }, function () {
       st.walk = null;
       /* The visitor scrolled on while it walked: don't hop into a seat that is off screen. */
-      if (seatsRatio() < 0.15) { walkHome(); return; }
+      if (stageRatio() < 0.15) { walkHome(); return; }
       var x0 = st.x;
       animate(520, function (p) {
         var t = seatTarget();          // re-read every frame: the page may scroll mid-hop
@@ -443,7 +544,7 @@
     new IntersectionObserver(function (es) {
       es.forEach(function (e) { st.ratio = e.intersectionRatio; });
       decide();
-    }, { threshold: [0, 0.15, 0.3, 0.5, 0.75, 1] }).observe(seatsEl);
+    }, { threshold: [0, 0.15, 0.3, 0.5, 0.75, 1] }).observe(stageEl);
   }
 
   /* Crossing 700px: phones get no companion. */
@@ -454,7 +555,7 @@
       return;
     }
     if (st.dismissed) return;
-    st.ratio = seatsRatio();
+    st.ratio = stageRatio();
     if (st.mode === "seated" && st.ratio < 0.15) seatOut();
   });
 

@@ -16,7 +16,19 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/site.css">
-<script>document.documentElement.classList.add("js");</script>
+<script>
+document.documentElement.classList.add("js");
+/* The visitor's Buddy for this visit (companion.js and the hero share it), and its busy sheet: the only one fetched up front. */
+(function () {
+  var all = ["blobby", "pixel", "bolt"], c;
+  try { c = sessionStorage.getItem("sw-buddy-char"); } catch (e) {}
+  if (all.indexOf(c) < 0) { c = all[Math.floor(Math.random() * 3)]; try { sessionStorage.setItem("sw-buddy-char", c); } catch (e) {} }
+  document.documentElement.setAttribute("data-buddy-char", c);
+  var l = document.createElement("link");
+  l.rel = "preload"; l.as = "image"; l.href = "assets/buddy/" + c + "-busy.webp";
+  document.head.appendChild(l);
+})();
+</script>
 </head>
 <body>
 
@@ -39,14 +51,12 @@
 
 <!-- ================= HERO ================= -->
 <header class="hero wrap">
-  <span class="eyebrow reveal"><span class="dot"><i></i></span>For Mac and iPhone · Works with Claude today</span>
-  <h1 class="reveal d1">Every coding agent. Every account. Back the moment the cap resets.</h1>
-  <p class="lede reveal d2">Session Watch watches the usage limits on every account and org you run. When one resets, it resumes <b>every</b> chat that stopped on it, even the ones whose window you closed hours ago, then reads the transcript to make sure each one really came back. Today that means Claude Code in any terminal and the Claude desktop app.</p>
-  <div class="ctas reveal d3">
-    <a class="btn btn-white" href="download.html"><svg class="apple" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2.1-.9-3.4-.9C3.5 4.8 1.9 5.8 1 7.4c-1.9 3.2-.5 8 1.3 10.6.9 1.3 1.9 2.7 3.3 2.6 1.3-.1 1.8-.8 3.4-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.9-1.1-2.9-4.4zM11.5 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg>Download for Mac</a>
-    <a class="btn btn-ghost" href="#limits">See how it works <span class="chev">›</span></a>
+  <h1 class="reveal">Every coding agent. <span class="grad">Every account.</span><br> Back the moment the cap&nbsp;resets.</h1>
+  <p class="lede reveal d1">Session Watch watches the usage limits on every account you run. When one resets, every chat that stopped on it comes back, even the ones you closed hours ago.</p>
+  <div class="ctas reveal d2">
+    <a class="btn btn-white btn-cta" href="download.html">Download for Mac <span class="arr" aria-hidden="true">→</span></a>
   </div>
-  <span class="hero-note reveal d3">Free for one account · Pro $6/month · macOS 14+ · Nothing leaves your Mac</span>
+  <p class="hero-note reveal d2">Free for one account · macOS 14+ · Nothing leaves your Mac</p>
   <ul class="agents reveal d3" aria-label="Agents">
     <li class="agent live"><span class="agent-dot" aria-hidden="true"></span>Claude Code + desktop app<em>Supported</em></li>
     <li class="agent soon">Codex<em>Coming soon</em></li>
@@ -54,53 +64,20 @@
     <li class="agent soon">Cursor<em>Coming soon</em></li>
   </ul>
 
-  <div class="hero-stage reveal d2">
-    <div class="mac hero-win" role="img" aria-label="The Session Watch overview window: three accounts, one of them limited, and a retry queue of three chats that will resume at 4:00 AM">
-      <div class="mac-bar"><i></i><i></i><i></i><span>Session Watch</span></div>
-      <div class="app">
-        <aside class="side" aria-hidden="true">
-          <div class="grp">Session Watch</div>
-          <a class="on"><svg viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>Overview</a>
-          <a><svg viewBox="0 0 16 16"><path d="M2 3.5h12v7H6l-3 2.5v-2.5H2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Chats</a>
-          <a><svg viewBox="0 0 16 16"><rect x="4.5" y="1.5" width="7" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>iPhone</a>
-          <a><svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 14.5h6" stroke="currentColor" stroke-width="1.3"/></svg>This Mac</a>
-          <div class="grp" style="margin-top:8px">Accounts</div>
-          <a><span class="pill p-green" style="padding:0;width:8px;height:8px;background:var(--green)"></span>Personal</a>
-          <a><span class="pill" style="padding:0;width:8px;height:8px;background:var(--red)"></span>Acme</a>
-          <a><span class="pill" style="padding:0;width:8px;height:8px;background:var(--yellow)"></span>Labs</a>
-        </aside>
-        <div class="main">
-          <div class="main-h"><h4>Overview</h4><span>updated just now</span></div>
-          <div class="accts">
-            <div class="acct">
-              <div class="acct-top"><span class="acct-name">Personal<span class="acct-org">Pro · 2 chats working</span></span><span class="pill p-green">Free</span></div>
-              <div class="meter"><div class="meter-l"><span>5-hour</span><b>38%</b></div><div class="trk"><b class="grow" style="--w:38%;width:38%;background:var(--green)"></b></div></div>
-              <div class="meter"><div class="meter-l"><span>Weekly</span><b>21%</b></div><div class="trk"><b class="grow" style="--w:21%;width:21%;background:var(--green)"></b></div></div>
-              <div class="acct-foot"><span>Forecast</span><b>Safe</b></div>
-            </div>
-            <div class="acct lim">
-              <div class="acct-top"><span class="acct-name">Acme<span class="acct-org">Team · 3 chats stopped</span></span><span class="pill p-red">Limited</span></div>
-              <div class="meter"><div class="meter-l"><span>5-hour</span><b>100%</b></div><div class="trk"><b class="grow" style="--w:100%;width:100%;background:var(--red)"></b></div></div>
-              <div class="meter"><div class="meter-l"><span>Weekly</span><b>64%</b></div><div class="trk"><b class="grow" style="--w:64%;width:64%;background:var(--yellow)"></b></div></div>
-              <div class="acct-foot"><span>Resets</span><b>4:00 AM</b></div>
-            </div>
-            <div class="acct">
-              <div class="acct-top"><span class="acct-name">Labs<span class="acct-org">Max · 1 chat working</span></span><span class="pill p-yellow">42 min</span></div>
-              <div class="meter"><div class="meter-l"><span>5-hour</span><b>81%</b></div><div class="trk"><b class="grow" style="--w:81%;width:81%;background:var(--yellow)"></b></div></div>
-              <div class="meter"><div class="meter-l"><span>Weekly</span><b>47%</b></div><div class="trk"><b class="grow" style="--w:47%;width:47%;background:var(--green)"></b></div></div>
-              <div class="acct-foot"><span>Cap at this pace</span><b>in 42 min</b></div>
-            </div>
-          </div>
-          <div class="queue">
-            <div class="queue-h"><b>Retry queue · Acme</b><span>3 chats will resume at 4:00 AM</span></div>
-            <div class="qrow"><span class="ic" style="color:var(--faint)">·</span><span class="ttl">Refactor the billing worker</span><span class="acc">desktop app</span><span class="pill p-dim">Queued</span></div>
-            <div class="qrow"><span class="ic" style="color:var(--faint)">·</span><span class="ttl">Migrate the D1 schema</span><span class="acc">terminal</span><span class="pill p-dim">Queued</span></div>
-            <div class="qrow"><span class="ic" style="color:var(--faint)">·</span><span class="ttl">iOS pairing flow</span><span class="acc">desktop app</span><span class="pill p-dim">Queued</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+  <ul class="crew reveal d3" aria-label="Chats Buddy is watching, with their status">
+    <li class="crew-i m-celebrating" style="--y:0.0"><span class="crew-av"><span class="crew-b" data-buddy="bolt" data-mood="celebrating" data-left data-phase=".4"></span></span><b>Docs pass</b><em>done</em></li>
+    <li class="crew-i m-error" style="--y:0.556"><span class="crew-av"><span class="crew-b" data-buddy="blobby" data-mood="error"></span></span><b>Fix flaky invoice tests</b><em>limit hit again</em></li>
+    <li class="crew-i m-busy" style="--y:0.889"><span class="crew-av"><span class="crew-b" data-buddy="current" data-mood="busy"></span></span><b>Refactor billing worker</b><em>working</em></li>
+    <li class="crew-i m-needsyou" style="--y:1.0"><span class="crew-av"><span class="crew-b" data-buddy="blobby" data-mood="needsyou"></span></span><b>iOS pairing flow</b><em>needs you</em></li>
+    <li class="crew-i m-sleeping" style="--y:0.889"><span class="crew-av"><span class="crew-b" data-buddy="pixel" data-mood="sleeping"></span></span><b>Migrate D1 schema</b><em>resumes 4:00</em></li>
+    <li class="crew-i m-celebrating" style="--y:0.556"><span class="crew-av"><span class="crew-b" data-buddy="bolt" data-mood="celebrating"></span></span><b>Write the release notes</b><em>resumed · replied</em></li>
+    <li class="crew-i m-busy" style="--y:0.0"><span class="crew-av"><span class="crew-b" data-buddy="current" data-mood="busy" data-left data-phase=".5"></span></span><b>Tune the relay timeouts</b><em>working</em></li>
+  </ul>
+
+  <figure class="shot shot-mac hero-shot reveal d3">
+    <picture><source type="image/webp" srcset="assets/shots/mac-overview-dark.webp"><img src="assets/shots/mac-overview-dark.png" width="2080" height="1720" decoding="async" alt="The Session Watch overview window. Personal is at 38% of its 5-hour limit and safe. Acme is limited until 4:00 AM, with three chats that hit the limit. Labs is at 81%, about 42 minutes from its cap. Below them, a retry queue of six chats: three resume in 28 minutes, one resumed and replied in 14 seconds, and one stopped after three tries."></picture>
+    <picture class="hero-pet"><source type="image/webp" srcset="assets/shots/buddy-pet.webp"><img src="assets/shots/buddy-pet.png" width="420" height="356" decoding="async" alt="Buddy waving under an orange speech bubble: Tune the relay timeouts, npx wrangler deploy --env staging."></picture>
+  </figure>
 </header>
 
 <!-- ================= STRIP ================= -->
@@ -116,52 +93,24 @@
 
 <!-- ================= LIMITS ================= -->
 <section class="sec wrap" id="limits">
-  <div class="tour">
-    <div class="tour-copy reveal">
-      <span class="kicker">Limits</span>
-      <h2>Every chat comes back. Not just the one you left open.</h2>
-      <p class="intro">Dead chats wait in a queue on your Mac, not inside a session. Close the window at midnight, let the Mac sleep, hit a weekly cap that resets on Thursday — the chat still comes back, on the account it belongs to. For Claude, that means the 5-hour and weekly caps.</p>
-      <div class="feats">
-        <div class="feat"><h3><span class="fi">▸</span>Usage per account</h3><p>5-hour and weekly usage, token totals and your current pace, for every account you run.</p></div>
-        <div class="feat"><h3><span class="fi">✶</span>A forecast</h3><p>How long until each cap at this pace — or “safe”, when the window resets first.</p></div>
-        <div class="feat"><h3><span class="fi">✳</span>Warned before it lands</h3><p>A heads-up about 30 minutes before a cap (you pick the number), and again when it resets.</p></div>
-        <div class="feat"><h3><span class="fi">✢</span>Three modes, per account</h3><p>Type into that profile's Claude window, run <code>claude --resume</code>, or just notify you.</p></div>
-        <div class="feat"><h3><span class="fi">⟳</span>A queue, not a waiting session</h3><p>Nothing has to stay open or awake. A weekly cap days away is handled like a 5-hour one.</p></div>
-        <div class="feat"><h3><span class="fi">✓</span>Verified, not hoped</h3><p>A new reply means done. The limit again means back in the queue. Three silent attempts and it stops.</p></div>
-      </div>
-    </div>
-    <div class="visual reveal d1">
-      <div class="lim-stack">
-        <div class="notif" role="img" aria-label="A notification: Labs will hit its 5-hour cap in about 30 minutes">
-          <span class="app-ic" aria-hidden="true">✻</span>
-          <div><b>Session Watch <small>now</small></b><p>Labs will hit its 5-hour cap in about 30 minutes at the current pace.</p></div>
-        </div>
-        <div class="card" id="forecast">
-          <div class="fc">
-            <div class="fc-h"><b>Labs · 5-hour window</b><span class="pill p-yellow">Warning sent</span></div>
-            <div class="fc-big"><strong>31 min</strong><span>until the cap</span></div>
-            <div class="fc-sub">Window resets at 6:10 AM · pace 2.4% per 10 min</div>
-            <svg class="spark" viewBox="0 0 400 70" preserveAspectRatio="none" aria-hidden="true">
-              <defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#dbb359" stop-opacity=".35"/><stop offset="1" stop-color="#dbb359" stop-opacity="0"/></linearGradient></defs>
-              <line x1="0" y1="8" x2="400" y2="8" stroke="#e66666" stroke-width="1" stroke-dasharray="4 4" opacity=".7"/>
-              <path d="M0 66 L40 60 L80 55 L120 47 L160 42 L200 34 L240 27 L270 22 L270 70 L0 70Z" fill="url(#sg)"/>
-              <path d="M0 66 L40 60 L80 55 L120 47 L160 42 L200 34 L240 27 L270 22" fill="none" stroke="#dbb359" stroke-width="2.2" stroke-linejoin="round"/>
-              <path d="M270 22 L330 8" fill="none" stroke="#dbb359" stroke-width="2" stroke-dasharray="3 4" opacity=".8"/>
-              <circle cx="270" cy="22" r="4" fill="#dbb359"/>
-              <circle cx="330" cy="8" r="4" fill="none" stroke="#e66666" stroke-width="2"/>
-            </svg>
-          </div>
-          <div class="modes"><span>Retry mode</span><span class="seg" aria-hidden="true"><span class="on">UI</span><span>CLI</span><span>Off</span></span></div>
-        </div>
-        <div class="card verify" id="resume">
-          <div class="queue-h" style="padding:13px 16px"><b>After the reset · Acme</b><span>checked against each transcript</span></div>
-          <div class="qrow"><span class="ic" style="color:var(--green)">✓</span><span class="ttl">Refactor the billing worker</span><span class="pill p-green">Resumed · replied</span></div>
-          <div class="qrow"><span class="ic"><span class="spin">✻</span></span><span class="ttl">Migrate the D1 schema</span><span class="pill p-clay">Sending…</span></div>
-          <div class="qrow"><span class="ic" style="color:var(--yellow)">↺</span><span class="ttl">iOS pairing flow</span><span class="pill p-yellow">Limit again · requeued</span></div>
-          <div class="vfoot"><span style="color:var(--clay)">●</span>No reply in 4 minutes counts as a failed attempt.</div>
-        </div>
-      </div>
-    </div>
+  <div class="center reveal">
+    <span class="kicker">Limits</span>
+    <h2>Every chat comes back. Not just the one you left open.</h2>
+    <p class="intro">Dead chats wait in a queue on your Mac, not inside a session. Close the window at midnight, let the Mac sleep, hit a weekly cap that resets on Thursday — the chat still comes back, on the account it belongs to. For Claude, that means the 5-hour and weekly caps.</p>
+  </div>
+  <div class="visual v-limits reveal d1">
+    <figure class="shot shot-mac" id="forecast">
+      <picture><source type="image/webp" srcset="assets/shots/mac-overview-light.webp"><img src="assets/shots/mac-overview-light.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Session Watch overview window in light mode. Personal is at 38% of its 5-hour limit and safe. Acme is limited until 4:00 AM, with three chats that hit the limit. Labs is at 81%, about 42 minutes from its cap at this pace. Each account has UI, CLI and Off retry buttons, and the retry queue is below."></picture>
+      <figcaption id="resume"><i aria-hidden="true"></i>Under the accounts is the retry queue. Acme's chats go out when its cap resets. Personal's chat came back and replied in 14 s. A chat that stayed silent three times waits for you.</figcaption>
+    </figure>
+  </div>
+  <div class="feats f3 reveal d2">
+    <div class="feat"><h3><span class="fi">▸</span>Usage per account</h3><p>5-hour and weekly usage, token totals and your current pace, for every account you run.</p></div>
+    <div class="feat"><h3><span class="fi">✶</span>A forecast</h3><p>How long until each cap at this pace — or “safe”, when the window resets first.</p></div>
+    <div class="feat"><h3><span class="fi">✳</span>Warned before it lands</h3><p>A heads-up about 30 minutes before a cap (you pick the number), and again when it resets.</p></div>
+    <div class="feat"><h3><span class="fi">✢</span>Three modes, per account</h3><p>Type into that profile's Claude window, run <code>claude --resume</code>, or just notify you.</p></div>
+    <div class="feat"><h3><span class="fi">⟳</span>A queue, not a waiting session</h3><p>Nothing has to stay open or awake. A weekly cap days away is handled like a 5-hour one.</p></div>
+    <div class="feat"><h3><span class="fi">✓</span>Verified, not hoped</h3><p>A new reply means done. The limit again means back in the queue. Three silent attempts and it stops.</p></div>
   </div>
 </section>
 
@@ -194,75 +143,46 @@
 
 <!-- ================= ACCOUNTS ================= -->
 <section class="sec wrap" id="accounts">
-  <div class="tour flip">
-    <div class="tour-copy reveal">
-      <span class="kicker">Many accounts</span>
-      <h2>Your personal account and every work org, in one window.</h2>
-      <p class="intro">The Claude desktop app makes you open a separate window for each account. Session Watch finds every profile and every Claude Code config folder on your Mac, groups them by the real account and org, and shows them side by side.</p>
-      <div class="feats">
-        <div class="feat"><h3><span class="fi">✻</span>Desktop app and CLI</h3><p>Every desktop profile alongside <code>~/.claude</code>, <code>~/.claude-*</code> and <code>CLAUDE_CONFIG_DIR</code>.</p></div>
-        <div class="feat"><h3><span class="fi">✶</span>Grouped how limits count</h3><p>Profiles on the same account and org collapse into one row, because they share one limit.</p></div>
-        <div class="feat"><h3><span class="fi">⇄</span>Move a chat</h3><p>Started in the wrong window? Move it to another account or org — from the app or with <code>claude-watch move</code>.</p></div>
-        <div class="feat"><h3><span class="fi">↩</span>Backed up, undoable</h3><p>Every move is backed up on disk and can be undone from Recent moves.</p></div>
-      </div>
+  <div class="center reveal">
+    <span class="kicker">Many accounts</span>
+    <h2>Your personal account and every work org, in one window.</h2>
+    <p class="intro">The Claude desktop app makes you open a separate window for each account. Session Watch finds every profile and every Claude Code config folder on your Mac, groups them by the real account and org, and shows them side by side.</p>
+  </div>
+  <div class="visual v-accounts reveal d1">
+    <div class="duo">
+      <figure class="shot shot-mac back">
+        <picture><source type="image/webp" srcset="assets/shots/mac-chats.webp"><img src="assets/shots/mac-chats.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Chats view: cards for all accounts, Personal (free), Acme (limited until 4:00 AM) and Labs (working), with their 5-hour and weekly usage. Below them, chats are grouped into needs you, working and recent."></picture>
+      </figure>
+      <figure class="shot shot-mac front">
+        <picture><source type="image/webp" srcset="assets/shots/mac-allchats.webp"><img src="assets/shots/mac-allchats.png" width="1640" height="1120" loading="lazy" decoding="async" alt="The All chats window for Acme: seven chats, each with its folder, when it was last active and a Move to button. Under them, recent moves with Undo links."></picture>
+      </figure>
     </div>
-    <div class="visual reveal d1">
-      <div class="card" role="img" aria-label="The accounts list grouped by account and org, with a sheet moving a chat from Acme to Labs">
-        <div class="acc-list">
-          <div class="acc-row"><span class="av" style="background:rgba(120,191,120,.16);color:var(--green)">P</span><span><b>Personal</b><small>Pro · 2 desktop profiles, 1 CLI folder</small></span><span class="pill p-green">Free</span></div>
-          <div class="acc-row hl"><span class="av" style="background:rgba(230,102,102,.16);color:var(--red)">A</span><span><b>Acme</b><small>Team org · 1 desktop profile, 2 CLI folders</small></span><span class="pill p-red">Limited</span></div>
-          <div class="chats">
-            <div class="chat"><span>Refactor the billing worker</span><span class="pill p-dim">queued</span></div>
-            <div class="chat"><span style="color:var(--ink)">Migrate the D1 schema</span><span class="mv">⇄ Move</span></div>
-            <div class="chat"><span>iOS pairing flow</span><span class="pill p-dim">queued</span></div>
-          </div>
-          <div class="acc-row"><span class="av" style="background:rgba(219,179,89,.16);color:var(--yellow)">L</span><span><b>Labs</b><small>Max org · 1 desktop profile</small></span><span class="pill p-yellow">42 min</span></div>
-          <div class="acc-row"><span class="av" style="background:rgba(115,153,242,.16);color:var(--blue)">S</span><span><b>Side project</b><small>Pro · 1 CLI folder</small></span><span class="pill p-green">Free</span></div>
-        </div>
-      </div>
-      <div class="sheet">
-        <h5>Move “Migrate the D1 schema”</h5>
-        <p>Claude windows read their chat list only at start-up, so the move runs while both windows are closed.</p>
-        <div class="to"><span class="av" style="background:rgba(120,191,120,.16);color:var(--green)">P</span><span>To <b>Personal</b> · free now</span></div>
-        <div class="acts"><span style="background:rgba(255,255,255,.07)">Later</span><span style="background:#fff;color:#111">Restart now</span></div>
-      </div>
-    </div>
+  </div>
+  <div class="feats reveal d2">
+    <div class="feat"><h3><span class="fi">✻</span>Desktop app and CLI</h3><p>Every desktop profile alongside <code>~/.claude</code>, <code>~/.claude-*</code> and <code>CLAUDE_CONFIG_DIR</code>.</p></div>
+    <div class="feat"><h3><span class="fi">✶</span>Grouped how limits count</h3><p>Profiles on the same account and org collapse into one row, because they share one limit.</p></div>
+    <div class="feat"><h3><span class="fi">⇄</span>Move a chat</h3><p>Started in the wrong window? Move it to another account or org — from the app or with <code>claude-watch move</code>.</p></div>
+    <div class="feat"><h3><span class="fi">↩</span>Backed up, undoable</h3><p>Every move is backed up on disk and can be undone from Recent moves.</p></div>
   </div>
 </section>
 
 <!-- ================= MAC HEALTH ================= -->
 <section class="sec wrap" id="mac">
-  <div class="tour">
-    <div class="tour-copy reveal">
-      <span class="kicker">This Mac</span>
-      <h2>Long agent runs wear a Mac down. This keeps it alive.</h2>
-      <p class="intro">Memory, swap, CPU load, thermal state and free disk, sampled every five seconds with a 30-minute trend — plus the apps using the most of each. When it goes bad you hear about it, and you can act without being at the desk.</p>
-      <div class="feats">
-        <div class="feat"><h3><span class="fi">✳</span>Rated, not just graphed</h3><p>OK, under pressure or critical — from swap, free disk, load per core, memory pressure and thermals.</p></div>
-        <div class="feat"><h3><span class="fi">▸</span>Who's eating the Mac</h3><p>Top apps by memory and CPU, with each Claude profile as its own row.</p></div>
-        <div class="feat"><h3><span class="fi">✕</span>Quit, kill, close</h3><p>Quit an app politely, kill one of your processes, or close idle Claude windows.</p></div>
-        <div class="feat"><h3><span class="fi">✢</span>Free up disk</h3><p>Trash, DerivedData, old simulators, npm and Homebrew caches — measured first, cleaned when you say.</p></div>
-      </div>
-    </div>
-    <div class="visual reveal d1">
-      <div class="card health" role="img" aria-label="Mac health: memory and swap under pressure, CPU and thermals fine, top apps with quit buttons, 18.4 GB of disk that can be freed">
-        <div class="health-h"><b>This Mac · MacBook Pro</b><span class="pill p-yellow">Under pressure</span></div>
-        <div class="gauges">
-          <div class="gauge"><svg class="ring" viewBox="0 0 62 62"><circle cx="31" cy="31" r="25" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/><circle cx="31" cy="31" r="25" fill="none" stroke="#dbb359" stroke-width="6" stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="22" transform="rotate(-90 31 31)"/><text x="31" y="35" text-anchor="middle" fill="#f5f3f0" font-size="12" font-weight="600">86%</text></svg><b>Memory</b><small>pressure: warn</small></div>
-          <div class="gauge"><svg class="ring" viewBox="0 0 62 62"><circle cx="31" cy="31" r="25" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/><circle cx="31" cy="31" r="25" fill="none" stroke="#dbb359" stroke-width="6" stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="33" transform="rotate(-90 31 31)"/><text x="31" y="35" text-anchor="middle" fill="#f5f3f0" font-size="12" font-weight="600">79%</text></svg><b>Swap</b><small>over 75%</small></div>
-          <div class="gauge"><svg class="ring" viewBox="0 0 62 62"><circle cx="31" cy="31" r="25" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/><circle cx="31" cy="31" r="25" fill="none" stroke="#78bf78" stroke-width="6" stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="110" transform="rotate(-90 31 31)"/><text x="31" y="35" text-anchor="middle" fill="#f5f3f0" font-size="12" font-weight="600">1.2×</text></svg><b>Load</b><small>per core</small></div>
-          <div class="gauge"><svg class="ring" viewBox="0 0 62 62"><circle cx="31" cy="31" r="25" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/><circle cx="31" cy="31" r="25" fill="none" stroke="#78bf78" stroke-width="6" stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="96" transform="rotate(-90 31 31)"/><text x="31" y="35" text-anchor="middle" fill="#f5f3f0" font-size="11" font-weight="600">212G</text></svg><b>Disk free</b><small>thermal: nominal</small></div>
-        </div>
-        <div class="apps">
-          <div class="approw h"><span>App</span><span class="num">Memory</span><span class="num">CPU</span><span></span></div>
-          <div class="approw"><span class="n"><i class="sq" style="background:linear-gradient(145deg,#e58a6b,#b9573a)"></i>Claude · Acme</span><span class="num">6.1 GB</span><span class="num">38%</span><span class="q">Close</span></div>
-          <div class="approw"><span class="n"><i class="sq" style="background:#4a8df0"></i>Xcode</span><span class="num">4.4 GB</span><span class="num">12%</span><span class="q">Quit</span></div>
-          <div class="approw"><span class="n"><i class="sq" style="background:#e9b44c"></i>Chrome</span><span class="num">3.2 GB</span><span class="num">9%</span><span class="q">Quit</span></div>
-          <div class="approw"><span class="n"><i class="sq" style="background:#6bdbb8"></i>node · vite</span><span class="num">2.7 GB</span><span class="num">21%</span><span class="q">Kill</span></div>
-        </div>
-        <div class="disk"><span>DerivedData, simulators and caches</span><b>18.4 GB to free</b></div>
-      </div>
-    </div>
+  <div class="center reveal">
+    <span class="kicker">This Mac</span>
+    <h2>Long agent runs wear a Mac down. This keeps it alive.</h2>
+    <p class="intro">Memory, swap, CPU load, thermal state and free disk, sampled every five seconds with a 30-minute trend — plus the apps using the most of each. When it goes bad you hear about it, and you can act without being at the desk.</p>
+  </div>
+  <div class="visual v-mac reveal d1">
+    <figure class="shot shot-mac">
+      <picture><source type="image/webp" srcset="assets/shots/mac-health.webp"><img src="assets/shots/mac-health.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The System view: the Mac is under pressure, with swap at 8 GB of 10 GB. Memory, swap, CPU load and disk are shown as bars with 30-minute trends. Below are the top apps, Claude · Labs first at 6.4 GB, each with Quit and Kill buttons, and actions to close idle Claude windows or free up disk."></picture>
+    </figure>
+  </div>
+  <div class="feats reveal d2">
+    <div class="feat"><h3><span class="fi">✳</span>Rated, not just graphed</h3><p>OK, under pressure or critical — from swap, free disk, load per core, memory pressure and thermals.</p></div>
+    <div class="feat"><h3><span class="fi">▸</span>Who's eating the Mac</h3><p>Top apps by memory and CPU, with each Claude profile as its own row.</p></div>
+    <div class="feat"><h3><span class="fi">✕</span>Quit, kill, close</h3><p>Quit an app politely, kill one of your processes, or close idle Claude windows.</p></div>
+    <div class="feat"><h3><span class="fi">✢</span>Free up disk</h3><p>Trash, DerivedData, old simulators, npm and Homebrew caches — measured first, cleaned when you say.</p></div>
   </div>
 </section>
 
@@ -273,39 +193,18 @@
     <h2>The Mac does the work. Your iPhone is how you reach it.</h2>
     <p class="intro">Follow a chat as it streams, reply, answer a permission prompt, start a new run in any folder, retry the queue or close idle windows — from the sofa, the train or bed. Face ID locks the app; widgets and a Live Activity keep usage on your lock screen.</p>
   </div>
-  <div class="phones reveal d1" style="margin-top:64px">
-    <div class="lock" role="img" aria-label="Lock screen with a Live Activity showing Acme's usage and a 4:00 AM reset">
-      <div class="screen">
-        <div class="island"></div>
-        <div class="lock-time"><small>Thursday 10 December</small><b>3:58</b></div>
-        <div class="la">
-          <div class="la-h"><b>✻ Acme</b><span>resets 4:00 AM</span></div>
-          <div class="meter-l"><span>5-hour</span><b>100%</b></div><div class="trk"><b style="width:100%;background:var(--red)"></b></div>
-          <div class="meter-l" style="margin-top:8px"><span>3 chats queued</span><b>2 min</b></div>
-        </div>
-      </div>
-    </div>
-    <div class="phone" role="img" aria-label="The iPhone app showing a chat with a permission prompt waiting for an answer">
-      <div class="screen">
-        <div class="island"></div>
-        <div class="sbar"><span>4:02</span><span>●●●</span></div>
-        <div class="ph-h"><span class="back">‹</span><span><b>Migrate the D1 schema</b><small>Acme · desktop app · resumed 4:00</small></span></div>
-        <div class="msgs">
-          <div class="msg ai">Picking up where I stopped. Writing the migration for <code>licences</code> now.</div>
-          <div class="tool"><i>✓</i> Edit migrations/0004_licences.sql</div>
-          <div class="tool"><i>✓</i> Read billing/src/db.ts</div>
-          <div class="msg ai">Migration written. I'd like to run the test suite before going on.</div>
-        </div>
-        <div class="prompt">
-          <b><span style="color:var(--clay)">◆</span>Claude wants to run a command</b>
-          <code>npm test --prefix billing</code>
-          <div class="acts"><span style="background:rgba(255,255,255,.08)">Deny</span><span style="background:#fff;color:#111">Allow</span></div>
-        </div>
-        <div class="compose">Reply to Claude…<i>↑</i></div>
-      </div>
-    </div>
+  <div class="phones reveal d1">
+    <figure class="iphone side">
+      <picture><source type="image/webp" srcset="assets/shots/ios-chats.webp"><img src="assets/shots/ios-chats.png" width="804" height="1748" loading="lazy" decoding="async" alt="The iPhone app's chat list: account cards at the top, Buddy waving next to “a chat needs you: Tune the relay timeouts”, then chats grouped into needs you and working."></picture>
+    </figure>
+    <figure class="iphone">
+      <picture><source type="image/webp" srcset="assets/shots/ios-prompt.webp"><img src="assets/shots/ios-prompt.png" width="804" height="1748" loading="lazy" decoding="async" alt="A chat on the iPhone: Claude has worked through the relay code and now needs permission to run a Bash command, with Allow, Always and Deny buttons."></picture>
+    </figure>
+    <figure class="iphone side">
+      <picture><source type="image/webp" srcset="assets/shots/ios-mac.webp"><img src="assets/shots/ios-mac.png" width="804" height="1748" loading="lazy" decoding="async" alt="The Mac tab on the iPhone: the Mac is under pressure, with memory, swap, CPU and disk bars, the top apps with stop buttons, and buttons to close idle Claude windows or free up disk."></picture>
+    </figure>
   </div>
-  <p class="center reveal" style="margin-top:34px;font-size:14px;color:var(--faint)">The iPhone app is in TestFlight today. The Mac app is the whole product without it.</p>
+  <p class="center reveal phones-note">The iPhone app is in TestFlight today. The Mac app is the whole product without it.</p>
 </section>
 
 <!-- ================= PRIVACY ================= -->
@@ -326,31 +225,45 @@
 
 <!-- ================= BUDDY ================= -->
 <section class="sec wrap" id="buddy">
-  <div class="center reveal">
-    <span class="kicker">Buddy</span>
-    <h2>A little friend who knows what your chats are doing.</h2>
-    <p class="intro">Buddy lives above your Dock, in the menu bar or on the Dock tile. It walks while chats work, sleeps when all is quiet, and jumps up waving when a chat needs you. Click it and you're in that chat. Pick one of three characters; on iPhone, Buddy sits above your chat list.</p>
-  </div>
-  <div class="seats reveal d1" id="seats">
-    <figure class="seat" data-char="blobby">
-      <div class="seat-spot"><div class="seat-ghost" aria-hidden="true"></div><div class="seat-host"></div><span class="seat-say" aria-hidden="true">Home!</span></div>
-      <figcaption><b>Blobby</b><span>The mint blob. Soft, loyal, a little dramatic.</span><em class="seat-away"></em></figcaption>
-    </figure>
-    <figure class="seat" data-char="pixel">
-      <div class="seat-spot"><div class="seat-ghost" aria-hidden="true"></div><div class="seat-host"></div><span class="seat-say" aria-hidden="true">Home!</span></div>
-      <figcaption><b>Pixel</b><span>The retro critter. Eight bits, all heart.</span><em class="seat-away"></em></figcaption>
-    </figure>
-    <figure class="seat" data-char="bolt">
-      <div class="seat-spot"><div class="seat-ghost" aria-hidden="true"></div><div class="seat-host"></div><span class="seat-say" aria-hidden="true">Home!</span></div>
-      <figcaption><b>Bolt</b><span>The little robot. Calm, precise, glows when it's thinking.</span><em class="seat-away"></em></figcaption>
-    </figure>
-  </div>
-  <div class="moods reveal d2" role="group" aria-label="Try Buddy's moods">
-    <button type="button" data-mood="sleeping" aria-pressed="false">Sleeping</button>
-    <button type="button" data-mood="busy" aria-pressed="true">Working</button>
-    <button type="button" data-mood="needsyou" aria-pressed="false">Needs you</button>
-    <button type="button" data-mood="celebrating" aria-pressed="false">Celebrating</button>
-    <button type="button" data-mood="error" aria-pressed="false">Error</button>
+  <div class="bd">
+    <div class="bd-stage reveal">
+      <figure class="stage" id="stage">
+        <div class="stage-spot"><div class="stage-ghost" aria-hidden="true"></div><div class="stage-host"></div><span class="stage-say" aria-hidden="true">Home!</span></div>
+        <figcaption><b class="stage-name">Blobby</b><span class="stage-desc">The mint blob. Soft, loyal, a little dramatic.</span><em class="stage-away"></em></figcaption>
+      </figure>
+    </div>
+    <div class="bd-copy reveal d1">
+      <span class="kicker">Buddy</span>
+      <h2>A little friend who knows what your chats are doing.</h2>
+      <p class="intro">Buddy lives above your Dock, in the menu bar or on the Dock tile. It walks while chats work, sleeps when all is quiet, and jumps up waving when a chat needs you. Click it and you're in that chat. On iPhone, Buddy sits above your chat list.</p>
+
+      <div class="bd-opt">
+        <h3 class="bd-label" id="bd-char">Character</h3>
+        <div class="pick" role="group" aria-labelledby="bd-char">
+          <button type="button" class="pick-c" data-char="blobby" aria-pressed="false"><span class="pick-av"></span><b>Blobby</b></button>
+          <button type="button" class="pick-c" data-char="pixel" aria-pressed="false"><span class="pick-av"></span><b>Pixel</b></button>
+          <button type="button" class="pick-c" data-char="bolt" aria-pressed="false"><span class="pick-av"></span><b>Bolt</b></button>
+        </div>
+      </div>
+
+      <div class="bd-opt">
+        <h3 class="bd-label" id="bd-mood">Preview a mood</h3>
+        <div class="moods" role="group" aria-labelledby="bd-mood">
+          <button type="button" data-mood="sleeping" aria-pressed="false">Sleeping</button>
+          <button type="button" data-mood="busy" aria-pressed="true">Working</button>
+          <button type="button" data-mood="needsyou" aria-pressed="false">Needs you</button>
+          <button type="button" data-mood="celebrating" aria-pressed="false">Celebrating</button>
+          <button type="button" data-mood="error" aria-pressed="false">Error</button>
+        </div>
+      </div>
+
+      <div class="bd-opt bd-prefs">
+        <h3 class="bd-label">On this page, as in the app's settings</h3>
+        <label class="tgl"><input type="checkbox" role="switch" data-pref="pet" checked><span class="tgl-ui" aria-hidden="true"></span>On the screen</label>
+        <label class="tgl"><input type="checkbox" role="switch" data-pref="walks" checked><span class="tgl-ui" aria-hidden="true"></span>Walks around while chats work</label>
+        <label class="tgl"><input type="checkbox" role="switch" data-pref="bubble" checked><span class="tgl-ui" aria-hidden="true"></span>Speech bubble with the chat name</label>
+      </div>
+    </div>
   </div>
 </section>
 
