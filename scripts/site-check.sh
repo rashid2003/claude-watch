@@ -46,6 +46,15 @@ for ch in blobby pixel bolt; do grep -q "class=\"pick-c\" data-char=\"$ch\"" web
 for p in pet walks bubble; do grep -q "data-pref=\"$p\"" website/index.html || bad "index.html lost the $p switch"; done
 ok "buddy hooks checked"
 
+# 4d. The hero is the real window plus the reset card for its limited account; no avatar arc.
+grep -qE 'class="(crew|crew-i)[ "]' website/index.html && bad "index.html still has the hero's avatar arc (.crew)"
+grep -q 'id="reset-card"' website/index.html || bad "index.html lost the hero's reset card (#reset-card)"
+for n in "Refactor the billing worker" "Migrate the D1 schema" "Fix flaky invoice tests"; do
+  grep -q "<b>$n</b>" website/index.html || bad "reset card lost the chat '$n' (it must match mac-overview-dark)"
+done
+grep -q 'assets/shots/mac-overview-dark.png' website/index.html || bad "hero lost the mac-overview-dark screenshot"
+ok "hero checked"
+
 # 4c. App visuals are the real screenshots: every one used exists as PNG + WebP, sits in a <picture>
 #     with a WebP source, and has width, height and alt text.
 for n in $(grep -ohE 'assets/shots/[a-z0-9-]+\.(png|webp)' website/*.html | sed 's/.*\///; s/\.[a-z]*$//' | sort -u); do
