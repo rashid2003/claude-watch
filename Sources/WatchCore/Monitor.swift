@@ -501,6 +501,7 @@ public final class Monitor {
                     if PromptDetector.isWaiting(open, transcriptMtime: mtime, childStarts: kids, now: now) {
                         var prompt = PromptDetector.prompt(for: s, tool: open)
                         prompt.viewOnly = PromptDetector.viewOnly(prompt, session: s)
+                        prompt.viewOnlyReason = PromptDetector.viewOnlyReason(prompt, session: s)
                         // Row 2 isn't always "don't ask again" in a terminal: "always" only through the hook.
                         if s.isTerminalChat { prompt.canAllowAlways = false }
                         prompts.append(prompt)
