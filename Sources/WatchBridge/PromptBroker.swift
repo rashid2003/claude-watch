@@ -108,6 +108,52 @@ public final class PromptBroker: @unchecked Sendable {
         return list.filter { p in !t.contains { $0.covers(p) } }
     }
 
+    /// What became of a terminal hook request, remembered (as long as tombstones) so a view-only transcript copy of
+    /// the same tool call can say why the phone can't answer it.
+    public enum HookOutcome: Sendable, Equatable {
+        case held          // in front of the phone now
+        case answered      // by the phone, or in the terminal (the hook hung up)
+        case noPhone       // handed back at once or after the grace: no phone could be asked
+        case timedOut      // the wait ran out
+        case handedBack    // the chat moved on or closed, or the app quit
+    }
+    private var hookLog: [String: (outcome: HookOutcome, at: Date)] = [:]
+
+    /// What became of the hook request for a chat's tool call, if one came.
+    public func hookOutcome(chatId: String, toolUseId: String, now: Date = Date()) -> HookOutcome? {
+        lock.withLock {
+            guard let r = hookLog[chatId + "/" + toolUseId], now.timeIntervalSince(r.at) <= Self.tombstoneLife else { return nil }
+            return r.outcome
+        }
+    }
+
+    /// Under the lock.
+    private func log(chatId: String, toolUseId: String?, _ outcome: HookOutcome, now: Date = Date()) {
+        guard let toolUseId else { return }
+        hookLog[chatId + "/" + toolUseId] = (outcome, now)
+        if hookLog.count > 256 { hookLog = hookLog.filter { now.timeIntervalSince($0.value.at) <= Self.tombstoneLife } }
+        if hookLog.count > 256, let oldest = hookLog.min(by: { $0.value.at < $1.value.at })?.key { hookLog[oldest] = nil }
+    }
+
+    /// How long after a terminal question shows up in its transcript the prompt hook has surely run (it runs as
+    /// Claude Code opens its dialog, right after writing the tool call).
+    public static let hookLateness: TimeInterval = 5
+
+    /// Why the phone can't answer a terminal chat's question copy (one the terminal can't take by key), from what
+    /// the prompt hook saw of it. Nil: nothing to add to the general reason. `hookInstalled`: the hook is in the
+    /// chat's Claude Code settings; `age`: how long ago the question showed up.
+    public static func hookReason(outcome: HookOutcome?, hookInstalled: Bool, age: TimeInterval) -> String? {
+        switch outcome {
+        case .noPhone: return ViewOnlyReason.noPhone
+        case .timedOut: return ViewOnlyReason.timedOut
+        case .held, .answered, .handedBack: return nil
+        case nil:
+            guard age >= hookLateness else { return nil }
+            // Set up, yet it never ran for this chat: Claude Code read the chat's hooks before it was added.
+            return hookInstalled ? ViewOnlyReason.beforeHook : ViewOnlyReason.hookOff
+        }
+    }
+
     /// Hook prompts have ids starting with this (headless ones with "h-").
     public static let hookPrefix = "k-"
     public static func isHook(_ promptId: String) -> Bool { promptId.hasPrefix(hookPrefix) }
@@ -136,7 +182,8 @@ public final class PromptBroker: @unchecked Sendable {
     public func stop() {
         if listenFD >= 0 { close(listenFD); listenFD = -1 }
         for id in lock.withLock({ Array(pending.keys) }) {
-            finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : ["decision": "deny", "message": "ClaudeWatch quit"])
+            finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : ["decision": "deny", "message": "ClaudeWatch quit"],
+                   outcome: .handedBack)
         }
         unlink(path)
     }
@@ -166,8 +213,10 @@ public final class PromptBroker: @unchecked Sendable {
         guard let obj = (try? JSONSerialization.jsonObject(with: data[..<data.firstIndex(of: 0x0A)!])) as? [String: Any],
               let sessionId = obj["sessionId"] as? String else { return }
         let hook = obj["hook"] as? Bool == true
+        let toolUseId = (obj["toolUseId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         var hold = hook ? holdHook?(sessionId) ?? .release : .hold
         if hold == .release {
+            lock.withLock { log(chatId: sessionId, toolUseId: toolUseId, .noPhone) }
             Self.write(fd, ["decision": "defer"])
             return
         }
@@ -176,7 +225,6 @@ public final class PromptBroker: @unchecked Sendable {
         let tool = obj["toolName"] as? String ?? "tool"
         let input = obj["input"] as? [String: Any]
         let suggestions = (obj["suggestions"] as? [Any]).flatMap { $0.isEmpty ? nil : $0 }
-        let toolUseId = (obj["toolUseId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let question = Self.isQuestion(tool)
         let questions = tool == "AskUserQuestion" ? input.flatMap(PromptQuestion.parse) : nil
         // A question needs its input echoed back with the answer; one that came without it can't be answered here.
@@ -189,8 +237,12 @@ public final class PromptBroker: @unchecked Sendable {
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
                                    source: .headless, kind: question ? .question : .permission, at: Date(),
                                    canAllowAlways: hook && !question && suggestions != nil,
-                                   viewOnly: question ? !answerable : nil, questions: questions)
-        lock.withLock { pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId) }
+                                   viewOnly: question ? !answerable : nil, questions: questions,
+                                   viewOnlyReason: answerable ? nil : ViewOnlyReason.unreadQuestion)
+        lock.withLock {
+            pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId)
+            if hook { log(chatId: sessionId, toolUseId: toolUseId, .held) }
+        }
         onChange?(prompts)
 
         let wait = hook ? min(Self.hookMaxWait, max(1, (obj["wait"] as? NSNumber)?.doubleValue ?? Self.hookMaxWait)) : Self.timeout
@@ -203,13 +255,14 @@ public final class PromptBroker: @unchecked Sendable {
                     // The chat may have been unlisted when the prompt was made: give it its real title now.
                     if let d = describe?(sessionId) { relabel(id: prompt.id, title: d.title, profileId: d.profileId) }
                 } else if hold == .release || Date() >= graceEnds {
-                    finish(id: prompt.id, reply: ["decision": "defer"])
+                    finish(id: prompt.id, reply: ["decision": "defer"], outcome: .noPhone)
                     break
                 }
             }
             if Date() >= deadline {
                 finish(id: prompt.id, reply: hook ? ["decision": "defer"]
-                                                  : ["decision": "deny", "message": "No answer from the phone within 10 minutes"])
+                                                  : ["decision": "deny", "message": "No answer from the phone within 10 minutes"],
+                       outcome: .timedOut)
                 break
             }
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -218,7 +271,7 @@ public final class PromptBroker: @unchecked Sendable {
             // the prompt was answered in the terminal, so its transcript copy is answered too).
             var b: UInt8 = 0
             if read(fd, &b, 1) <= 0, let e = lock.withLock({ pending.removeValue(forKey: prompt.id) }) {
-                if hook { lock.withLock { remember(e) } }
+                if hook { lock.withLock { remember(e); log(chatId: e.prompt.chatId, toolUseId: e.toolUseId, .answered) } }
                 onChange?(prompts)
             }
         }
@@ -300,22 +353,24 @@ public final class PromptBroker: @unchecked Sendable {
 
     /// Hands a terminal hook prompt back to the terminal (its own prompt decides). False if it's gone.
     @discardableResult
-    public func release(id: String) -> Bool { finish(id: id, reply: ["decision": "defer"]) }
+    public func release(id: String) -> Bool { finish(id: id, reply: ["decision": "defer"], outcome: .handedBack) }
 
     /// Drops the prompts of a chat whose run ended.
     public func clear(chatId: String) {
         let ids = lock.withLock { pending.filter { $0.value.prompt.chatId == chatId }.map(\.key) }
-        for id in ids { finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : nil) }
+        for id in ids { finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : nil, outcome: .handedBack) }
     }
 
     /// Removes a prompt and writes its reply (nil: none), under the lock so the serving thread
     /// can't close the descriptor mid-write. The serving thread closes it. `answered`: the phone decided it, so
     /// the transcript's copy is tombstoned (a hand-back to the terminal isn't: its own prompt still shows).
+    /// `outcome`: why a hook prompt that wasn't answered went back to the terminal.
     @discardableResult
-    private func finish(id: String, reply: [String: Any]?, answered: Bool = false) -> Bool {
+    private func finish(id: String, reply: [String: Any]?, answered: Bool = false, outcome: HookOutcome = .handedBack) -> Bool {
         let done = lock.withLock { () -> Bool in
             guard let entry = pending.removeValue(forKey: id) else { return false }
             if answered { remember(entry) }
+            if Self.isHook(id) { log(chatId: entry.prompt.chatId, toolUseId: entry.toolUseId, answered ? .answered : outcome) }
             if let reply { Self.write(entry.fd, reply) }
             shutdown(entry.fd, SHUT_RDWR)
             return true

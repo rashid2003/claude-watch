@@ -264,7 +264,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         // tool call stays hidden until the transcript moves on (it used to come back with fresh buttons for up to a
         // poll: "the question again").
         let before = m.prompts
-        m.prompts = broker.removingAnswered(before)
+        m.prompts = broker.removingAnswered(before).map { explainViewOnly($0) }
         let extra = broker.prompts
         // A chat whose only prompt was hidden that way reads "working" (Claude goes on), not "waiting".
         if m.prompts.count != before.count {
@@ -288,6 +288,24 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             }
         }
         return m
+    }
+
+    /// A terminal question the phone can only look at gets a reason from what the prompt hook saw of it: no phone
+    /// then, or no hook at all (it's off, or the chat started before it was set up).
+    private func explainViewOnly(_ p: PendingPrompt, now: Date = Date()) -> PendingPrompt {
+        guard p.viewOnlyReason == ViewOnlyReason.terminalKeys || p.viewOnlyReason == ViewOnlyReason.terminalPlan,
+              p.id.hasPrefix(p.chatId + "/") else { return p }
+        let toolUseId = String(p.id.dropFirst(p.chatId.count + 1))
+        let outcome = broker.hookOutcome(chatId: p.chatId, toolUseId: toolUseId, now: now)
+        let age = now.timeIntervalSince(p.at)
+        // Only read the settings when it matters: no hook request came for it.
+        let installed = outcome == nil && age >= PromptBroker.hookLateness
+            ? CLIConfigDir.profile(id: p.profileId).map { PromptHookInstaller.isInstalled(settings: $0.dataDir.appendingPathComponent("settings.json")) } ?? true
+            : true
+        guard let why = PromptBroker.hookReason(outcome: outcome, hookInstalled: installed, age: age) else { return p }
+        var q = p
+        q.viewOnlyReason = why
+        return q
     }
 
     // MARK: New chat

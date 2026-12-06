@@ -184,6 +184,58 @@ final class PromptBrokerTests: XCTestCase {
         wait(for: [done], timeout: 3)
     }
 
+    // MARK: Why a transcript copy can't be answered
+
+    func testHookReason() {
+        typealias B = PromptBroker
+        XCTAssertEqual(B.hookReason(outcome: .noPhone, hookInstalled: true, age: 1), ViewOnlyReason.noPhone)
+        XCTAssertEqual(B.hookReason(outcome: .timedOut, hookInstalled: true, age: 400), ViewOnlyReason.timedOut)
+        XCTAssertNil(B.hookReason(outcome: .held, hookInstalled: true, age: 60), "the hook's own prompt replaces the copy")
+        XCTAssertNil(B.hookReason(outcome: .handedBack, hookInstalled: true, age: 60))
+        XCTAssertNil(B.hookReason(outcome: nil, hookInstalled: true, age: 1), "the hook may still be on its way")
+        XCTAssertEqual(B.hookReason(outcome: nil, hookInstalled: true, age: 10), ViewOnlyReason.beforeHook)
+        XCTAssertEqual(B.hookReason(outcome: nil, hookInstalled: false, age: 10), ViewOnlyReason.hookOff)
+    }
+
+    let questionInput = Data(#"{"hook_event_name":"PermissionRequest","session_id":"term-1","tool_name":"ExitPlanMode","tool_use_id":"toolu_p","tool_input":{"plan":"x"}}"#.utf8)
+
+    func testHookOutcomeIsRemembered() throws {
+        // Deferred at once: no phone.
+        var (broker, path) = try startBroker(hold: false)
+        XCTAssertNil(PromptHook.run(stdin: questionInput, socketPath: path, wait: 60, env: [:]))
+        XCTAssertEqual(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_p"), .noPhone)
+        XCTAssertNil(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_other"))
+        XCTAssertNil(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_p", now: Date().addingTimeInterval(PromptBroker.tombstoneLife + 1)))
+        broker.stop()
+
+        // The grace ran out.
+        (broker, path) = try startBroker { _ in .grace }
+        broker.hookGrace = 0.3
+        XCTAssertNil(PromptHook.run(stdin: questionInput, socketPath: path, wait: 60, env: [:]))
+        XCTAssertEqual(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_p"), .noPhone)
+        broker.stop()
+
+        // The wait ran out.
+        (broker, path) = try startBroker(hold: true)
+        XCTAssertNil(PromptHook.run(stdin: questionInput, socketPath: path, wait: 1, env: [:]))
+        XCTAssertEqual(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_p"), .timedOut)
+        broker.stop()
+
+        // Held, then answered on the phone.
+        (broker, path) = try startBroker(hold: true)
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown")
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let done = expectation(description: "hook returned")
+        runHook(path, input: questionInput, done: done) { _ in }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        XCTAssertEqual(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_p"), .held)
+        XCTAssertTrue(broker.answer(id: try XCTUnwrap(broker.prompts.first).id, allow: true))
+        wait(for: [done], timeout: 3)
+        XCTAssertEqual(broker.hookOutcome(chatId: "term-1", toolUseId: "toolu_p"), .answered)
+    }
+
     func testHookGetsThePhonesAnswer() throws {
         let (broker, path) = try startBroker(hold: true)
         defer { broker.stop() }
