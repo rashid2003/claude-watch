@@ -80,7 +80,7 @@ public enum PromptHook {
         let p = PromptDetector.prompt(for: info, tool: OpenToolUse(id: useId ?? UUID().uuidString, name: tool,
                                                                    input: toolInput, at: Date()), source: .headless)
         var r: [String: Any] = ["sessionId": sid, "toolName": tool, "toolUseId": useId ?? "", "summary": p.summary,
-                                "detail": p.detail ?? "", "hook": true, "wait": Int(wait)]
+                                "detail": p.detail ?? "", "hook": true, "wait": Int(wait), "cwd": info.cwd]
         // Questions and plans are answered by echoing their input back; "always" adds Claude's own suggestions.
         if tool == "AskUserQuestion" || tool == "ExitPlanMode" { r["input"] = toolInput }
         if let s = input["permission_suggestions"] as? [Any], !s.isEmpty { r["suggestions"] = s }

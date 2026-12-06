@@ -6,7 +6,8 @@ import WatchProtocol
 /// it times out, or the asker goes away. Two kinds of askers:
 /// - the prompt tool of a headless run (`claude-watch prompt-tool`): a timeout denies;
 /// - the terminal prompt hook (`claude-watch prompt-hook`, request has `"hook": true`): a timeout,
-///   or no phone to ask, answers `"defer"` so the terminal's own prompt decides.
+///   or no phone to ask (at once when none is paired, after `hookGrace` when one is paired but out of
+///   reach), answers `"defer"` so the terminal's own prompt decides.
 public final class PromptBroker: @unchecked Sendable {
     public let path: String
     public static let timeout: TimeInterval = 600
@@ -34,12 +35,36 @@ public final class PromptBroker: @unchecked Sendable {
     public static let tombstoneLife: TimeInterval = 600
     /// Chat title and profile for a desktop session id.
     public var describe: ((String) -> (title: String, profileId: String)?)?
-    /// Whether to put a terminal hook request in front of the phone (a phone can be reached and the
-    /// chat is a terminal chat). False or unset: the hook is told to defer at once.
-    public var holdHook: ((_ sessionId: String) -> Bool)?
+    /// What to do with a terminal hook request (see `HookHold`). Unset: the hook is told to defer at once.
+    public var holdHook: ((_ sessionId: String) -> HookHold)?
+    /// How long a `.grace` request waits for a phone it can ask.
+    public var hookGrace: TimeInterval = PromptBroker.defaultHookGrace
+    /// Covers a phone reconnecting (its backoff starts at 1 s and doubles: 1+2+4 s, then the 8 s step) and a
+    /// chat started seconds ago that the Mac hasn't listed yet. Claude Code shows its own dialog while the
+    /// hook runs (whichever answers first wins), so the wait never holds up the person at the Mac.
+    public static let defaultHookGrace: TimeInterval = 10
     public var onChange: (([PendingPrompt]) -> Void)?
 
     public init(path: String) { self.path = path }
+
+    /// What to do with a terminal hook request.
+    public enum HookHold: Sendable, Equatable {
+        /// A phone can be asked: show it and hold the request until the phone or the terminal answers.
+        case hold
+        /// Nobody to ask (no phone paired, not a terminal chat): the hook defers at once.
+        case release
+        /// Not yet: a phone is paired but can't be reached right now, or the chat isn't listed yet. The prompt is
+        /// shown (and pushed where it can be) and `holdHook` is asked again while it waits: it is held once that
+        /// says `.hold`, and handed back to the terminal if it hasn't within `hookGrace`.
+        case grace
+
+        /// The answer for a terminal chat's request. `terminalChat`: nil while the chat isn't listed yet (it started
+        /// seconds ago); the hook itself leaves desktop and scripted runs alone, so it is most likely one.
+        public static func decide(paired: Bool, reachable: Bool, terminalChat: Bool?) -> HookHold {
+            guard paired, terminalChat != false else { return .release }
+            return reachable && terminalChat == true ? .hold : .grace
+        }
+    }
 
     public var prompts: [PendingPrompt] { lock.withLock { pending.values.map(\.prompt).sorted { $0.at < $1.at } } }
 
@@ -141,7 +166,8 @@ public final class PromptBroker: @unchecked Sendable {
         guard let obj = (try? JSONSerialization.jsonObject(with: data[..<data.firstIndex(of: 0x0A)!])) as? [String: Any],
               let sessionId = obj["sessionId"] as? String else { return }
         let hook = obj["hook"] as? Bool == true
-        if hook, holdHook?(sessionId) != true {
+        var hold = hook ? holdHook?(sessionId) ?? .release : .hold
+        if hold == .release {
             Self.write(fd, ["decision": "defer"])
             return
         }
@@ -155,8 +181,10 @@ public final class PromptBroker: @unchecked Sendable {
         let questions = tool == "AskUserQuestion" ? input.flatMap(PromptQuestion.parse) : nil
         // A question needs its input echoed back with the answer; one that came without it can't be answered here.
         let answerable = !question || (input != nil && (tool != "AskUserQuestion" || questions != nil))
+        // A chat the Mac hasn't listed yet goes by its folder until it is.
+        let folder = (obj["cwd"] as? String).map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
         let prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
-                                   profileId: d?.profileId ?? "", chatTitle: d?.title ?? "Chat",
+                                   profileId: d?.profileId ?? "", chatTitle: d?.title ?? folder ?? "Chat",
                                    toolName: tool,
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
                                    source: .headless, kind: question ? .question : .permission, at: Date(),
@@ -167,14 +195,25 @@ public final class PromptBroker: @unchecked Sendable {
 
         let wait = hook ? min(Self.hookMaxWait, max(1, (obj["wait"] as? NSNumber)?.doubleValue ?? Self.hookMaxWait)) : Self.timeout
         let deadline = Date().addingTimeInterval(wait)
+        let graceEnds = Date().addingTimeInterval(min(hookGrace, wait))
         while lock.withLock({ pending[prompt.id] != nil }) {
+            if hold == .grace {
+                hold = holdHook?(sessionId) ?? .release
+                if hold == .hold {
+                    // The chat may have been unlisted when the prompt was made: give it its real title now.
+                    if let d = describe?(sessionId) { relabel(id: prompt.id, title: d.title, profileId: d.profileId) }
+                } else if hold == .release || Date() >= graceEnds {
+                    finish(id: prompt.id, reply: ["decision": "defer"])
+                    break
+                }
+            }
             if Date() >= deadline {
                 finish(id: prompt.id, reply: hook ? ["decision": "defer"]
                                                   : ["decision": "deny", "message": "No answer from the phone within 10 minutes"])
                 break
             }
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            guard poll(&p, 1, 500) > 0 else { continue }
+            guard poll(&p, 1, hold == .grace ? 250 : 500) > 0 else { continue }
             // The asker never sends more than its one line: readable now means it hung up (for the terminal hook:
             // the prompt was answered in the terminal, so its transcript copy is answered too).
             var b: UInt8 = 0
@@ -183,6 +222,18 @@ public final class PromptBroker: @unchecked Sendable {
                 onChange?(prompts)
             }
         }
+    }
+
+    /// Puts a chat's title and profile on a pending prompt (no change: nothing published).
+    private func relabel(id: String, title: String, profileId: String) {
+        let changed = lock.withLock { () -> Bool in
+            guard var e = pending[id], e.prompt.chatTitle != title || e.prompt.profileId != profileId else { return false }
+            e.prompt.chatTitle = title
+            e.prompt.profileId = profileId
+            pending[id] = e
+            return true
+        }
+        if changed { onChange?(prompts) }
     }
 
     /// Tools that ask the user something rather than ask to run.

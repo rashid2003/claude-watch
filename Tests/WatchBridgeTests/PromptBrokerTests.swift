@@ -45,10 +45,14 @@ final class PromptBrokerTests: XCTestCase {
     let hookInput = Data(#"{"hook_event_name":"PermissionRequest","session_id":"term-1","tool_name":"Bash","tool_input":{"command":"make"}}"#.utf8)
 
     func startBroker(hold: Bool) throws -> (PromptBroker, String) {
+        try startBroker { _ in hold ? .hold : .release }
+    }
+
+    func startBroker(holdHook: @escaping (String) -> PromptBroker.HookHold) throws -> (PromptBroker, String) {
         let path = "/tmp/cwpb-\(UUID().uuidString.prefix(6)).sock"
         let broker = PromptBroker(path: path)
         broker.describe = { _ in ("Terminal chat", "terminal") }
-        broker.holdHook = { _ in hold }
+        broker.holdHook = holdHook
         try broker.start()
         return (broker, path)
     }
@@ -60,6 +64,124 @@ final class PromptBrokerTests: XCTestCase {
         XCTAssertNil(PromptHook.run(stdin: hookInput, socketPath: path, wait: 60, env: [:]))
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
         XCTAssertTrue(broker.prompts.isEmpty)
+    }
+
+    func testHookHoldDecision() {
+        typealias H = PromptBroker.HookHold
+        XCTAssertEqual(H.decide(paired: false, reachable: false, terminalChat: true), .release, "nothing paired: defer at once")
+        XCTAssertEqual(H.decide(paired: false, reachable: false, terminalChat: nil), .release)
+        XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: true), .hold)
+        XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: true), .grace, "paired, out of reach for now")
+        XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: nil), .grace, "chat not listed yet")
+        XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: nil), .grace)
+        XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: false), .release, "desktop chats ask in their window")
+    }
+
+    /// Runs the hook on another thread; `done` is fulfilled with its output.
+    func runHook(_ path: String, input: Data? = nil, wait: TimeInterval = 60, done: XCTestExpectation,
+                 out: @escaping (Data?) -> Void) {
+        let stdin = input ?? hookInput
+        DispatchQueue.global().async {
+            out(PromptHook.run(stdin: stdin, socketPath: path, wait: wait, env: [:]))
+            done.fulfill()
+        }
+    }
+
+    func testGraceHandsBackToTheTerminalWhenNoPhoneComes() throws {
+        let (broker, path) = try startBroker { _ in .grace }
+        broker.hookGrace = 1
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown while it waits")
+        appeared.assertForOverFulfill = false
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let done = expectation(description: "hook returned")
+        var out: Data? = Data("unset".utf8)
+        let start = Date()
+        runHook(path, done: done) { out = $0 }
+        wait(for: [appeared, done], timeout: 5, enforceOrder: true)
+        XCTAssertNil(out, "no decision: the terminal's prompt decides")
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.9)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3, "held only for the grace, not the 60 s wait")
+        XCTAssertTrue(broker.prompts.isEmpty)
+        XCTAssertTrue(broker.tombstones().isEmpty, "handed back, not answered: the transcript copy shows")
+    }
+
+    func testPhoneThatComesBackDuringTheGraceAnswers() throws {
+        let reachable = NSLock()
+        var state = PromptBroker.HookHold.grace
+        let (broker, path) = try startBroker { _ in reachable.withLock { state } }
+        broker.hookGrace = 30
+        var title = "Chat"
+        broker.describe = { _ in reachable.withLock { (title, "terminal") } }
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown")
+        appeared.assertForOverFulfill = false
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let done = expectation(description: "hook returned")
+        var out: Data?
+        runHook(path, done: done) { out = $0 }
+        wait(for: [appeared], timeout: 3)
+        XCTAssertEqual(broker.prompts.first?.chatTitle, "Chat")
+        // The phone reconnects and the chat gets listed.
+        let relabeled = expectation(description: "prompt gets the chat's title")
+        relabeled.assertForOverFulfill = false
+        broker.onChange = { list in if list.first?.chatTitle == "Fix the build" { relabeled.fulfill() } }
+        reachable.withLock { state = .hold; title = "Fix the build" }
+        wait(for: [relabeled], timeout: 3)
+        broker.onChange = nil
+        XCTAssertTrue(broker.answer(id: try XCTUnwrap(broker.prompts.first).id, allow: true))
+        wait(for: [done], timeout: 3)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(out)) as? [String: Any])
+        XCTAssertEqual(((obj["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])?["behavior"] as? String, "allow")
+    }
+
+    func testHeldPromptOutlivesTheGrace() throws {
+        let (broker, path) = try startBroker(hold: true)
+        broker.hookGrace = 0.2
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown")
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let done = expectation(description: "hook returned")
+        done.isInverted = true
+        runHook(path, done: done) { _ in }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        wait(for: [done], timeout: 1)
+        XCTAssertEqual(broker.prompts.count, 1, "a reachable phone keeps it for the whole wait")
+    }
+
+    func testGraceEndsAtOnceWhenThePhoneIsUnpaired() throws {
+        let lock = NSLock()
+        var state = PromptBroker.HookHold.grace
+        let (broker, path) = try startBroker { _ in lock.withLock { state } }
+        broker.hookGrace = 30
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown")
+        appeared.assertForOverFulfill = false
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let done = expectation(description: "hook returned")
+        runHook(path, done: done) { _ in }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        lock.withLock { state = .release }
+        wait(for: [done], timeout: 3)
+        XCTAssertTrue(broker.prompts.isEmpty)
+    }
+
+    func testUnlistedChatGoesByItsFolder() throws {
+        let (broker, path) = try startBroker(hold: true)
+        broker.describe = { _ in nil }
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown")
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let input = Data(#"{"hook_event_name":"PermissionRequest","session_id":"term-9","cwd":"/Users/me/Development/claude-watch","tool_name":"Bash","tool_input":{"command":"make"}}"#.utf8)
+        let done = expectation(description: "hook returned")
+        runHook(path, input: input, done: done) { _ in }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        XCTAssertEqual(broker.prompts.first?.chatTitle, "claude-watch")
+        XCTAssertTrue(broker.release(id: try XCTUnwrap(broker.prompts.first).id))
+        wait(for: [done], timeout: 3)
     }
 
     func testHookGetsThePhonesAnswer() throws {

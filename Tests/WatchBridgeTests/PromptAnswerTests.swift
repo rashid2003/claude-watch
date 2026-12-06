@@ -47,7 +47,7 @@ final class PromptAnswerTests: XCTestCase {
     func testHookAnswersAQuestionFromThePhone() throws {
         let path = NSTemporaryDirectory() + "pa-\(UUID().uuidString.prefix(6)).sock"
         let broker = PromptBroker(path: path)
-        broker.holdHook = { _ in true }
+        broker.holdHook = { _ in .hold }
         try broker.start()
         defer { broker.stop() }
         let stdin = try JSONSerialization.data(withJSONObject: [

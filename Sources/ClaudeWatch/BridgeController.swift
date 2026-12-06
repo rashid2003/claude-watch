@@ -102,10 +102,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             return (s.info.title, s.info.profileId)
         }
         broker.onChange = { [weak self] _ in self?.republish() }
-        // Terminal prompt hook: only hold the terminal's request while a phone can actually be asked.
+        // Terminal prompt hook: hold the terminal's request while a phone can be asked; with one paired but out of
+        // reach (or a chat not listed yet), hold it briefly in case that changes.
         broker.holdHook = { [weak self] id in
-            guard let self, self.session(id)?.info.isTerminalChat == true else { return false }
-            return self.phoneReachable
+            guard let self else { return .release }
+            let devices = self.server.devices.all
+            return .decide(paired: !devices.isEmpty, reachable: self.phoneReachable(devices),
+                           terminalChat: self.session(id).map { $0.info.isTerminalChat })
         }
         pusher.onInvalidToken = { [weak self] id in self?.server.devices.update(id) { $0.apnsToken = nil } }
         runner.onExit = { [weak self] sid, _ in self?.broker.clear(chatId: sid); self?.monitor.refreshNow() }
@@ -178,11 +181,11 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     /// A paired phone is connected now, or can be reached with a push.
-    private var phoneReachable: Bool {
-        let devices = server.devices.all
+    private func phoneReachable(_ devices: [Device]) -> Bool {
         guard !devices.isEmpty else { return false }
         return server.hasSocketClients || (pusher.isConfigured && devices.contains { $0.apnsToken != nil && $0.wants(.prompt) })
     }
+
 
     // MARK: Snapshot fan-out
 
@@ -239,7 +242,11 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// moved on) or the terminal session closed.
     private func releaseStaleHookPrompts(_ s: Snapshot) {
         for p in broker.prompts where PromptBroker.isHook(p.id) {
-            guard let sess = s.sessions.first(where: { $0.id == p.chatId }) else { broker.release(id: p.id); continue }
+            guard let sess = s.sessions.first(where: { $0.id == p.chatId }) else {
+                // A chat started seconds ago may not be listed yet: the broker's grace covers that.
+                if Date().timeIntervalSince(p.at) > broker.hookGrace { broker.release(id: p.id) }
+                continue
+            }
             let movedOn = sess.tail.lastAt.map { $0 > p.at.addingTimeInterval(1) } ?? false
             if movedOn || sess.info.openInTerminal != true { broker.release(id: p.id) }
         }
