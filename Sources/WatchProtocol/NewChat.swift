@@ -37,10 +37,43 @@ public struct NewChatSupport: Codable, Hashable, Sendable {
     public var terminalApp: TerminalApp
     /// The Mac lets the phone run any command in a new terminal (Mac Settings, off by default).
     public var runCommandAllowed: Bool
+    /// The Mac takes attachments (`POST /v1/uploads`, `NewChatBody.attachments`) up to this many bytes a file. Nil
+    /// from older Macs: phones show no attach button then.
+    public var attachmentMaxBytes: Int?
 
-    public init(cliFound: Bool, cliDirs: [CLIDir], terminalApp: TerminalApp = .terminal, runCommandAllowed: Bool = false) {
+    public init(cliFound: Bool, cliDirs: [CLIDir], terminalApp: TerminalApp = .terminal, runCommandAllowed: Bool = false,
+                attachmentMaxBytes: Int? = nil) {
         self.cliFound = cliFound; self.cliDirs = cliDirs; self.terminalApp = terminalApp
-        self.runCommandAllowed = runCommandAllowed
+        self.runCommandAllowed = runCommandAllowed; self.attachmentMaxBytes = attachmentMaxBytes
+    }
+}
+
+/// Files and photos attached to a new chat. The phone uploads each one first (`POST /v1/uploads`, the raw bytes, the
+/// name in `Header.filename`), then names their ids in `NewChatBody.attachments`. The Mac keeps the user's prompt as
+/// written and lists the files' paths under it, so Claude reads them (Claude Code reads images and documents by path).
+public enum NewChatAttachments {
+    /// Per file. The relay carries any size (the pipe seals 64 KB frames, well under its 1 MB frame cap), but the Mac
+    /// holds the whole request in memory and a phone on cellular should be done in about a minute.
+    public static let maxBytes = 20 << 20
+    /// Per chat.
+    public static let maxCount = 10
+
+    public enum Header {
+        /// The file's name, percent-encoded (headers are ASCII). Required: the Mac refuses an upload without one.
+        public static let filename = "X-Session-Watch-Filename"
+    }
+
+    /// The line above the list of paths.
+    public static let heading = "Attached files (read them from these paths):"
+
+    /// The prompt the chat starts with: `text` as written, then a blank line and one "- <path>" line per file. With no
+    /// text, just the list; with no files, `text` unchanged.
+    public static func prompt(_ text: String, files: [String]) -> String {
+        guard !files.isEmpty else { return text }
+        let list = ([heading] + files.map { "- " + $0 }).joined(separator: "\n")
+        var body = text
+        while let last = body.last, last.isWhitespace { body.removeLast() }
+        return body.isEmpty ? list : body + "\n\n" + list
     }
 }
 
