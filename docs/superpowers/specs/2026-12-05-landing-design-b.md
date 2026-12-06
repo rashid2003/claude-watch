@@ -30,7 +30,7 @@ not exist yet.
 ## Visual system (shared `website/assets/site.css`)
 
 Taken from mockup B:
-- **Background:** dark plum/graphite, with radial clay and plum glows behind the hero.
+- **Background:** dark plum/graphite, with faint radial clay and plum glows behind the hero.
 - **Fonts:** `-apple-system, "SF Pro Display", Inter, system-ui` for text, `ui-monospace` only
   for code and numbers.
 - **Accent:** clay `#d97757`. Status colours green/yellow/red as in the app.
@@ -50,20 +50,37 @@ Taken from mockup B:
   Buddy is the real sprite art in `assets/buddy/`. No HTML mock-ups of app screens, no redrawn art.
 - Mac shots float like a window: macOS's own rounded corners, a soft shadow and a clay glow.
   iPhone shots sit in a plain rounded outline (no glare, no hardware).
-- Feature sections are centred: kicker, h2 and intro, then a large shot, then the feature grid.
-  - Limits: `mac-overview-light` (`#forecast`), its caption explains the retry queue (`#resume`).
-  - Many accounts: `mac-chats` with `mac-allchats` in front.
-  - This Mac (`#mac`): `mac-health`. iPhone (`#phone`): `ios-chats`, `ios-prompt`, `ios-mac`
-    (only the middle one under 760px).
-- **Hero** (layout after myclaw.ai, not its content): a centred two-line headline with a
-  clay→plum→blue gradient on "Every account."; one subline; a single white "Download for Mac →"
-  pill with a note under it; the agent row; an arc of seven chats, each a real Buddy in a soft
-  round tile with its title and status (working, resumes 4:00, needs you, done, limit hit again,
-  resumed); then `mac-overview-dark`, large, with `buddy-pet` at its lower right corner.
-  The arc shows five tiles under 1000px and three under 700px.
+- Feature sections are split, not centred: copy (kicker, h2, intro, left-aligned, ~40%) beside the
+  shot (~60%), alternating sides, the shot running ~72px into the page margin from 1240px; the
+  feature grid sits under the pair, left-aligned. Stacked (copy first) under 1000px.
+  - Limits (copy left): `mac-overview-light` (`#forecast`), its caption explains the retry queue (`#resume`).
+  - Many accounts (shot left): `mac-chats` with `mac-allchats` in front.
+  - This Mac (`#mac`, copy left): `mac-health`.
+  - iPhone (`#phone`): heading and copy left-aligned, then `ios-chats`, `ios-prompt`, `ios-mac`
+    centred (only the middle one under 760px). The comparison (`#fair`) heading is left-aligned too.
+- **Hero** (2026-12-06, replacing a centred layout that read too much like myclaw.ai): two
+  columns from 1000px, left-aligned.
+  - Left: a small kicker ("Session Watch for Mac"); the headline in plain white with only
+    "resets." in clay (no gradient text); the subline; "Download for Mac" (white pill) and "See how
+    it works ›" (to `#limits`); the note line; the agent row under a hairline.
+  - Right: `mac-overview-dark`, framed by its own corners and a plain shadow, running just off the
+    right edge of the screen (only its frame and right margin are cut), with `buddy-pet` standing
+    on its lower edge.
+  - Over the shot's lower-left corner, the **reset card** (`#reset-card`): Acme, the account the
+    shot shows limited, with its clock ticking 3:59:55 → 4:00:00, its pill going from
+    "limited · 4:00am" to "reset", then its three stopped chats (the same names as in the shot:
+    Refactor the billing worker, Migrate the D1 schema, Fix flaky invoice tests) flipping from
+    "hit limit" to "resumed" one by one, and a small celebrating Buddy (the visitor's character,
+    `data-buddy="current"`) with "3 of 3 back on Acme · checking replies". It holds, then plays
+    again; it stops while off screen or in a hidden tab. The markup is the final state, which is
+    what reduced motion and no-JS show; `landing.js` plays it. `role="img"` with one sentence as
+    its label, so screen readers get the outcome and not the ticking.
+  - Under 1000px it stacks: copy, then the shot with the card overlapping its lower edge.
+  - No avatar arc, no centred-everything, no big radial glow: the background keeps only a faint
+    clay glow behind the shot and a faint plum one at the top left.
 - **Weight:** sprite sheets load only when shown and near the screen (`[data-buddy]` elements,
   mounted by buddy.js after `load`). `<head>` picks the visit's character and preloads only its
-  busy sheet; the arc's two "working" chats are that character, so they cost nothing extra.
+  busy sheet; the hero adds only that character's celebrating sheet (the reset card's Buddy).
 
 ## Pages
 

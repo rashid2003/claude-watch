@@ -3,7 +3,8 @@
 Static site: no build step, no framework, no npm.
 
 ```
-index.html      hero + the six feature sections + pricing teaser + faq
+index.html      hero (copy left; the real overview window right, with the cap-reset card over its
+                corner) + the six feature sections (copy beside shot, alternating) + pricing teaser + faq
 pricing.html    free / pro / team-later, the comparison table, checkout
 download.html   requirements, permissions and why, install steps, checksum, phones
 docs.html       install, permissions, accounts, retry, moving, health, pairing, config, cli, troubleshooting
