@@ -1176,6 +1176,36 @@ final class RemoteStore {
         return try? await m?.client?.checkFolder(path)
     }
 
+    // MARK: Attachments
+
+    /// The largest file the Mac of `profileId` (the first Mac when nil) takes for a new chat; nil when it takes none
+    /// (an older Mac, or no snapshot yet). The attach button shows only with a limit.
+    func attachmentLimit(profileId: String?) -> Int? {
+        let m = profileId.flatMap(mac(for:)) ?? macs.first
+        return m?.snapshot?.newChat?.attachmentMaxBytes
+    }
+
+    /// Sends the picked files to the Mac of `profileId`, in order, and returns their ids for `RemoteCommand.newChat`.
+    /// Nil when one can't be sent (a toast says which and why): start nothing then.
+    func upload(_ items: [PickedAttachment], profileId: String) async -> [String]? {
+        guard !items.isEmpty else { return [] }
+        if isPreview { return items.map { _ in UUID().uuidString } }
+        guard let m = mac(for: profileId), let client = m.client, m.canSend else {
+            toast = Toast(message: "Your Mac is offline — the files weren't sent.", isError: true)
+            return nil
+        }
+        var ids: [String] = []
+        for item in items {
+            do {
+                ids.append(try await client.upload(item.data, filename: item.name, contentType: item.contentType).id)
+            } catch {
+                toast = Toast(message: "Couldn't send \(item.name): \(error.localizedDescription)", isError: true)
+                return nil
+            }
+        }
+        return ids
+    }
+
     func usage(profileId: String) async throws -> [UsageSample] {
         if isPreview { return Fixtures.usage }
         guard let client = mac(for: profileId)?.client else { return [] }
