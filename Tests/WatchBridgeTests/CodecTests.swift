@@ -33,6 +33,23 @@ final class HTTPTests: XCTestCase {
         XCTAssertThrowsError(try HTTPParser.parse(raw)) { XCTAssertEqual($0 as? HTTPError, .tooLarge) }
     }
 
+    func testBodyLimitIsDecidedPerRequest() throws {
+        let big = 3 << 20
+        let head = Data("POST /v1/uploads HTTP/1.1\r\nContent-Length: \(big)\r\nAuthorization: Bearer t\r\n\r\n".utf8)
+        var seen: (String, String, String?)?
+        let limit: HTTPParser.BodyLimit = { m, p, h in seen = (m, p, h["authorization"]); return p == "/v1/uploads" ? 4 << 20 : HTTPParser.maxSize }
+        XCTAssertNil(try HTTPParser.parse(head, bodyLimit: limit), "allowed, waiting for the body")
+        XCTAssertEqual(seen?.0, "POST"); XCTAssertEqual(seen?.1, "/v1/uploads"); XCTAssertEqual(seen?.2, "Bearer t")
+        let (r, n) = try XCTUnwrap(try HTTPParser.parse(head + Data(count: big), bodyLimit: limit))
+        XCTAssertEqual(r.body.count, big)
+        XCTAssertEqual(n, head.count + big)
+        // Without the allowance (other paths, no limit given) the 1 MB cap stands.
+        XCTAssertThrowsError(try HTTPParser.parse(head)) { XCTAssertEqual($0 as? HTTPError, .tooLarge) }
+        let other = Data("POST /v1/chats/new?x=1 HTTP/1.1\r\nContent-Length: \(big)\r\n\r\n".utf8)
+        XCTAssertThrowsError(try HTTPParser.parse(other, bodyLimit: limit)) { XCTAssertEqual($0 as? HTTPError, .tooLarge) }
+        XCTAssertEqual(seen?.1, "/v1/chats/new", "the path without its query")
+    }
+
     func testResponseSerialisation() {
         let s = String(decoding: HTTPResponse.error(401, "nope").serialize(), as: UTF8.self)
         XCTAssertTrue(s.hasPrefix("HTTP/1.1 401 Unauthorized\r\n"))

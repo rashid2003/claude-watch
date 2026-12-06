@@ -23,8 +23,12 @@ public enum HTTPError: Error, Equatable { case malformed, tooLarge }
 public enum HTTPParser {
     public static let maxSize = 1 << 20
 
+    /// The largest body a request may carry, decided from its head (method, path, lowercased headers): `maxSize`
+    /// unless the server allows more for that request (uploads).
+    public typealias BodyLimit = (_ method: String, _ path: String, _ headers: [String: String]) -> Int
+
     /// Parses one request from the start of `buf`. Nil = need more bytes.
-    public static func parse(_ buf: Data) throws -> (HTTPRequest, consumed: Int)? {
+    public static func parse(_ buf: Data, bodyLimit: BodyLimit? = nil) throws -> (HTTPRequest, consumed: Int)? {
         guard let end = buf.range(of: Data("\r\n\r\n".utf8)) else {
             if buf.count > 64 * 1024 { throw HTTPError.tooLarge }
             return nil
@@ -38,11 +42,6 @@ public enum HTTPParser {
             guard let c = l.firstIndex(of: ":") else { continue }
             headers[l[..<c].trimmingCharacters(in: .whitespaces).lowercased()] = l[l.index(after: c)...].trimmingCharacters(in: .whitespaces)
         }
-        let length = Int(headers["content-length"] ?? "0") ?? 0
-        guard length >= 0, length <= maxSize else { throw HTTPError.tooLarge }
-        let bodyStart = end.upperBound
-        guard buf.distance(from: bodyStart, to: buf.endIndex) >= length else { return nil }
-        let body = Data(buf[bodyStart..<buf.index(bodyStart, offsetBy: length)])
         let target = String(start[1])
         var path = target, query: [String: String] = [:]
         if let q = target.firstIndex(of: "?") {
@@ -51,7 +50,13 @@ public enum HTTPParser {
                 query[item.name] = item.value ?? ""
             }
         }
-        let req = HTTPRequest(method: String(start[0]).uppercased(), path: path, query: query, headers: headers, body: body)
+        let method = String(start[0]).uppercased()
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        guard length >= 0, length <= bodyLimit?(method, path, headers) ?? maxSize else { throw HTTPError.tooLarge }
+        let bodyStart = end.upperBound
+        guard buf.distance(from: bodyStart, to: buf.endIndex) >= length else { return nil }
+        let body = Data(buf[bodyStart..<buf.index(bodyStart, offsetBy: length)])
+        let req = HTTPRequest(method: method, path: path, query: query, headers: headers, body: body)
         return (req, buf.distance(from: buf.startIndex, to: bodyStart) + length)
     }
 }
@@ -72,7 +77,7 @@ public struct HTTPResponse: Sendable {
 
     public static func error(_ status: Int, _ message: String) -> HTTPResponse { json(WireError(message), status: status) }
 
-    static let reasons = [200: "OK", 202: "Accepted", 204: "No Content", 400: "Bad Request", 401: "Unauthorized",
+    static let reasons = [200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 400: "Bad Request", 401: "Unauthorized",
                           403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
                           413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error",
                           503: "Service Unavailable", 101: "Switching Protocols"]
