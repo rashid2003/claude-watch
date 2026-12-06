@@ -81,6 +81,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         let tool = Self.cliPath()
         runner = HeadlessRunner(promptTool: { sid in tool.map { [$0, "prompt-tool", "--socket", socket, "--session", sid] } })
         server.handler = self
+        let uploads = UploadStore(root: Paths.uploads)
+        server.uploads = uploads
+        DispatchQueue.global(qos: .utility).async { uploads.cleanup() }
         let macId = MacIdentity.load(at: Paths.devices.deletingLastPathComponent().appendingPathComponent("mac-id"))
         server.macId = macId
         pusher.macId = macId
@@ -324,7 +327,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         let cfg = monitor.config
         return NewChatSupport(cliFound: info.cliFound, cliDirs: info.dirs,
                               terminalApp: cfg.terminalApp ?? (info.iterm ? .iterm2 : .terminal),
-                              runCommandAllowed: cfg.remoteRunCommand)
+                              runCommandAllowed: cfg.remoteRunCommand, attachmentMaxBytes: server.uploads?.maxBytes)
     }
 
     @discardableResult
@@ -355,13 +358,14 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     /// "Start in Terminal": a new terminal window in the folder running `claude` under the account's CLI login.
-    private func newChatWindow(profile p: Profile, cwd: String, prompt: String) -> (JobStatus, String?) {
+    private func newChatWindow(profile p: Profile, cwd: String, prompt: String, addDirs: [String]) -> (JobStatus, String?) {
         guard let run = terminalProfile(for: p) else { return (.failed, "\(p.name) has no terminal (CLI) login on the Mac") }
         guard let bin = CLIRetry.binary(for: run) else { return (.failed, "claude CLI not found") }
         // The default dir runs with no CLAUDE_CONFIG_DIR, like HeadlessRunner does.
         let dir = run.id == Profile.terminalId ? nil : CLIConfigDir(dir: run.dataDir, isDefault: false).env
         let app = TerminalLaunch.app(for: monitor.config.terminalApp)
-        return result(TerminalLaunch.open(TerminalLaunch.newChat(binary: bin, cwd: cwd, configDir: dir, prompt: prompt), in: app))
+        return result(TerminalLaunch.open(TerminalLaunch.newChat(binary: bin, cwd: cwd, configDir: dir, prompt: prompt,
+                                                                addDirs: addDirs), in: app))
     }
 
     // MARK: Drafts
@@ -538,7 +542,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.info.isTerminalChat, !runner.isRunning(sessionId: id) { return (409, "Stop this chat in the terminal on the Mac") }
         case .move(let id, _):
             if session(id)?.info.isTerminalChat == true { return (409, "Terminal chats can't be moved to another window") }
-        case .newChat(let p, let cwd, let prompt, let trust, let target, let window):
+        case .newChat(let p, let cwd, let prompt, let trust, let target, let window, _):
             guard let prof = profile(p) else { return (404, "Unknown account") }
             if target == .desktop, prof.isTerminal { return (400, "Start terminal chats in a terminal on the Mac") }
             guard FileManager.default.fileExists(atPath: cwd) else { return (400, "No such folder on the Mac: \(cwd)") }
@@ -756,10 +760,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.info.isTerminalChat { return (.failed, "Stop this chat in the terminal on the Mac") }
             return result(DesktopActions.stop(session: s.info, profile: p))
 
-        case .newChat(let pid, let cwd, let prompt, let trust, let target, let window):
+        case .newChat(let pid, let cwd, let prompt, let trust, let target, let window, let files):
             guard let p = profile(pid), target == .terminal || !p.isTerminal else { return (.failed, "Unknown account") }
+            // Attachments sit outside the chat's folder: terminal runs may read their folders without asking. The
+            // desktop window has no such switch; Claude asks there, and the phone can answer.
+            let addDirs = Array(Set(files.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path })).sorted()
             if target == .terminal, window {
-                let r = newChatWindow(profile: p, cwd: cwd, prompt: prompt)
+                let r = newChatWindow(profile: p, cwd: cwd, prompt: prompt, addDirs: addDirs)
                 monitor.refreshNow()
                 return r
             }
@@ -767,7 +774,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 // The account's own terminal login when it has one, else its desktop token.
                 let run = terminalProfile(for: p) ?? p
                 if !trust && !WorkspaceTrust.isTrusted(cwd) { return (.failed, DesktopActions.untrustedMessage) }
-                switch runner.start(prompt: prompt, cwd: cwd, profile: run) {
+                switch runner.start(prompt: prompt, cwd: cwd, profile: run, addDirs: addDirs) {
                 case .success: monitor.refreshNow(); return (.done, "Started in a background terminal run (\(run.name))")
                 case .failure(let e): return (.failed, e.message)
                 }

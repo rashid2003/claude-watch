@@ -10,7 +10,9 @@ public enum BridgeCommand: Sendable {
     case answer(chatId: String, promptId: String, decision: PromptDecision, answers: [String: String]? = nil)
     case stop(chatId: String)
     /// `openWindow` (terminal target): a new terminal window running `claude`, not a background run.
-    case newChat(profileId: String, cwd: String, prompt: String, trust: Bool, target: NewChatTarget, openWindow: Bool = false)
+    /// `files`: the attachments' paths (already listed in `prompt`), so terminal runs can be let read their folders.
+    case newChat(profileId: String, cwd: String, prompt: String, trust: Bool, target: NewChatTarget, openWindow: Bool = false,
+                 files: [String] = [])
     case retry(itemId: String)
     case cancelRetry(itemId: String)
     case setMode(profileId: String, mode: RetryMode)
@@ -67,7 +69,7 @@ public enum BridgeCommand: Sendable {
         switch self {
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
         case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c): c
-        case .newChat(let p, _, _, _, _, _), .setMode(let p, _): p
+        case .newChat(let p, _, _, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
         case .undoMove(let i), .cancelMove(let i): i
@@ -166,6 +168,8 @@ public final class BridgeServer: @unchecked Sendable {
     /// A Claude Code lifecycle hook's JSON, posted to `/v1/hook` from this Mac. Called on the bridge's queue; must
     /// return at once (the hook waits for the answer).
     public var onHook: ((Data) -> Void)?
+    /// Where `POST /v1/uploads` keeps files for new chats; nil turns attachments off (the route answers 404).
+    public var uploads: UploadStore?
 
     private let hosts: () -> [String]
     private let queue = DispatchQueue(label: "claude-watch.bridge")
@@ -468,7 +472,7 @@ public final class BridgeServer: @unchecked Sendable {
                 onFrame(conn, f.op, f.payload)
             } else {
                 let parsed: (HTTPRequest, consumed: Int)?
-                do { parsed = try HTTPParser.parse(conn.buf) } catch {
+                do { parsed = try HTTPParser.parse(conn.buf, bodyLimit: bodyLimit) } catch {
                     conn.respond(.error(413, "Request too large")); conn.close(); return
                 }
                 guard let (req, n) = parsed else { return }
@@ -635,6 +639,20 @@ public final class BridgeServer: @unchecked Sendable {
         }
     }
 
+    struct Refusal: Error, Equatable { var status: Int; var message: String }
+
+    /// A new chat's attachment ids as the files' paths, or why they can't be used: this Mac keeps no uploads, too
+    /// many, or one is gone (unknown, expired).
+    static func attachmentPaths(_ ids: [String], _ uploads: UploadStore?) -> Result<[String], Refusal> {
+        guard let uploads else { return .failure(Refusal(status: 400, message: "This Mac can't take attachments. Update Session Watch on the Mac.")) }
+        guard ids.count <= NewChatAttachments.maxCount else {
+            return .failure(Refusal(status: 400, message: "Attach up to \(NewChatAttachments.maxCount) files"))
+        }
+        return uploads.files(ids).map { $0.map(\.path) }.mapError { _ in
+            Refusal(status: 400, message: "An attached file is no longer on the Mac (they're kept for 7 days). Attach it again.")
+        }
+    }
+
     /// The entities a command's effect shows up in (its frame names the command in `c`).
     static func effects(of cmd: BridgeCommand) -> [LiveRef] {
         switch cmd {
@@ -645,6 +663,34 @@ public final class BridgeServer: @unchecked Sendable {
     }
 
     // MARK: HTTP
+
+    /// Uploads may carry up to the store's cap, once the request shows a paired device's token; the rest stay at 1 MB.
+    private func bodyLimit(_ method: String, _ path: String, _ headers: [String: String]) -> Int {
+        guard method == "POST", path == "/v1/uploads", let uploads else { return HTTPParser.maxSize }
+        guard let a = headers["authorization"], a.lowercased().hasPrefix("bearer "),
+              devices.authenticate(String(a.dropFirst(7)).trimmingCharacters(in: .whitespaces)) != nil else { return HTTPParser.maxSize }
+        return max(HTTPParser.maxSize, uploads.maxBytes)
+    }
+
+    /// `POST /v1/uploads`: the raw bytes of one file, its name in `NewChatAttachments.Header.filename`. 201 with
+    /// its id. Not a job: nothing runs until a new chat names the id.
+    private func upload(_ req: HTTPRequest, _ device: Device) -> HTTPResponse {
+        guard let uploads else { return .error(404, "Not found") }
+        guard let raw = req.headers[NewChatAttachments.Header.filename.lowercased()] else {
+            return .error(400, "Name the file (\(NewChatAttachments.Header.filename))")
+        }
+        do {
+            let s = try uploads.save(req.body, filename: raw.removingPercentEncoding ?? raw, contentType: req.headers["content-type"])
+            audit.append(device: device.name, command: "upload", target: "\(s.name) (\(s.size) bytes)", result: "done")
+            return .json(UploadResponse(id: s.id, name: s.name, size: s.size), status: 201)
+        } catch UploadStore.UploadError.empty {
+            return .error(400, "The file is empty")
+        } catch UploadStore.UploadError.tooLarge(let max) {
+            return .error(413, "Files can be up to \(max >> 20) MB")
+        } catch {
+            return .error(500, "Couldn't keep the file on the Mac: \(error)")
+        }
+    }
 
     private func handle(_ req: HTTPRequest, on conn: Conn) {
         let p = req.parts
@@ -747,6 +793,8 @@ public final class BridgeServer: @unchecked Sendable {
             // Not a job: drafts arrive often and need no status or audit entry.
             guard let b = req.decode(DraftBody.self) else { return .error(400, "Bad body") }
             return handler.setDraft(chatId: p[1], text: b.text, device: device) ? HTTPResponse(status: 204) : .error(404, "No such chat")
+        case ("POST", 1, "uploads"):
+            return upload(req, device)
         case ("DELETE", 2, "devices") where p[1] == "self":
             revoke(deviceId: device.id, by: "phone")
             return HTTPResponse(status: 204)
@@ -762,9 +810,17 @@ public final class BridgeServer: @unchecked Sendable {
         let cmd: BridgeCommand?
         switch (p.first, p.count, p.last) {
         case ("chats", 2, "new"):
-            let b = req.decode(NewChatBody.self)
-            cmd = b.map { .newChat(profileId: $0.profileId, cwd: $0.cwd, prompt: $0.prompt, trust: $0.trust == true,
-                                   target: $0.target ?? .desktop, openWindow: $0.target == .terminal && $0.openWindow == true) }
+            guard let b = req.decode(NewChatBody.self) else { cmd = nil; break }
+            var files: [String] = []
+            if let ids = b.attachments, !ids.isEmpty {
+                switch Self.attachmentPaths(ids, uploads) {
+                case .success(let paths): files = paths
+                case .failure(let r): return .error(r.status, r.message)
+                }
+            }
+            cmd = .newChat(profileId: b.profileId, cwd: b.cwd, prompt: NewChatAttachments.prompt(b.prompt, files: files),
+                           trust: b.trust == true, target: b.target ?? .desktop,
+                           openWindow: b.target == .terminal && b.openWindow == true, files: files)
         case ("terminal", 2, "run"):
             cmd = req.decode(RunCommandBody.self).flatMap { b in
                 let c = b.command.trimmingCharacters(in: .whitespacesAndNewlines)

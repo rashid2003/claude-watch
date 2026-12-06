@@ -309,7 +309,7 @@ final class ServerTests: XCTestCase {
                                        body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .terminal))
         XCTAssertEqual([a, b, c], [202, 202, 202])
         let windows = handler.commands.map { cmd -> Bool? in
-            if case .newChat(_, _, _, _, _, let w) = cmd { return w } else { return nil }
+            if case .newChat(_, _, _, _, _, let w, _) = cmd { return w } else { return nil }
         }
         XCTAssertEqual(windows, [true, false, false])
 
@@ -323,6 +323,84 @@ final class ServerTests: XCTestCase {
         let (e, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: "  "))
         let (f, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "", command: "ls"))
         XCTAssertEqual([e, f], [400, 400])
+    }
+
+    func upload(_ data: Data, name: String?, token: String?) async throws -> (Int, Data) {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/uploads")!)
+        r.httpMethod = "POST"
+        if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let name {
+            r.setValue(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: NewChatAttachments.Header.filename)
+        }
+        r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (body, resp) = try await URLSession.shared.upload(for: r, from: data)
+        return ((resp as! HTTPURLResponse).statusCode, body)
+    }
+
+    func testUploadsTakeFilesPastTheUsualCap() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("uploads-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let token = try await pair()
+        // No store: attachments are off.
+        let (off, _) = try await upload(Data("x".utf8), name: "a.txt", token: token)
+        XCTAssertEqual(off, 404)
+
+        server.uploads = UploadStore(root: root)
+        let (anon, _) = try await upload(Data("x".utf8), name: "a.txt", token: nil)
+        XCTAssertEqual(anon, 401)
+        let (nameless, _) = try await upload(Data("x".utf8), name: nil, token: token)
+        XCTAssertEqual(nameless, 400)
+        let (empty, _) = try await upload(Data(), name: "a.txt", token: token)
+        XCTAssertEqual(empty, 400)
+
+        let photo = Data((0..<(3 << 20)).map { UInt8(truncatingIfNeeded: $0) })   // 3 MB: past the 1 MB of other requests
+        let (s, d) = try await upload(photo, name: "../Screen Shot ü.png", token: token)
+        XCTAssertEqual(s, 201)
+        let r = try WireCoder.decoder.decode(UploadResponse.self, from: d)
+        XCTAssertEqual(r.name, "Screen Shot ü.png")
+        XCTAssertEqual(r.size, photo.count)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(server.uploads?.file(r.id))), photo)
+    }
+
+    func testNewChatListsItsAttachmentsUnderThePrompt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("uploads-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let token = try await pair()
+        func start(_ ids: [String]?, prompt: String = "What's in these?") async throws -> (Int, String) {
+            let (s, d) = try await request("POST", "/v1/chats/new", token: token,
+                                           body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: prompt, target: .terminal, attachments: ids))
+            return (s, (try? WireCoder.decoder.decode(WireError.self, from: d))?.error ?? "")
+        }
+        // A Mac without uploads refuses attachments outright rather than start without them.
+        let (off, why) = try await start(["0123456789abcdef01234567"])
+        XCTAssertEqual(off, 400)
+        XCTAssertTrue(why.contains("can't take attachments"), why)
+
+        let store = UploadStore(root: root)
+        server.uploads = store
+        let a = try store.save(Data("a".utf8), filename: "shot.jpg"), b = try store.save(Data("b".utf8), filename: "spec.pdf")
+        let (ok, _) = try await start([a.id, b.id])
+        XCTAssertEqual(ok, 202)
+        guard case .newChat(_, _, let prompt, _, _, _, let files)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual(files, [a.url.path, b.url.path])
+        XCTAssertEqual(prompt, "What's in these?\n\n\(NewChatAttachments.heading)\n- \(a.url.path)\n- \(b.url.path)")
+
+        // Unknown or expired ids, and too many, are refused with a reason; no job starts.
+        let count = handler.commands.count
+        let (gone, goneWhy) = try await start([a.id, "0123456789abcdef01234567"])
+        XCTAssertEqual(gone, 400)
+        XCTAssertTrue(goneWhy.contains("no longer on the Mac"), goneWhy)
+        let (many, manyWhy) = try await start(Array(repeating: a.id, count: NewChatAttachments.maxCount + 1))
+        XCTAssertEqual(many, 400)
+        XCTAssertTrue(manyWhy.contains("up to \(NewChatAttachments.maxCount)"), manyWhy)
+        XCTAssertEqual(handler.commands.count, count)
+
+        // No attachments: the prompt as sent, no files (older phones).
+        let (plain, _) = try await start(nil, prompt: "hi")
+        XCTAssertEqual(plain, 202)
+        guard case .newChat(_, _, let p2, _, _, _, let f2)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual(p2, "hi")
+        XCTAssertEqual(f2, [])
     }
 
     func testSystemRoutesAndCommands() async throws {

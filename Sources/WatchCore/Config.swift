@@ -56,6 +56,8 @@ public enum Paths {
     public static var manifestCache: URL { support.appendingPathComponent("manifest-cache.json") }
     public static var announcementsSeen: URL { support.appendingPathComponent("announcements-seen.json") }
     public static var continueSchedule: URL { support.appendingPathComponent("continue-schedule.json") }
+    /// Files the phone attached to new chats, `<id>/<name>` (kept 7 days).
+    public static var uploads: URL { support.appendingPathComponent("uploads") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
     /// The secret `claude-watch hook-event` sends to the bridge's `/v1/hook` (0600).
