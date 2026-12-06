@@ -117,10 +117,11 @@ struct RemoteCommand: Sendable {
     }
 
     /// `openWindow` (terminal target): a new terminal window on the Mac running `claude`, instead of a background run.
+    /// `attachments`: upload ids (`RemoteStore.upload`) of files the chat starts with.
     static func newChat(profileId: String, cwd: String, prompt: String, trust: Bool,
-                        target: NewChatTarget = .desktop, openWindow: Bool = false) -> RemoteCommand {
+                        target: NewChatTarget = .desktop, openWindow: Bool = false, attachments: [String] = []) -> RemoteCommand {
         let b = NewChatBody(profileId: raw(profileId), cwd: cwd, prompt: prompt, trust: trust ? true : nil, target: target,
-                            openWindow: openWindow ? true : nil)
+                            openWindow: openWindow ? true : nil, attachments: attachments.isEmpty ? nil : attachments)
         return .init("/v1/chats/new", b, requestId: b.requestId, key: Keys.newChat, label: "New chat", ids: [profileId])
     }
 
