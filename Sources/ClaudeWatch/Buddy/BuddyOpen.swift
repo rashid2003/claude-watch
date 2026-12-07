@@ -1,9 +1,29 @@
 import AppKit
 import WatchCore
+import WatchProtocol
 
-/// Brings the chat a buddy click points at to the front, in its desktop window or its terminal.
+/// Brings a chat to the front where Settings say: in Session Watch, or where it runs (its terminal
+/// tab or its Claude app window). Used by the buddy, its menus, the chat list and Mac notifications.
 enum BuddyOpen {
     static func open(_ chat: BuddyChat, model: WatchModel) {
+        if BuddyPrefs.shared.opensIn(terminal: chat.isTerminal) == .sessionWatch {
+            model.reveal(chatId: chat.id)
+        } else {
+            openWhereItRuns(chat, model: model)
+        }
+    }
+
+    /// A chat by id (a notification click); falls back to the chat list when it isn't listed any more.
+    static func open(sessionId: String, profileId: String, model: WatchModel) {
+        guard let s = model.snapshot?.accounts.flatMap(\.sessions).first(where: { $0.id == sessionId }) else {
+            if Profile.isTerminalId(profileId) { model.showMain(.chats) } else { model.open(sessionId: sessionId, profileId: profileId) }
+            return
+        }
+        open(BuddyTracker.chat(s, prompts: model.snapshot?.prompts ?? []), model: model)
+    }
+
+    /// Its terminal tab or its Claude app window, whatever the setting.
+    static func openWhereItRuns(_ chat: BuddyChat, model: WatchModel) {
         if chat.isTerminal {
             guard let profile = model.profile(chat.profileId) else { model.showMain(.chats); return }
             let dir = profile.dataDir, ids = Set(chat.sessionIds)

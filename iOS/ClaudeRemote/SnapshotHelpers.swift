@@ -22,9 +22,7 @@ extension SessionStatus {
     var isRateLimited: Bool { tail.last == .rateLimited }
 
     /// Failed on a usage limit — offer a one-tap Continue.
-    var canContinue: Bool {
-        activity != .working && (tail.last == .rateLimited || (activity == .failed && tail.lastRateLimit != nil))
-    }
+    var canContinue: Bool { LimitPolicy.isStoppedOnLimit(self) }
 
     var isWorking: Bool { activity == .working }
 }
@@ -51,8 +49,10 @@ extension Snapshot {
     /// Where a chat could be moved: every known location except the one its record lives in now.
     func moveDestinations(for s: SessionStatus) -> [ChatLocation] {
         if s.info.isTerminalChat { return [] }   // terminal chats have no desktop record to move
-        let current = s.info.profileId + "/" + s.info.folder
-        return locations.filter { $0.id != current }
+        // Only places on the chat's own Mac (`MacScope`); `folder` comes untagged, so compare the raw ids.
+        let mac = MacScope.mac(s.id)
+        let current = MacScope.raw(s.info.profileId) + "/" + s.info.folder
+        return locations.filter { MacScope.mac($0.profileId) == mac && MacScope.raw($0.id) != current }
     }
 
     func needsYou(_ s: SessionStatus) -> Bool {

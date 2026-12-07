@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UserNotifications
+import WatchBridge
 import WatchCore
 
 // MARK: - Model
@@ -30,6 +31,8 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     @Published var chatsProfile: String?     // account picked when opening the All chats window
     @Published var bridgeTick = 0             // bumps when paired devices / pairing change
     @Published var section: MainSection? = .overview
+    /// A chat to scroll to and highlight in the chat list (a click set to open in Session Watch).
+    @Published var focusChatId: String?
     /// Mirror of config.json; edit it with `updateConfig` so the file and the Monitor follow.
     @Published private(set) var config = Config() {
         didSet { if config.showInDock != oldValue.showInDock { applyActivationPolicy() } }
@@ -39,12 +42,17 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     @Published var health: SystemHealth?
     /// Unsent text per chat from the paired phone or the desktop composer (bridge only).
     @Published var drafts: [String: ChatDraft] = [:]
+    /// "Continue at reset" per chat id (bridge only).
+    @Published var scheduled: [String: ScheduledContinue] = [:]
+    /// The last limit action's outcome per chat id, shown under its row until the chat changes.
+    @Published var limitNotes: [String: String] = [:]
     let monitor = Monitor(ownEngine: true)
     let system: SystemWatch
     private(set) var bridge: BridgeController?
     /// Bridge settings this process started with (changing them needs a restart).
     let bridgeAtLaunch: (enabled: Bool, port: Int)
     private var pendingWrites = 0
+    private let uiGate = UIGate<(Snapshot, Config)>(every: 0.5)
     /// Captured from any SwiftUI view, so AppKit callbacks (Dock click, reopen) can open the main window.
     var openWindowAction: OpenWindowAction?
 
@@ -66,6 +74,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             let b = BridgeController(monitor: monitor)
             b.onChange = { [weak self] in self?.bridgeTick += 1 }
             b.onDrafts = { [weak self] d in self?.drafts = d }
+            b.onSchedule = { [weak self] list in self?.scheduled = Dictionary(list.map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a }) }
             b.start()
             bridge = b
         }
@@ -73,8 +82,16 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             guard let self else { return }
             self.bridge?.update(s)
             let cfg = self.monitor.config   // on the monitor queue: follows edits made outside the app
-            DispatchQueue.main.async {
+            // Polls follow changes now (up to 4 a second while Claude streams); the Mac's own windows redraw at most
+            // twice a second, with the newest snapshot (trailing edge).
+            guard let delay = self.uiGate.offer(s, cfg) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard let (s, cfg) = self.uiGate.take() else { return }
                 self.snapshot = s
+                if !self.limitNotes.isEmpty {   // a note lasts while its chat is still stopped on the limit
+                    let limited = Set(s.sessions.filter(LimitPolicy.isStoppedOnLimit).map(\.id))
+                    self.limitNotes = self.limitNotes.filter { limited.contains($0.key) }
+                }
                 self.trusted = UIRetry.isTrusted
                 if self.pendingWrites == 0, cfg != self.config { self.config = cfg }
             }
@@ -84,7 +101,12 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         bridge?.systemWatch = system
         system.onSample = { [weak self] h in
             self?.bridge?.systemSample(h)
-            DispatchQueue.main.async { self?.health = h }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // Each change redraws every view watching the model (menu bar label included), every 5 s:
+                // with no window open only a change of level (the sidebar badge, alerts) is pushed.
+                if self.health?.level != h.level || Self.anyWindowOpen { self.health = h }
+            }
         }
         system.onAlert = { [weak self] level, h in
             self?.post(title: SystemText.title(level, reasons: h.reasons), body: SystemText.body(reasons: h.reasons, apps: h.apps))
@@ -187,7 +209,7 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
                                 withCompletionHandler done: @escaping () -> Void) {
         let info = r.notification.request.content.userInfo
         if let sid = info["session"] as? String, let pid = info["profile"] as? String {
-            open(sessionId: sid, profileId: pid)
+            DispatchQueue.main.async { BuddyOpen.open(sessionId: sid, profileId: pid, model: self) }
         }
         done()
     }
@@ -200,6 +222,9 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     func setMode(_ mode: RetryMode, _ profileId: String) { monitor.setRetryMode(mode, for: profileId) }
+
+    /// Hides an account from every list (its chats, transcripts and settings stay), or shows it again.
+    func setAccount(_ key: String, hidden: Bool) { updateConfig { $0.setAccount(key, hidden: hidden) } }
 
     // MARK: Config
 
@@ -250,8 +275,21 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
         if wasVisible { DispatchQueue.main.async { self.showMain() } }
     }
 
+    /// One of the app's own windows (main, chats, settings, pairing) is on screen.
+    static var anyWindowOpen: Bool { NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) } }
+
+    /// The newest system reading, now (a window showing it just opened).
+    func refreshHealth() { if let h = system.latest { health = h } }
+
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(MainWindow.id) == true && $0.canBecomeMain }
+    }
+
+    /// Shows one chat in Session Watch's own window: the chat list, scrolled to it and highlighted.
+    func reveal(chatId: String) {
+        focusChatId = nil
+        showMain(.chats)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.focusChatId = chatId }
     }
 
     /// Opens (or fronts) the main window, optionally on a section. Works in `.accessory` mode too.
@@ -293,6 +331,54 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     func dismiss(_ id: String) { request([.dismiss(id)]) }
 
+    // MARK: Limit actions
+
+    /// The snapshot with the bridge's scheduled continues, which the monitor's own snapshot doesn't carry.
+    private var limitSnapshot: Snapshot? {
+        guard var snap = snapshot else { return nil }
+        snap.scheduled = Array(scheduled.values)
+        return snap
+    }
+
+    /// What a chat stopped on a limit can do from here. Without the bridge only the retry queue and opening work.
+    func limitActions(for s: SessionStatus) -> [LimitAction] {
+        guard let snap = limitSnapshot else { return [] }
+        let all = LimitPolicy.actions(for: s, in: snap)
+        return bridge == nil ? all.filter { $0 == .retryNow || $0 == .openOnMac } : all
+    }
+
+    func continueTargets(for s: SessionStatus) -> [ContinueTarget] {
+        limitSnapshot.map { LimitPolicy.continueTargets(for: s, in: $0) } ?? []
+    }
+
+    /// Runs one limit action for a chat; `target` picks the account for `.otherAccount` (nil: the one with most room).
+    func limitAction(_ a: LimitAction, _ s: SessionStatus, target: String? = nil) {
+        let cmd: BridgeCommand
+        switch a {
+        case .continueNow: cmd = .reply(chatId: s.id, text: LimitPolicy.continueText)
+        case .otherAccount: cmd = .continueElsewhere(chatId: s.id, toProfileId: target, text: LimitPolicy.continueText)
+        case .waitForReset:
+            cmd = scheduled[s.id] == nil ? .scheduleContinue(chatId: s.id, at: nil) : .cancelScheduledContinue(chatId: s.id)
+        case .retryNow:
+            if let snap = snapshot, let it = LimitPolicy.retryItem(for: s, in: snap) { retryNow(itemId: it.id) }
+            return
+        case .openOnMac:
+            guard let bridge else { BuddyOpen.openWhereItRuns(BuddyTracker.chat(s, prompts: snapshot?.prompts ?? []), model: self); return }
+            cmd = .openOnMac(chatId: s.id)
+            bridge.runFromMac(cmd) { [weak self] status, reason in
+                if status != .done { DispatchQueue.main.async { self?.limitNotes[s.id] = reason } }
+            }
+            return
+        }
+        guard let bridge else { return }
+        limitNotes[s.id] = "…"
+        bridge.runFromMac(cmd) { [weak self] status, reason in
+            DispatchQueue.main.async {
+                self?.limitNotes[s.id] = status == .done ? (reason ?? "Done") : "✗ " + (reason ?? "Failed")
+            }
+        }
+    }
+
     /// Runs queue actions here, or forwards them to the process that owns the retry engine.
     private func request(_ rs: [RetryRequest]) {
         monitor.perform { m in
@@ -303,7 +389,9 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
 
     // MARK: Moving chats
 
-    func profile(_ id: String) -> Profile? { snapshot?.profiles.first { $0.id == id } }
+    /// A desktop profile from the snapshot, or a terminal one (`terminal:claude-3`) from its CLI config dir:
+    /// terminal chats carry those ids, and without them a click couldn't find the chat's terminal.
+    func profile(_ id: String) -> Profile? { snapshot?.profiles.first { $0.id == id } ?? monitor.profile(id: id) }
 
     func source(of s: SessionInfo) -> ChatLocation? {
         let parts = s.folder.split(separator: "/").map(String.init)
@@ -429,9 +517,10 @@ struct LimitRow: View {
             Text(Fmt.percent(f.percent)).frame(width: 36, alignment: .trailing)
             Text(Fmt.forecast(f, pace: pace, now: now))
                 .foregroundStyle(soon ? Theme.clay : .secondary)
-                .frame(width: 150, alignment: .leading).lineLimit(1)
+                .frame(width: 150, alignment: .leading).lineLimit(f.percent == nil && f.error != nil ? 2 : 1)
         }
         .font(Theme.mono)
+        .help(f.percent == nil ? (f.error.map { "No usage data: " + $0 } ?? "") : (f.source.map { "From " + $0 } ?? ""))
     }
     var soon: Bool {
         guard let h = f.hitsAt, !f.resetsFirst, (f.percent ?? 0) < 100 else { return false }
@@ -471,6 +560,8 @@ struct SessionRow: View {
             if let t = s.tasks.first(where: { $0.status == .in_progress }) {
                 Text("◐ " + (t.activeForm ?? t.subject)).foregroundStyle(.secondary).lineLimit(1).padding(.leading, 14)
             }
+            let actions = model.limitActions(for: s)
+            if !actions.isEmpty { LimitActionsRow(s: s, actions: actions).padding(.leading, 14) }
             if let d = phoneDraft {
                 Text("✎ iPhone draft · \(Fmt.ago(d.at)): " + d.text.replacingOccurrences(of: "\n", with: " "))
                     .foregroundStyle(Theme.clay).lineLimit(1).truncationMode(.tail).padding(.leading, 14)
@@ -528,6 +619,58 @@ struct SessionRow: View {
     }
 }
 
+/// The ways out of a usage limit for one chat, under its row: continue, another account, at reset, retry, open.
+struct LimitActionsRow: View {
+    let s: SessionStatus
+    let actions: [LimitAction]
+    @EnvironmentObject var model: WatchModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Text("⏸").foregroundStyle(Theme.red)
+                ForEach(actions, id: \.self) { a in button(a) }
+            }
+            .buttonStyle(.link)
+            if let c = model.scheduled[s.id] {
+                TimelineView(.periodic(from: .now, by: 30)) { t in
+                    Text("⏲ continues " + (c.fireAt > t.date ? "in " + Fmt.duration(c.fireAt.timeIntervalSince(t.date)) : "now")
+                         + (c.note.map { " · " + $0 } ?? ""))
+                        .foregroundStyle(Theme.clay)
+                }
+            }
+            if let note = model.limitNotes[s.id] { Text(note).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        .font(Theme.monoSmall)
+    }
+
+    @ViewBuilder func button(_ a: LimitAction) -> some View {
+        switch a {
+        case .continueNow:
+            Button("continue") { model.limitAction(a, s) }.help("Send “continue” now")
+        case .otherAccount:
+            Menu("other account") {
+                ForEach(model.continueTargets(for: s)) { t in
+                    Button(t.accountName + (t.fiveHour.map { " · 5h \(Int($0.rounded()))%" } ?? "")) { model.limitAction(a, s, target: t.profileId) }
+                }
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Copy the chat to an account under its limit and continue it there in the background")
+        case .waitForReset:
+            if model.scheduled[s.id] != nil {
+                Button("cancel at-reset") { model.limitAction(a, s) }.help("Don't continue automatically")
+            } else {
+                Button("at reset") { model.limitAction(a, s) }.help("Send “continue” by itself when the limit resets")
+            }
+        case .retryNow:
+            Button("retry now") { model.limitAction(a, s) }.help("Retry from the queue now, even if the limit hasn't reset")
+        case .openOnMac:
+            Button(s.info.isTerminalChat ? "terminal" : "open") { model.limitAction(a, s) }
+                .help(s.info.isTerminalChat ? "Open it in a terminal" : "Open it in Claude")
+        }
+    }
+}
+
 struct AccountCard: View {
     let a: AccountStatus
     let now: Date
@@ -551,6 +694,7 @@ struct AccountCard: View {
                     .foregroundStyle(Theme.color(a.state))
             }
             .font(Theme.mono)
+            .contextMenu { HideAccountButton(a: a) }
             LimitRow(label: "5h", f: a.fiveHour, pace: a.tokensPerHourNow, now: now)
             LimitRow(label: "7d", f: a.weekly, pace: a.tokensPerHourNow, now: now)
             HStack {
@@ -743,6 +887,7 @@ struct PopoverView: View {
                 }
 
                 if showStats { StatsView().padding(.vertical, 4) }
+                UpdateMenuItem()
 
                 Divider().padding(.top, 2)
                 HStack(spacing: 14) {
@@ -811,7 +956,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The bundled CLI (prompt tool, headless replies) must use the same data folder as this build.
         if Paths.isSideBySide { setenv("CLAUDE_WATCH_DATA_FOLDER", Paths.dataFolder, 1) }
         LoginItem.registerOnFirstLaunch()
+        // Terminal prompts answerable from the phone out of the box (the hook does nothing when no phone is paired).
+        if model.config.bridgeEnabled { DispatchQueue.global(qos: .utility).async { TerminalHookItem.applyDefault() } }
+        // Claude Code's lifecycle hooks tell the bridge at once when a turn starts or ends (every CLI config dir,
+        // new ones included; removed again when event-driven updates are off). The installed app owns them.
+        if !Paths.isSideBySide {
+            let on = model.config.bridgeEnabled && model.config.eventDriven
+            DispatchQueue.global(qos: .utility).async { ActivityHookInstaller.sync(on: on, cli: BridgeController.cliPath()) }
+        }
         Task { @MainActor in BuddyController.shared.start(self.model) }
+        Task { @MainActor in AppUpdates.start() }   // over-the-air manifest: forced / soft update, announcements
         // SwiftUI opens the main window as the first scene; make sure it's in front, also as an accessory app.
         DispatchQueue.main.async { self.model.showMain() }
     }
@@ -834,25 +988,69 @@ struct ClaudeWatchApp: App {
 
     var body: some Scene {
         Window("Session Watch", id: MainWindow.id) {
-            MainWindow().environmentObject(model)
+            MainWindow().environmentObject(model).updateGate()
         }
         .defaultSize(width: 1040, height: 720)
 
         MenuBarExtra(isInserted: Binding(get: { model.config.showInMenuBar },
                                          set: { model.setShowInMenuBar($0) })) {
-            PopoverView().environmentObject(model)
+            PopoverView().environmentObject(model).updateGate(compact: true)
         } label: {
             Text(model.label).monospacedDigit().capturesOpenWindow(model)
         }
         .menuBarExtraStyle(.window)
 
         Window("All chats", id: "chats") {
-            ChatsWindow().environmentObject(model)
+            ChatsWindow().environmentObject(model).updateGate()
         }
         .defaultSize(width: 820, height: 560)
 
         Settings {
-            SettingsView().environmentObject(model).frame(width: 560, height: 640)
+            SettingsView().environmentObject(model).updateGate().frame(width: 560, height: 640)
+        }
+    }
+}
+
+/// "Hide account" for an account's context menu. Settings → Accounts shows it again.
+struct HideAccountButton: View {
+    let a: AccountStatus
+    @EnvironmentObject var model: WatchModel
+
+    var body: some View {
+        Button("Hide account") { model.setAccount(a.hideKey, hidden: true) }
+            .help("Leave this account out of Session Watch. Nothing is deleted; Settings → Accounts brings it back.")
+    }
+}
+
+/// Hands the newest value to the main thread at most once per `every` seconds: `offer` (any thread) returns the
+/// delay to schedule a delivery after, or nil when one is already scheduled (it will carry this newer value);
+/// `take` (on delivery) returns the newest value.
+final class UIGate<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let every: TimeInterval
+    private var latest: T?
+    private var scheduled = false
+    private var last = Date.distantPast
+
+    init(every: TimeInterval) { self.every = every }
+
+    func offer(_ v: T, now: Date = Date()) -> TimeInterval? {
+        lock.withLock {
+            latest = v
+            guard !scheduled else { return nil }
+            scheduled = true
+            return max(0, every - now.timeIntervalSince(last))
+        }
+    }
+
+    func offer(_ a: Snapshot, _ b: Config) -> TimeInterval? where T == (Snapshot, Config) { offer((a, b)) }
+
+    func take(now: Date = Date()) -> T? {
+        lock.withLock {
+            scheduled = false
+            last = now
+            defer { latest = nil }
+            return latest
         }
     }
 }

@@ -190,6 +190,7 @@ public final class TerminalSessionIndex {
     private var meta: [String: (size: UInt64, mtime: Date, meta: TranscriptMeta)] = [:]
     private var files: [String: (url: URL, mtime: Date)] = [:]   // session id -> newest transcript
     private var listedAt: Date = .distantPast
+    private let listings = DirectoryListings()
 
     /// `isAlive` defaults to checking the pid against the process table (and its start time,
     /// so a recycled pid doesn't count).
@@ -274,23 +275,26 @@ public final class TerminalSessionIndex {
     }
 
     private func listFiles() {
-        let fm = FileManager.default
         var out: [String: (url: URL, mtime: Date)] = [:]
-        for dir in (try? fm.contentsOfDirectory(at: projectsDir, includingPropertiesForKeys: nil)) ?? [] {
-            for entry in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where entry.hasSuffix(".jsonl") {
+        listings.beginPass()
+        defer { listings.endPass() }
+        let root = projectsDir.path
+        for project in listings.names(root) {
+            let dir = root + "/" + project
+            for entry in listings.names(dir) where entry.hasSuffix(".jsonl") {
                 let id = String(entry.dropLast(6))
                 guard id.count == 36, UUID(uuidString: id) != nil else { continue }
-                let url = dir.appendingPathComponent(entry)
-                let mtime = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+                let path = dir + "/" + entry
+                let mtime = FileStat.mtime(path) ?? .distantPast
                 if let old = out[id], old.mtime >= mtime { continue }
-                out[id] = (url, mtime)
+                out[id] = (URL(fileURLWithPath: path, isDirectory: false), mtime)
             }
         }
         files = out
     }
 
     private func transcriptMeta(_ url: URL, mtime: Date) -> TranscriptMeta {
-        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        let size = FileStat.get(url.path)?.size ?? 0
         if let c = meta[url.path], c.size == size, c.mtime == mtime { return c.meta }
         let m = autoreleasepool { Self.readMeta(url, size: size) }
         meta[url.path] = (size, mtime, m)
@@ -298,18 +302,37 @@ public final class TerminalSessionIndex {
     }
 
     /// Reads the first 64 KB (entrypoint, cwd, first prompt) and the last 256 KB (newest title).
+    /// Only lines that can still change the result are JSON-parsed (picked by a cheap byte search),
+    /// so re-reading an active transcript whenever it grows costs little.
     static func readMeta(_ url: URL, size: UInt64) -> TranscriptMeta {
         guard let h = try? FileHandle(forReadingFrom: url) else { return TranscriptMeta() }
         defer { try? h.close() }
         var m = TranscriptMeta()
         let head = (try? h.read(upToCount: 64 << 10)) ?? Data()
         var titles: [String: String] = [:]
-        func lines(_ data: Data, dropFirst: Bool) -> [[String: Any]] {
-            var parts = data.split(separator: 0x0A, omittingEmptySubsequences: true)
-            if dropFirst, !parts.isEmpty { parts.removeFirst() }
-            if data.last != 0x0A, !parts.isEmpty { parts.removeLast() }   // cut mid-line
-            return parts.compactMap { (try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any] }
+        /// Parses the lines `want` picks, in order; `want` sees the state left by the lines before it.
+        func each(_ data: Data, dropFirst: Bool, want: (Data) -> Bool, _ body: ([String: Any]) -> Void) {
+            // Line ends found with memchr (splitting byte by byte cost more than the parsing it saves).
+            var ranges: [Range<Int>] = []
+            data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in
+                guard let base = buf.baseAddress else { return }
+                var start = 0
+                while start < buf.count {
+                    guard let p = memchr(base + start, 0x0A, buf.count - start) else { break }   // cut mid-line
+                    let nl = base.distance(to: UnsafeRawPointer(p))
+                    if nl > start { ranges.append(start..<nl) }
+                    start = nl + 1
+                }
+            }
+            if dropFirst, !ranges.isEmpty { ranges.removeFirst() }
+            for r in ranges {
+                let line = data[(data.startIndex + r.lowerBound)..<(data.startIndex + r.upperBound)]
+                guard want(line), let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+                body(o)
+            }
         }
+        func has(_ line: Data, _ needle: Data) -> Bool { line.fastRange(of: needle) != nil }
+        func mayBeTitle(_ line: Data) -> Bool { Needle.titles.contains { has(line, $0) } }
         func noteTitle(_ o: [String: Any]) {
             switch o["type"] as? String {
             case "custom-title": if let t = o["customTitle"] as? String, !t.isEmpty { titles["custom"] = t }
@@ -319,11 +342,14 @@ public final class TerminalSessionIndex {
             default: break
             }
         }
-        for o in lines(head, dropFirst: false) {
+        each(head, dropFirst: false, want: { line in
+            (m.entrypoint == nil && has(line, Needle.entrypoint)) || (m.cwd == nil && has(line, Needle.cwd))
+                || (m.firstPrompt == nil && has(line, Needle.user)) || mayBeTitle(line)
+        }) { o in
             if m.entrypoint == nil, let e = o["entrypoint"] as? String { m.entrypoint = e }
             if m.cwd == nil, let c = o["cwd"] as? String, !c.isEmpty { m.cwd = c }
             noteTitle(o)
-            guard o["type"] as? String == "user", o["isMeta"] as? Bool != true, o["isSidechain"] as? Bool != true else { continue }
+            guard o["type"] as? String == "user", o["isMeta"] as? Bool != true, o["isSidechain"] as? Bool != true else { return }
             m.hasUser = true
             if m.firstPrompt == nil, let text = promptText(o) { m.firstPrompt = text }
         }
@@ -331,13 +357,21 @@ public final class TerminalSessionIndex {
             let start = size > 256 << 10 ? size - (256 << 10) : UInt64(head.count)
             try? h.seek(toOffset: start)
             let tail = (try? h.readToEnd()) ?? Data()
-            for o in lines(tail, dropFirst: start > UInt64(head.count)) {
+            each(tail, dropFirst: start > UInt64(head.count),
+                 want: { line in mayBeTitle(line) || (!m.hasUser && has(line, Needle.user)) }) { o in
                 noteTitle(o)
                 if !m.hasUser, o["type"] as? String == "user", o["isMeta"] as? Bool != true { m.hasUser = true }
             }
         }
         m.title = titles["custom"] ?? titles["ai"] ?? titles["summary"] ?? titles["agent"]
         return m
+    }
+
+    private enum Needle {
+        static let entrypoint = Data("\"entrypoint\"".utf8)
+        static let cwd = Data("\"cwd\"".utf8)
+        static let user = Data("\"user\"".utf8)
+        static let titles = ["\"custom-title\"", "\"ai-title\"", "\"summary\"", "\"agent-name\""].map { Data($0.utf8) }
     }
 
     /// The text of a typed prompt; nil for tool results, commands and injected reminders.

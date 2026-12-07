@@ -15,7 +15,14 @@ struct AccountsView: View {
                         ForEach(snap.accounts) { a in
                             Divider()
                             AccountRowView(account: a, now: ctx.date)
+                                .contextMenu {
+                                    Button("Hide account", systemImage: "eye.slash") {
+                                        Task { await store.perform(.setAccountHidden(key: a.hideKey, hidden: true)) }
+                                    }
+                                    .disabled(!store.canSend(a.id))
+                                }
                         }
+                        HiddenAccountsSection(hidden: snap.hiddenAccounts)
                         LiveActivitySection()
                         QueueSection(queue: snap.queue, now: ctx.date)
                         MovesSection(moves: snap.moves)
@@ -39,6 +46,36 @@ struct AccountsView: View {
         .navigationTitle("accounts")
         .remoteHeader()
         .refreshable { store.reconnect() }
+    }
+}
+
+/// Accounts hidden on the Mac (long-press an account to hide it). Nothing of theirs was deleted.
+struct HiddenAccountsSection: View {
+    @Environment(RemoteStore.self) private var store
+    let hidden: [HiddenAccount]
+
+    var body: some View {
+        if !hidden.isEmpty {
+            Divider()
+            SectionTitle(title: "hidden accounts", count: hidden.count) { EmptyView() }
+            ForEach(hidden) { h in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(h.name).lineLimit(1).truncationMode(.middle)
+                        Text("last active " + Fmt.ago(h.lastActiveAt)).font(Theme.monoSmall).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if store.isPending(Keys.account(h.id)) { ProgressView().controlSize(.mini) }
+                    Button("show again") {
+                        Task { await store.perform(.setAccountHidden(key: h.id, hidden: false)) }
+                    }
+                    .font(Theme.monoSmall)
+                    .disabled(!store.canSend(h.id) || store.isPending(Keys.account(h.id)))
+                }
+                .font(Theme.mono)
+                .padding(.vertical, 6)
+            }
+        }
     }
 }
 
@@ -69,7 +106,7 @@ struct QueueSection: View {
             HStack(spacing: 6) {
                 Text(mark).foregroundStyle(color).fixedSize()
                     .scaleEffect(mark == "⟳" ? 1.25 : 1)   // the font draws ⟳ smaller than ✓ / ✗
-                Text(store.snapshot?.accountName(forProfile: it.profileId) ?? it.profileId)
+                Text(store.snapshot?.accountName(forProfile: it.profileId) ?? MacScope.raw(it.profileId))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Text(it.title).lineLimit(1).layoutPriority(1)
@@ -95,7 +132,7 @@ struct QueueSection: View {
                     }
                 }
                 .padding(.leading, 16)
-                .disabled(!store.canSend)
+                .disabled(!store.canSend(it.id))
             }
         }
         .font(Theme.monoSmall)
@@ -125,7 +162,11 @@ struct MovesSection: View {
                     if store.isPending(Keys.restart) {
                         LoadingLine(text: "restarting…")
                     } else {
-                        Button("restart windows to finish") { Task { await store.perform(.restartMoves()) } }
+                        Button("restart windows to finish") {
+                            // Each Mac with a move waiting restarts its own windows.
+                            let macs = Set(moves.filter { $0.status == .pending }.map { MacScope.mac($0.id) })
+                            Task { for mac in macs { await store.perform(.restartMoves().on(mac)) } }
+                        }
                             .buttonStyle(.clayLink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -164,7 +205,7 @@ struct MovesSection: View {
                     }
                 }
                 .padding(.leading, 16)
-                .disabled(!store.canSend)
+                .disabled(!store.canSend(m.id))
             }
         }
         .font(Theme.monoSmall)

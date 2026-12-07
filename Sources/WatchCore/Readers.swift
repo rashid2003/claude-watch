@@ -28,40 +28,49 @@ public enum UsageHistoryReader {
 /// Reads desktop session records, re-parsing only files whose mtime changed.
 public final class SessionIndex {
     private var cache: [String: (mtime: Date, info: SessionInfo?)] = [:]
+    private var listingsByRoot: [String: DirectoryListings] = [:]   // one per profile
 
     public init() {}
 
     public func sessions(for profile: Profile) -> [SessionInfo] {
-        let fm = FileManager.default
-        let root = profile.dataDir.appendingPathComponent("claude-code-sessions")
+        let root = profile.dataDir.appendingPathComponent("claude-code-sessions").path
         var result: [SessionInfo] = []
         var seen = Set<String>()
-        for account in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !account.hasPrefix(".") {
-            let accountDir = root.appendingPathComponent(account)
-            for org in (try? fm.contentsOfDirectory(atPath: accountDir.path)) ?? [] where !org.hasPrefix(".") {
-                let orgDir = accountDir.appendingPathComponent(org)
-                for file in (try? fm.contentsOfDirectory(atPath: orgDir.path)) ?? []
-                where file.hasPrefix("local_") && file.hasSuffix(".json") {
-                    let url = orgDir.appendingPathComponent(file)
-                    seen.insert(url.path)
-                    let mtime = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-                    if let c = cache[url.path], c.mtime == mtime {
+        // Plain path strings and stat: `URL.appendingPathComponent` asks the disk whether each record
+        // is a folder, which for a thousand records every poll was most of this function's time.
+        let listings = listingsByRoot[root] ?? DirectoryListings()
+        listingsByRoot[root] = listings
+        listings.beginPass()
+        defer { listings.endPass() }
+        let now = Date()
+        for account in listings.names(root) where !account.hasPrefix(".") {
+            let accountDir = root + "/" + account
+            for org in listings.names(accountDir) where !org.hasPrefix(".") {
+                let orgDir = accountDir + "/" + org
+                for file in listings.names(orgDir) where file.hasPrefix("local_") && file.hasSuffix(".json") {
+                    let path = orgDir + "/" + file
+                    seen.insert(path)
+                    let mtime = FileStat.mtime(path) ?? .distantPast
+                    if let c = cache[path], c.mtime == mtime {
                         if let info = c.info { result.append(info) }
                         continue
                     }
                     // Records untouched for 8+ days can't affect status or the 7-day window.
                     var info: SessionInfo?
-                    if Date().timeIntervalSince(mtime) < 8 * 86400 {
-                        info = autoreleasepool { Self.parse(url: url, profileId: profile.id, accountUuid: account + "/" + org) }
+                    if now.timeIntervalSince(mtime) < 8 * 86400 {
+                        info = autoreleasepool {
+                            Self.parse(url: URL(fileURLWithPath: path, isDirectory: false), profileId: profile.id,
+                                       accountUuid: account + "/" + org)
+                        }
                         info?.recordModifiedAt = mtime
                         info?.folder = account + "/" + org
                     }
-                    cache[url.path] = (mtime, info)
+                    cache[path] = (mtime, info)
                     if let info { result.append(info) }
                 }
             }
         }
-        cache = cache.filter { !$0.key.hasPrefix(root.path) || seen.contains($0.key) }
+        if cache.count > seen.count { cache = cache.filter { !$0.key.hasPrefix(root) || seen.contains($0.key) } }
         return result.sorted { $0.lastActivityAt > $1.lastActivityAt }
     }
 

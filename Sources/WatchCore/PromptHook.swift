@@ -21,16 +21,23 @@ public enum PromptHook {
 
     public enum Decision: Equatable {
         case allow
+        /// Allow with the tool's input rewritten (a question's answers, an approved plan) and/or the
+        /// permission rules to add ("always").
+        case allowWith(updatedInput: NSDictionary?, updatedPermissions: NSArray?)
         case deny(String?)
         case none     // no decision: fall through to the terminal's prompt
     }
 
     /// The hook's stdout for a decision; nil prints nothing.
     public static func output(_ d: Decision) -> Data? {
-        let decision: [String: Any]
+        var decision: [String: Any]
         switch d {
         case .none: return nil
         case .allow: decision = ["behavior": "allow"]
+        case .allowWith(let input, let perms):
+            decision = ["behavior": "allow"]
+            if let input { decision["updatedInput"] = input }
+            if let perms { decision["updatedPermissions"] = perms }
         case .deny(let m): decision = ["behavior": "deny", "message": m ?? "Denied from the phone"]
         }
         let obj: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]]
@@ -40,7 +47,10 @@ public enum PromptHook {
     /// Maps the broker's reply line (`{"decision":"allow"|"deny"|"defer","message"?}`) to a decision.
     public static func decision(fromBroker obj: [String: Any]?) -> Decision {
         switch obj?["decision"] as? String {
-        case "allow": return .allow
+        case "allow":
+            let input = obj?["updatedInput"] as? [String: Any], perms = obj?["updatedPermissions"] as? [Any]
+            if input == nil, perms == nil { return .allow }
+            return .allowWith(updatedInput: input.map { NSDictionary(dictionary: $0) }, updatedPermissions: perms.map { NSArray(array: $0) })
         case "deny": return .deny(obj?["message"] as? String)
         default: return .none
         }
@@ -63,15 +73,18 @@ public enum PromptHook {
         let toolInput = input["tool_input"] as? [String: Any] ?? [:]
         let sid = input["session_id"] as? String ?? ""
         let useId = input["tool_use_id"] as? String
-        let fields = toolInput.compactMapValues { $0 as? String }
         let info = SessionInfo(id: sid, cliSessionId: sid, priorCliSessionIds: [], profileId: "", accountUuid: "",
                                title: "", cwd: input["cwd"] as? String ?? "", model: nil, permissionMode: nil,
                                lastActivityAt: Date(), isArchived: false, desktopError: nil, desktopErrorAt: nil,
                                hasPendingPermission: true)
         let p = PromptDetector.prompt(for: info, tool: OpenToolUse(id: useId ?? UUID().uuidString, name: tool,
-                                                                   fields: fields, at: Date()), source: .headless)
-        return ["sessionId": sid, "toolName": tool, "toolUseId": useId ?? "", "summary": p.summary,
-                "detail": p.detail ?? "", "hook": true, "wait": Int(wait)]
+                                                                   input: toolInput, at: Date()), source: .headless)
+        var r: [String: Any] = ["sessionId": sid, "toolName": tool, "toolUseId": useId ?? "", "summary": p.summary,
+                                "detail": p.detail ?? "", "hook": true, "wait": Int(wait)]
+        // Questions and plans are answered by echoing their input back; "always" adds Claude's own suggestions.
+        if tool == "AskUserQuestion" || tool == "ExitPlanMode" { r["input"] = toolInput }
+        if let s = input["permission_suggestions"] as? [Any], !s.isEmpty { r["suggestions"] = s }
+        return r
     }
 
     /// Handles one hook invocation: returns what to print (nil: nothing).

@@ -67,6 +67,7 @@ private struct AccountsFooter: View {
                         Text(a.state == .limited ? "⏸" : Fmt.percent(a.fiveHour.percent)).foregroundStyle(.secondary)
                     }
                     .help("\(a.profile.name): \(Theme.label(a.state)), 5h \(Fmt.percent(a.fiveHour.percent))")
+                    .contextMenu { HideAccountButton(a: a) }
                 }
                 Text("updated " + Fmt.ago(s.at)).foregroundStyle(.tertiary)
             }
@@ -150,6 +151,7 @@ struct OverviewView: View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    UpdateNotices()
                     if let s = model.snapshot {
                         content(s, now: ctx.date)
                     } else {
@@ -253,6 +255,8 @@ struct ChatsSection: View {
     @Environment(\.openWindow) private var openWindow
     @State private var search = ""
     @AppStorage("chats.account") private var accountFilter = ""   // account id; "" = all
+    @ObservedObject private var prefs = BuddyPrefs.shared
+    @State private var flash: String?
 
     struct Groups {
         var needsYou: [SessionStatus] = []
@@ -267,13 +271,14 @@ struct ChatsSection: View {
         for s in snap.allChats {
             if !accountFilter.isEmpty, snap.account(for: s)?.id != accountFilter { continue }
             if !q.isEmpty, !s.info.title.localizedCaseInsensitiveContains(q), !s.info.cwd.localizedCaseInsensitiveContains(q) { continue }
-            if snap.needsYou(s) { g.needsYou.append(s) } else if s.activity == .working { g.working.append(s) } else { g.recent.append(s) }
+            if snap.needsYou(s), !BuddyTracker.isIgnored(s, prefs.ignored) { g.needsYou.append(s) } else if s.activity == .working { g.working.append(s) } else { g.recent.append(s) }
         }
         return g
     }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
+          ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let snap = model.snapshot {
@@ -293,8 +298,18 @@ struct ChatsSection: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onChange(of: model.focusChatId, initial: true) { _, id in
+                guard let id else { return }
+                search = ""; accountFilter = ""
+                DispatchQueue.main.async {
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    flash = id
+                    model.focusChatId = nil   // once: coming back to Chats later keeps its search and filter
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if flash == id { withAnimation { flash = nil } } }
+                }
+            }
+          }
         }
-        
         .searchable(text: $search, placement: .toolbar, prompt: "search chats")
         .toolbar {
             RefreshButton()
@@ -317,18 +332,39 @@ struct ChatsSection: View {
                     Circle().fill(color).frame(width: 6, height: 6)
                     Text(title).fontWeight(.semibold)
                     Text("\(rows.count)").foregroundStyle(.secondary)
+                    Spacer()
+                    if title == "needs you" {
+                        Button(rows.count == 1 ? "ignore" : "ignore all") { ignore(rows) }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("Hide from “needs you” and the buddy until something new happens in the chat")
+                    }
                 }
                 .font(Theme.mono)
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(rows) { s in
-                        SessionRow(s: s, account: accountFilter.isEmpty ? snap.account(for: s).map { AccountName.short($0.profile.name) } : nil,
-                                   lastActive: true) {
-                            model.open(sessionId: s.id, profileId: s.info.profileId)
+                        HStack(spacing: 4) {
+                            SessionRow(s: s, account: accountFilter.isEmpty ? snap.account(for: s).map { AccountName.short($0.profile.name) } : nil,
+                                       lastActive: true) {
+                                BuddyOpen.openWhereItRuns(BuddyTracker.chat(s, prompts: snap.prompts), model: model)
+                            }
+                            if title == "needs you" {
+                                Button { ignore([s]) } label: { Image(systemName: "eye.slash") }
+                                    .buttonStyle(.plain).foregroundStyle(.tertiary)
+                                    .help("Ignore until something new happens in this chat")
+                            }
                         }
+                        .id(s.id)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(flash == s.id ? Theme.clay.opacity(0.25) : .clear))
                     }
                 }
             }
         }
+    }
+}
+
+extension ChatsSection {
+    func ignore(_ rows: [SessionStatus]) {
+        prefs.ignore(rows.map { (id: $0.id, lastActivityAt: $0.info.lastActivityAt) })
     }
 }
 
@@ -393,6 +429,7 @@ struct AccountSwitcher: View {
                 .foregroundStyle(.secondary).lineLimit(1)
         }
         .help(a.profile.name)
+        .contextMenu { HideAccountButton(a: a) }
     }
 
     func shell<C: View>(selected: Bool, width: CGFloat, action: @escaping () -> Void, @ViewBuilder _ content: () -> C) -> some View {

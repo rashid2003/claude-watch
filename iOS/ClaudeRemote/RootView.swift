@@ -6,11 +6,7 @@ struct RootView: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
     @Environment(\.scenePhase) private var phase
-    @State private var tab: AppTab = switch AppDelegate.demo("demoTab") {
-        case "accounts": .accounts
-        case "mac": .mac
-        default: .chats
-    }
+    @State private var tab: AppTab = Self.initialTab
     @State private var chatsPath = NavigationPath()
     @State private var accountsPath = NavigationPath()
     @State private var macPath = NavigationPath()
@@ -19,6 +15,15 @@ struct RootView: View {
     @State private var keyboardUp = false
     @State private var limitedSeen: Set<String> = []
     @State private var recovered: Set<String> = []
+
+    /// A `switch` straight in the `@State` initializer no longer compiles (Xcode 27's macro expansion).
+    private static var initialTab: AppTab {
+        switch AppDelegate.demo("demoTab") {
+        case "accounts": .accounts
+        case "mac": .mac
+        default: .chats
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -38,11 +43,14 @@ struct RootView: View {
         .onChange(of: phase, initial: true) { _, p in
             switch p {
             case .active:
-                store.start()
+                ConnectionLog.shared.add("app opened")
+                store.enterForeground()   // sockets kept through a quick app switch get a 2 s liveness check
                 if store.isPaired { Task { await lock.unlock() } }
             case .background:
+                ConnectionLog.shared.add("app in the background, streams kept for \(Int(RemoteStore.graceSeconds)) s")
+                ConnectionLog.shared.flush()
                 lock.lockIfEnabled()
-                store.stop()
+                store.enterBackground()
             default: break
             }
         }

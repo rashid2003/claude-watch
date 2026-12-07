@@ -13,7 +13,8 @@ enum RemoteError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unauthorized: "This iPhone isn't paired with the Mac any more."
-        case .unreachable(let why): "Couldn't reach your Mac. \(why)"
+        // The relay's own explanation already starts "Your Mac is asleep since …".
+        case .unreachable(let why): why.hasPrefix("Your Mac") ? why : "Couldn't reach your Mac. \(why)"
         case .server(_, let message): message
         case .badResponse(let why): "Unexpected answer from the Mac: \(why)"
         }
@@ -24,17 +25,42 @@ enum RemoteError: LocalizedError, Equatable {
 /// that answers until a request to it fails at the transport level.
 actor RemoteClient {
     enum Path: Sendable { case direct, relay }
-    private enum Candidate { case direct(URL), relay(RelayInfo) }
+    /// One way to the Mac: a direct host (LAN, Tailscale) or the relay.
+    enum Candidate: Sendable {
+        case direct(URL), relay(RelayInfo)
+
+        /// "relay" / "direct 100.64.0.2:7433", for the connection log.
+        var label: String {
+            switch self {
+            case .relay: "relay"
+            case .direct(let u): "direct \(u.host() ?? u.absoluteString):\(u.port ?? 7433)"
+            }
+        }
+
+        var path: Path {
+            switch self { case .direct: .direct; case .relay: .relay }
+        }
+    }
 
     private(set) var credentials: Credentials
     private var base: URL?
     /// Which way the current base reaches the Mac.
     private(set) var path: Path?
+    /// What the relay said when it last turned this Mac's stream away because the Mac isn't connected to it ("asleep
+    /// since 23:13"); cleared once a way to the Mac answers.
+    private(set) var lastOffline: RelayOffline?
     private let session: URLSession
+    /// For `/v1/live` sockets: they stay open for the whole foreground session (the handshake has its own timeout).
+    private let liveSession: URLSession
 
     init(credentials: Credentials) {
         self.credentials = credentials
         self.session = Self.makeSession()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 300
+        cfg.timeoutIntervalForResource = 7 * 24 * 3600
+        cfg.waitsForConnectivity = false
+        self.liveSession = URLSession(configuration: cfg)
     }
 
     static func makeSession(timeout: TimeInterval = 12) -> URLSession {
@@ -69,7 +95,7 @@ actor RemoteClient {
             let i = n - offset
             let url: URL
             if viaRelay, let relay {
-                do { url = try await RelayProxy.shared.baseURL(for: relay) } catch {
+                do { url = try await RelayProxy.proxy(for: relay).baseURL() } catch {
                     lastError = RemoteError.unreachable(error.localizedDescription); continue
                 }
             } else {
@@ -87,11 +113,11 @@ actor RemoteClient {
                 var ordered = urls
                 if !viaRelay { ordered.insert(ordered.remove(at: i), at: 0) }
                 return Credentials(baseURLs: ordered, token: r.token, deviceId: r.deviceId, macName: r.macName,
-                                   relay: relay)
+                                   relay: relay, macId: r.macId)
             } catch let e as RemoteError {
                 throw e
             } catch {
-                lastError = RemoteError.unreachable(viaRelay ? RelayProxy.shared.lastError ?? error.localizedDescription
+                lastError = RemoteError.unreachable(viaRelay ? relay.flatMap { RelayProxy.proxy(for: $0).lastError } ?? error.localizedDescription
                                                              : error.localizedDescription)
             }
         }
@@ -140,7 +166,12 @@ actor RemoteClient {
 
     /// Posts a command; 202 → the job as the bridge knows it now (resending the same command re-reads it).
     func perform(_ c: RemoteCommand) async throws -> Job {
-        let a: Accepted = try await send("POST", c.path, body: c.body)
+        try await perform(path: c.path, body: c.body)
+    }
+
+    /// A command by path and body (an outbox entry's `LiveCommand`, sent over REST to a Mac without `/v1/live`).
+    func perform(path: String, body: Data) async throws -> Job {
+        let a: Accepted = try await send("POST", path, body: body)
         return a.job
     }
 
@@ -163,8 +194,62 @@ actor RemoteClient {
         return StreamSocket(task: session.webSocketTask(with: req))
     }
 
-    /// Called when the stream failed at the transport level, so the next attempt re-probes the hosts.
-    func forgetBase() { base = nil; path = nil }
+    // MARK: Live (protocol 5)
+
+    /// The ways to try for `/v1/live`, in order: the user's route setting, then (auto) direct first on Wi-Fi and the
+    /// relay first on cellular. Tried in parallel, staggered (`Race`); no status probe first.
+    func liveCandidates(network: LiveRoutes.Network) -> [Candidate] {
+        let mode: LiveRoutes.Mode = switch credentials.via ?? .preferred {
+        case .relay: .relayOnly
+        case .auto: .auto
+        case .direct: .directOnly
+        }
+        return LiveRoutes.order(direct: credentials.baseURLs.map(Candidate.direct), relay: credentials.relay.map(Candidate.relay),
+                                mode: mode, network: network)
+    }
+
+    /// Opens `/v1/live` on one route. Through the relay this is one relay stream for the whole session.
+    func liveSocket(_ c: Candidate) async throws -> LiveSocket {
+        let base: URL
+        switch c {
+        case .direct(let u): base = u
+        case .relay(let info): base = try await RelayProxy.proxy(for: info).baseURL()
+        }
+        var comps = URLComponents(url: base.appending(path: "v1/live"), resolvingAgainstBaseURL: false)!
+        comps.scheme = "ws"
+        var req = URLRequest(url: comps.url!)
+        req.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+        req.identify()
+        req.timeoutInterval = c.path == .relay ? 15 : 6
+        return LiveSocket(task: liveSession.webSocketTask(with: req))
+    }
+
+    /// The route whose socket won: REST calls (older pages of a transcript, folders, usage) go the same way.
+    func adopt(_ c: Candidate) async {
+        switch c {
+        case .direct(let u): base = u
+        case .relay(let info): base = try? await RelayProxy.proxy(for: info).baseURL()
+        }
+        lastOffline = nil
+        remember(c)
+    }
+
+    /// Why a route failed, for the log; a relay that said the Mac isn't connected sets `lastOffline`.
+    func describeFailure(_ c: Candidate, _ error: Error) -> String {
+        guard case .relay(let info) = c else { return error.localizedDescription }
+        let proxy = RelayProxy.proxy(for: info)
+        if let o = proxy.lastOffline { lastOffline = o }
+        let why = proxy.lastError ?? error.localizedDescription
+        return proxy.lastReason.map { "\($0) · \(why)" } ?? why
+    }
+
+    /// Called when the stream failed at the transport level, so the next attempt re-probes the hosts (and redials
+    /// this Mac's relay room).
+    func forgetBase() {
+        base = nil
+        path = nil
+        if let relay = credentials.relay { RelayProxy.proxy(for: relay).reset() }
+    }
 
     // MARK: Plumbing
 
@@ -205,6 +290,11 @@ actor RemoteClient {
         if let base { return base }
         let probe = Self.makeSession(timeout: 4)
         var why = ""
+        /// The relay said the Mac isn't connected to it ("asleep since 23:13"): the best answer, even if a direct
+        /// host fails after it.
+        var offline: String?
+        var offlineInfo: RelayOffline?
+        let log = ConnectionLog.shared, mac = credentials.displayName
         for candidate in candidates() {
             let url: URL
             var req: URLRequest
@@ -213,8 +303,10 @@ actor RemoteClient {
                 url = u
                 req = URLRequest(url: u.appending(path: "v1/status"))
             case .relay(let info):
-                do { url = try await RelayProxy.shared.baseURL(for: info) } catch {
-                    why = error.localizedDescription; continue
+                do { url = try await RelayProxy.proxy(for: info).baseURL() } catch {
+                    why = error.localizedDescription
+                    log.add("relay: local listener failed", mac: mac, detail: why, kind: .fail)
+                    continue
                 }
                 req = URLRequest(url: url.appending(path: "v1/status"))
                 req.timeoutInterval = 15   // TLS to the relay, then the Mac's answer
@@ -223,18 +315,31 @@ actor RemoteClient {
             req.identify()
             do {
                 let (_, resp) = try await probe.data(for: req)
-                if (resp as? HTTPURLResponse)?.statusCode == 401 { throw RemoteError.unauthorized }
+                if (resp as? HTTPURLResponse)?.statusCode == 401 {
+                    log.add("\(candidate.label): this iPhone is no longer paired", mac: mac, kind: .fail)
+                    throw RemoteError.unauthorized
+                }
                 base = url
+                lastOffline = nil
                 remember(candidate)
+                log.add("\(candidate.label): answered", mac: mac, kind: .ok)
                 return url
             } catch let e as RemoteError {
                 throw e
             } catch {
-                if case .relay = candidate { why = RelayProxy.shared.lastError ?? error.localizedDescription }
-                else { why = error.localizedDescription }
+                if case .relay(let info) = candidate {
+                    let proxy = RelayProxy.proxy(for: info)
+                    why = proxy.lastError ?? error.localizedDescription
+                    if let o = proxy.lastOffline { offline = why; offlineInfo = o }
+                    log.add("relay: no answer", mac: mac, detail: proxy.lastReason.map { "\($0) · \(why)" } ?? why, kind: .fail)
+                } else {
+                    why = error.localizedDescription
+                    log.add("\(candidate.label): no answer", mac: mac, detail: why, kind: .fail)
+                }
             }
         }
-        throw RemoteError.unreachable(why.isEmpty ? "No address to try." : why)
+        lastOffline = offlineInfo
+        throw RemoteError.unreachable(offline ?? (why.isEmpty ? "No address to try." : why))
     }
 
     /// The ways to try, in order, for the chosen mode.
@@ -262,7 +367,11 @@ actor RemoteClient {
     private func promote(_ url: URL) {
         guard let i = credentials.baseURLs.firstIndex(of: url), i != 0 else { return }
         credentials.baseURLs.insert(credentials.baseURLs.remove(at: i), at: 0)
-        Keychain.save(credentials)
+        // Only the host order: the stored pairing may have changed since this client was made (renamed, route).
+        if var stored = Keychain.load(key: credentials.key) {
+            stored.baseURLs = credentials.baseURLs
+            Keychain.save(stored)
+        }
     }
 
     private static func decode<T: Decodable>(_ data: Data, _ resp: URLResponse) throws -> T {
@@ -332,5 +441,12 @@ final class StreamSocket: @unchecked Sendable {
 
     func close() {
         task.cancel(with: .goingAway, reason: nil)
+    }
+
+    /// "closed 1001 · reason" once the server closed the socket, for the connection log.
+    var closeInfo: String? {
+        guard task.closeCode != .invalid else { return nil }
+        let reason = task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return "closed \(task.closeCode.rawValue)" + (reason.isEmpty ? "" : " · \(reason)")
     }
 }

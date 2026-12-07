@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "platforms": {
+    "mac": {
+      "minimumVersion": "0.1.0",
+      "latestVersion": "0.9.0",
+      "downloadURL": "https://swatch.lajward.dev/download.html",
+      "releaseNotes": null
+    },
+    "ios": {
+      "minimumVersion": "1.0",
+      "latestVersion": "1.0",
+      "storeURL": null,
+      "downloadURL": null,
+      "releaseNotes": null
+    }
+  },
+  "announcements": []
+}

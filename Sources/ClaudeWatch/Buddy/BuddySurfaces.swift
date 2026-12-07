@@ -10,7 +10,7 @@ final class BuddyDock {
     private unowned let ctl: BuddyController
     private var enabled = false
     private var timer: Timer?
-    private var host: NSHostingView<DockBuddyView>?
+    private var tileView: BuddyFrameView?
 
     init(_ ctl: BuddyController) { self.ctl = ctl }
 
@@ -18,44 +18,53 @@ final class BuddyDock {
         enabled = on
         timer?.invalidate(); timer = nil
         let tile = NSApp.dockTile
-        guard on else { tile.contentView = nil; tile.badgeLabel = nil; tile.display(); return }
-        let h = NSHostingView(rootView: view())
-        h.frame = CGRect(origin: .zero, size: tile.size)
-        tile.contentView = h
-        host = h
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / 12, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.redraw() }
-        }
+        guard on else { tile.contentView = nil; tileView = nil; tile.badgeLabel = nil; tile.display(); return }
+        // Core Graphics, not a SwiftUI host: replacing a hosting view's root view every frame ran
+        // a whole SwiftUI update per frame.
+        let v = BuddyFrameView(frame: CGRect(origin: .zero, size: tile.size))
+        v.background = Self.drawBackground
+        tile.contentView = v
+        tileView = v
         update()
+        redraw()
     }
 
-    private func view() -> DockBuddyView {
-        DockBuddyView(style: ctl.prefs.style, mood: ctl.mood, t: Date.timeIntervalSinceReferenceDate, speed: ctl.speed)
+    /// The rounded square in the mood's color behind the buddy, inset like the old SwiftUI tile.
+    static func drawBackground(_ c: inout CGBuddyCanvas, _ size: CGSize, _ mood: BuddyMood) {
+        let accent = BuddyPalette.accent(mood)
+        let r = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
+        c.paint(Path(roundedRect: r, cornerRadius: min(96, r.width / 2, r.height / 2), style: .continuous),
+                with: .gradient([accent.opacity(0.95), accent.opacity(0.55)], start: CGPoint(x: r.midX, y: r.minY),
+                                end: CGPoint(x: r.midX, y: r.maxY)))
+        c.translateBy(x: 14, y: 14)   // the buddy is drawn in the square minus 14 pt on each side
+        c.scaleBy(x: (size.width - 28) / max(1, size.width), y: (size.height - 28) / max(1, size.height))
+    }
+
+    /// 12 fps while something happens, 4 fps asleep, none while the displays sleep.
+    private func syncTimer() {
+        let want = enabled && ScreenState.shared.isAwake ? BuddyPacing.dockFrame(ctl.mood) : nil
+        guard want != timer?.timeInterval else { return }
+        timer?.invalidate(); timer = nil
+        guard let want else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: want, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.redraw() }
+        }
+        timer?.tolerance = want / 5   // lets macOS batch the wake-ups
     }
 
     private func redraw() {
-        guard enabled, let host else { return }
-        host.rootView = view()
+        guard enabled, let v = tileView else { return }
+        v.style = ctl.prefs.style; v.mood = ctl.mood; v.speed = ctl.speed
+        v.needsDisplay = true
         NSApp.dockTile.display()
     }
 
     func update() {
         guard enabled else { return }
         let n = ctl.state.needsYou.count + ctl.state.errors.count
-        NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
-    }
-}
-
-struct DockBuddyView: View {
-    var style: BuddyStyle, mood: BuddyMood, t: Double, speed: Double
-    var body: some View {
-        let c = BuddyPalette.accent(mood)
-        ZStack {
-            RoundedRectangle(cornerRadius: 96, style: .continuous)
-                .fill(LinearGradient(colors: [c.opacity(0.95), c.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                .padding(8)
-            BuddyView(style: style, mood: mood, t: t, speed: speed).padding(14)
-        }
+        let badge = n > 0 ? String(n) : nil
+        if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
+        syncTimer()
     }
 }
 
@@ -83,29 +92,47 @@ final class BuddyMenuBar: NSObject, NSMenuDelegate {
             i.menu = m
             item = i
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / 8, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.redraw() }
-        }
         update()
     }
 
+    /// 8 fps while something happens; sleeping barely moves, so 4 fps; none while the displays sleep.
+    private func syncTimer() {
+        let want = item != nil && ScreenState.shared.isAwake ? BuddyPacing.menuBarFrame(ctl.mood) : nil
+        guard want != timer?.timeInterval else { return }
+        timer?.invalidate(); timer = nil
+        guard let want else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: want, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.redraw() }
+        }
+        timer?.tolerance = want / 5   // lets macOS batch the wake-ups
+    }
+
     func update() {
-        guard item != nil else { return }
-        item?.button?.toolTip = "Session Watch · \(ctl.mood.title)"
+        guard let button = item?.button else { return }
+        // Called every second: only touch the button when something on it changed.
+        let tip = "Session Watch · \(ctl.mood.title)"
+        if button.toolTip != tip { button.toolTip = tip }
         let n = ctl.state.needsYou.count
-        item?.button?.title = n > 0 ? " \(n)" : ""
-        item?.button?.imagePosition = n > 0 ? .imageLeading : .imageOnly
-        redraw()
+        let title = n > 0 ? " \(n)" : ""
+        if button.title != title { button.title = title }
+        let pos: NSControl.ImagePosition = n > 0 ? .imageLeading : .imageOnly
+        if button.imagePosition != pos { button.imagePosition = pos }
+        syncTimer()
+        if button.image == nil { redraw() }
     }
 
     private func redraw() {
         guard let button = item?.button else { return }
-        // Sleeping barely moves: redraw it rarely.
-        let t = Date.timeIntervalSinceReferenceDate
-        let r = ImageRenderer(content: BuddyView(style: ctl.prefs.style, mood: ctl.mood, t: t, speed: ctl.speed)
-            .frame(width: 22, height: 22))
-        r.scale = NSScreen.main?.backingScaleFactor ?? 2
-        if let img = r.nsImage { img.isTemplate = false; button.image = img }
+        // Drawn with Core Graphics when AppKit renders the image: an ImageRenderer ran SwiftUI every frame.
+        let (style, mood, speed, t) = (ctl.prefs.style, ctl.mood, ctl.speed, Date.timeIntervalSinceReferenceDate)
+        let img = NSImage(size: CGSize(width: 22, height: 22), flipped: true) { rect in
+            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            var c = CGBuddyCanvas(cg)
+            BuddyArt.render(&c, size: rect.size, style: style, mood: mood, t: t, speed: speed)
+            return true
+        }
+        img.isTemplate = false
+        button.image = img
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -114,37 +141,80 @@ final class BuddyMenuBar: NSObject, NSMenuDelegate {
         head.isEnabled = false
         menu.addItem(head)
         let s = ctl.state
-        for (title, chats) in [("Needs you", s.needsYou), ("Errors", s.errors), ("Working", s.working)] where !chats.isEmpty {
+        for (title, chats) in [("Needs you", s.needsYou), ("Errors", s.errors)] where !chats.isEmpty {
             menu.addItem(.separator())
-            let h = NSMenuItem(title: title, action: nil, keyEquivalent: ""); h.isEnabled = false
-            menu.addItem(h)
-            for c in chats.prefix(8) { menu.addItem(chatItem(c)) }
+            menu.addItem(header(title))
+            for c in chats { menu.addItem(actionItem(c)) }
+        }
+        if !s.needsAction.isEmpty {
+            menu.addItem(item(s.needsAction.count == 1 ? "Ignore it" : "Ignore all \(s.needsAction.count)", #selector(ignoreAll)))
+        }
+        if !s.working.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(header("Working"))
+            for c in s.working.prefix(8) { menu.addItem(chatItem(c)) }
         }
         let idle = s.recent.filter { $0.kind == .idle }.prefix(5)
         if !idle.isEmpty {
             menu.addItem(.separator())
-            let h = NSMenuItem(title: "Recent", action: nil, keyEquivalent: ""); h.isEnabled = false
-            menu.addItem(h)
+            menu.addItem(header("Recent"))
             for c in idle { menu.addItem(chatItem(c)) }
         }
+        if !s.ignored.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(item("Stop ignoring \(s.ignored.count) chat\(s.ignored.count == 1 ? "" : "s")", #selector(unignore)))
+        }
         menu.addItem(.separator())
-        let app = NSMenuItem(title: "Open Session Watch", action: #selector(openApp), keyEquivalent: "")
-        app.target = self
-        menu.addItem(app)
+        menu.addItem(item("Open Session Watch", #selector(openApp)))
+    }
+
+    private func header(_ title: String) -> NSMenuItem {
+        let h = NSMenuItem(title: title, action: nil, keyEquivalent: ""); h.isEnabled = false
+        return h
+    }
+
+    private func item(_ title: String, _ action: Selector, _ chatId: String? = nil) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        i.target = self
+        i.representedObject = chatId
+        return i
     }
 
     private func chatItem(_ c: BuddyChat) -> NSMenuItem {
-        let i = NSMenuItem(title: "\(c.title) — \(c.reason)", action: #selector(openChat(_:)), keyEquivalent: "")
-        i.target = self
-        i.representedObject = c.id
+        let i = item("\(c.title) — \(c.reason)", #selector(openChat(_:)), c.id)
         i.indentationLevel = 1
         return i
     }
 
+    /// A chat that needs you: click opens it; its submenu also opens it elsewhere or ignores it.
+    private func actionItem(_ c: BuddyChat) -> NSMenuItem {
+        let i = chatItem(c)
+        let sub = NSMenu()
+        sub.addItem(item("Open", #selector(openChat(_:)), c.id))
+        sub.addItem(item(ctl.elsewhereTitle(c), #selector(openElsewhere(_:)), c.id))
+        sub.addItem(.separator())
+        sub.addItem(item("Ignore until it changes", #selector(ignoreChat(_:)), c.id))
+        i.submenu = sub
+        return i
+    }
+
     @objc private func openChat(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, let c = ctl.state.recent.first(where: { $0.id == id }) else { return }
+        guard let id = sender.representedObject as? String, let c = ctl.chat(id: id) else { return }
         ctl.open(c)
     }
+
+    @objc private func openElsewhere(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let c = ctl.chat(id: id) else { return }
+        ctl.openElsewhere(c)
+    }
+
+    @objc private func ignoreChat(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let c = ctl.chat(id: id) else { return }
+        ctl.ignore([c])
+    }
+
+    @objc private func ignoreAll() { ctl.ignore(ctl.state.needsAction) }
+    @objc private func unignore() { ctl.prefs.unignoreAll() }
 
     @objc private func openApp() { ctl.showApp() }
 }

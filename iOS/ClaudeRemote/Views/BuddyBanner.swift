@@ -97,6 +97,9 @@ struct BuddySettingsRows: View {
             }
         }
         .padding(.bottom, 10)
+        // The Live Activity draws the same buddy; it picks this up at its next update.
+        .onChange(of: show) { WidgetShare.Buddy.sync() }
+        .onChange(of: styleRaw) { WidgetShare.Buddy.sync() }
     }
 
     private func row(_ text: String) -> some View {

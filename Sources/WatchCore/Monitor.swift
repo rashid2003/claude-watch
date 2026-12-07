@@ -60,6 +60,10 @@ public final class Monitor {
     private let attribution = Attribution()
     private let scanner = TranscriptScanner()
     private var usageCache: [String: (mtime: Date, samples: [UsageSample])] = [:]
+    /// Plan usage straight from each CLI config dir (usage API, statusline cache fallback).
+    public let liveUsage: LiveUsageStore
+    /// Live readings seen per config dir, oldest first (8 days), so pace can be learned from them.
+    private var liveHistory: [String: [UsageSample]] = [:]
     private var lastStates: [String: AccountState] = [:]
     private var pendingFree: [String: Date] = [:]
     private var capWarned: [String: Date] = [:]   // "profile/kind" -> window reset it was warned for
@@ -70,9 +74,29 @@ public final class Monitor {
     /// count while their `claude` process runs.
     public private(set) var liveRunners: [String: Int32] = [:]
 
+    // Event-driven polling (Config.eventDriven): file events, process exits and Claude Code hooks ask for a poll;
+    // the coalescer merges bursts; a one-shot timer fires when a time-based rule can next flip; the periodic timer
+    // stays as a backstop.
+    private var watcher: ChangeWatcher?
+    private var coalescer = PollCoalescer()
+    private var pendingPoll: DispatchWorkItem?
+    private var deadlineTimer: DispatchSourceTimer?
+    /// The latest lifecycle hook event per CLI session id (monitor queue only).
+    private var hookSignals: [String: HookSignal] = [:]
+    /// Files that changed (transcripts among them), on the monitor queue: the bridge reads the open chats' feeds now.
+    public var onFilesChanged: (([String]) -> Void)?
+    /// Polls run so far (all triggers), for diagnostics and tests.
+    public private(set) var pollCount = 0
+    /// The earliest time a time-based rule can change a chat's state, as computed by the last poll.
+    public private(set) var nextDeadline: Date?
+    /// The backstop timer's period while event-driven.
+    public static let backstopSeconds: Double = 30
+
     /// `cliDirs` finds the `claude` CLI config dirs whose terminal chats to show (read every poll).
-    public init(ownEngine: Bool = true, cliDirs: @escaping () -> [CLIConfigDir] = { CLIConfigDir.discover() }) {
+    public init(ownEngine: Bool = true, cliDirs: @escaping () -> [CLIConfigDir] = { CLIConfigDir.discover() },
+                liveUsage: LiveUsageStore = LiveUsageStore()) {
         self.cliDirs = cliDirs
+        self.liveUsage = liveUsage
         _config = Config.load()
         engine = RetryEngine(owner: ownEngine && EngineLock.acquire())
         engine.onEvent = { [weak self] item, msg in self?.onEvent?(.retry(item, msg)) }
@@ -80,19 +104,24 @@ public final class Monitor {
 
     public func start() {
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now(), repeating: Self.interval(config.pollSeconds), leeway: .seconds(2))
+        let every = Self.interval(config)
+        t.schedule(deadline: .now(), repeating: every, leeway: .seconds(2))
         t.setEventHandler { [weak self] in autoreleasepool { self?.poll() } }
         timer = t
-        timerInterval = Self.interval(config.pollSeconds)
+        timerInterval = every
         t.resume()
     }
 
     private var timerInterval: Double = 0
     private static func interval(_ s: Double) -> Double { max(3, s.isFinite ? s : 15) }
+    /// The periodic timer: every `pollSeconds`, or a 30 s backstop (at least) when polls follow changes.
+    static func interval(_ c: Config) -> Double {
+        c.eventDriven ? max(backstopSeconds, interval(c.pollSeconds)) : interval(c.pollSeconds)
+    }
 
     /// Follows a changed `pollSeconds` (monitor queue only).
     private func rescheduleIfNeeded() {
-        let want = Self.interval(config.pollSeconds)
+        let want = Self.interval(config)
         guard let timer, want != timerInterval else { return }
         timerInterval = want
         timer.schedule(deadline: .now() + want, repeating: want, leeway: .seconds(2))
@@ -133,7 +162,71 @@ public final class Monitor {
         }
     }
 
-    public func refreshNow() { queue.async { [weak self] in autoreleasepool { self?.poll() } } }
+    /// Poll soon (within 50 ms; merged with other requests). Used after commands and hook events.
+    public func refreshNow() { signal(urgent: true) }
+
+    /// Something the Monitor reads may have changed: poll now, or soon if one just ran (bursts are merged into at
+    /// most one poll per 250 ms; `urgent` waits at most 50 ms after the last poll).
+    public func signal(urgent: Bool = false) { queue.async { [weak self] in self?.scheduleSignal(urgent: urgent) } }
+
+    private func scheduleSignal(urgent: Bool) {
+        switch coalescer.signal(now: Date(), urgent: urgent) {
+        case .nothing: break
+        case .pollNow: autoreleasepool { poll() }
+        case .pollAt(let at):
+            pendingPoll?.cancel()
+            let item = DispatchWorkItem { [weak self] in autoreleasepool { self?.poll() } }
+            pendingPoll = item
+            queue.asyncAfter(deadline: .now() + max(0, at.timeIntervalSinceNow), execute: item)
+        }
+    }
+
+    /// A Claude Code lifecycle hook fired (from the bridge's `/v1/hook`): remember it for the chat and poll now.
+    public func hook(_ h: HookSignal) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if h.kind != .other, h.kind != .notification, h.kind != .subagentStop { hookSignals[h.sessionId] = h }
+            scheduleSignal(urgent: true)
+        }
+    }
+
+    /// The latest hook event of a CLI session (monitor queue only; for tests through `sync`).
+    public func hookSignal(cliSessionId: String) -> HookSignal? { hookSignals[cliSessionId] }
+
+    private func changed(_ c: ChangeWatcher.Change) {
+        if case .files(let paths) = c { onFilesChanged?(paths) }
+        scheduleSignal(urgent: false)
+    }
+
+    /// Starts or stops the file/process watcher to follow the setting, and points it at what this poll read.
+    private func updateWatcher(dirs: [CLIConfigDir]) {
+        guard config.eventDriven else {
+            watcher?.stop(); watcher = nil
+            deadlineTimer?.cancel(); deadlineTimer = nil
+            return
+        }
+        if watcher == nil { watcher = ChangeWatcher(queue: queue) { [weak self] c in self?.changed(c) } }
+        let desktop = profiles.map { $0.dataDir.appendingPathComponent("claude-code-sessions").path }
+        watcher?.watch(paths: dirs.map(\.projects.path) + dirs.map(\.registry.path) + desktop)
+        watcher?.watch(pids: Set(liveRunners.values))
+    }
+
+    /// Arms a one-shot poll for the earliest moment a time-based rule (30 s of transcript quiet, the prompt
+    /// detector's quiet spells, a limit reset) can change something.
+    private func armDeadline(_ deadlines: [Date], now: Date) {
+        nextDeadline = deadlines.filter { $0 > now }.min()
+        guard config.eventDriven, let at = nextDeadline, at.timeIntervalSince(now) < Self.interval(config) else {
+            deadlineTimer?.cancel(); deadlineTimer = nil
+            return
+        }
+        if deadlineTimer == nil {
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.setEventHandler { [weak self] in self?.scheduleSignal(urgent: true) }
+            t.resume()
+            deadlineTimer = t
+        }
+        deadlineTimer?.schedule(deadline: .now() + max(0.01, at.timeIntervalSince(now)), leeway: .milliseconds(20))
+    }
 
     public func perform(_ block: @escaping (Monitor) -> Void) { queue.async { [weak self] in if let self { block(self) } } }
 
@@ -146,10 +239,16 @@ public final class Monitor {
     /// A main transcript's live work from the scanner's full read, and how far it read (monitor queue only).
     public func workSeed(transcript url: URL) -> WorkSeed? { scanner.workSeed(for: url) }
 
-    public func stop() { timer?.cancel(); scanner.save(); engine.saveState() }
+    public func stop() {
+        timer?.cancel()
+        queue.sync { watcher?.stop(); watcher = nil; deadlineTimer?.cancel(); deadlineTimer = nil; pendingPoll?.cancel() }
+        scanner.save(); engine.saveState()
+    }
 
     /// Runs one poll synchronously (for `claude-watch status`).
-    public func pollOnce() -> Snapshot { queue.sync { autoreleasepool { poll() }; scanner.save(); return snapshot! } }
+    public func pollOnce() -> Snapshot {
+        liveUsage.prefetch(cliDirs().filter { $0.account != nil })
+        return queue.sync { autoreleasepool { poll() }; scanner.save(); return snapshot! } }
 
     public func setRetryMode(_ mode: RetryMode, for profileId: String) {
         updateConfig { cfg in
@@ -210,9 +309,7 @@ public final class Monitor {
         return finished
     }
 
-    private static func mtime(_ url: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-    }
+    private static func mtime(_ url: URL) -> Date? { FileStat.mtime(url.path) }
 
     private func samples(for p: Profile) -> [UsageSample] {
         let url = p.dataDir.appendingPathComponent("plan-usage-history.json")
@@ -223,8 +320,31 @@ public final class Monitor {
         return s
     }
 
+    /// Desktop samples plus what the account's CLI dirs report live (monitor queue only).
+    private func liveAccountUsage(desktop: [UsageSample], org: String?, dirs: [CLIConfigDir], now: Date) -> AccountUsage {
+        let live = dirs.map { d in (dir: d, api: Optional(liveUsage.status(for: d, now: now)),
+                                    statusline: StatuslineCache.read(d, now: now)) }
+        let orgId = org ?? dirs.first?.account?.orgUuid ?? ""
+        let history = dirs.flatMap { liveHistory[$0.dir.path] ?? [] }
+        let usage = AccountUsage.combine(desktop: desktop, history: history, org: orgId, live: live, now: now)
+        for l in live {
+            var h = liveHistory[l.dir.dir.path] ?? []
+            for r in [l.api?.reading, try? l.statusline.get()].compactMap({ $0 })
+            where !h.contains(where: { abs($0.t.timeIntervalSince(r.at)) < 30 }) {
+                h.append(r.sample(org: orgId))
+            }
+            liveHistory[l.dir.dir.path] = h.sorted { $0.t < $1.t }.filter { now.timeIntervalSince($0.t) < 8 * 86400 }
+        }
+        return usage
+    }
+
     private func poll() {
         let now = Date()
+        coalescer.polled(at: now)
+        pendingPoll?.cancel(); pendingPoll = nil
+        pollCount += 1
+        var deadlines: [Date] = []
+        hookSignals = hookSignals.filter { now.timeIntervalSince($0.value.at) < 86400 }
         if let m = Self.mtime(Paths.config), m != configMtime {
             configMtime = m
             config = Config.load()
@@ -345,24 +465,33 @@ public final class Monitor {
             let hits = allHits.filter { $0.at > lastSuccess }
             // Use whichever member window sampled usage most recently.
             let org = accountUuid?.split(separator: "/").last.map(String.init)
-            let usage = windows.map { m in samples(for: m).filter { org == nil || $0.org == org } }
+            let desktop = windows.map { m in samples(for: m).filter { org == nil || $0.org == org } }
                 .max { ($0.last?.t ?? .distantPast) < ($1.last?.t ?? .distantPast) } ?? []
-            let five = Forecaster.forecast(samples: usage, window: .fiveHour, rateLimits: allHits,
-                                           tokens: acct.sum, now: now)
-            let week = Forecaster.forecast(samples: usage, window: .weekly, rateLimits: allHits,
-                                           tokens: acct.sum, now: now)
+            let usage = liveAccountUsage(desktop: desktop, org: org,
+                                         dirs: dirs.filter { d in memberIds.contains(d.profileId) },
+                                         now: now)
+            var five = Forecaster.forecast(samples: usage.samples, window: .fiveHour, rateLimits: allHits,
+                                           knownReset: usage.resets[.fiveHour], tokens: acct.sum, now: now)
+            var week = Forecaster.forecast(samples: usage.samples, window: .weekly, rateLimits: allHits,
+                                           knownReset: usage.resets[.weekly], tokens: acct.sum, now: now)
+            for i in 0..<2 {
+                var f = i == 0 ? five : week
+                f.source = usage.source
+                f.error = f.percent == nil ? (usage.failures.isEmpty ? nil : usage.failures.joined(separator: " · ")) : nil
+                if i == 0 { five = f } else { week = f }
+            }
 
             var statuses: [SessionStatus] = []
             for s in accountSessions where !s.isArchived && memberIds.contains(s.profileId) {
                 let tail = scanner.tail(for: s)
-                var activity = Self.activity(session: s, tail: tail,
-                                             transcriptMtime: s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime),
-                                             now: now)
-                // (Not when a terminal's registry says it's idle, e.g. a turn interrupted with Esc.)
-                if activity == .idle, live.contains(s.id), !terminalIdle.contains(s.id), let at = tail.lastAt,
-                   now.timeIntervalSince(at) < 1800, tail.last != .assistantDone { activity = .working }
-                // The terminal registry says the turn is running (it can be quiet for a while).
-                if activity == .idle, terminalBusy.contains(s.id), tail.last != .rateLimited { activity = .working }
+                let transcriptMtime = s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime)
+                var activity = Self.activity(session: s, tail: tail, transcriptMtime: transcriptMtime, now: now)
+                activity = Self.liveActivity(activity, tail: tail, live: live.contains(s.id),
+                                             registryIdle: terminalIdle.contains(s.id),
+                                             registryBusy: terminalBusy.contains(s.id), now: now)
+                // A Stop / UserPromptSubmit hook is the authoritative turn end / start (chats with the hooks).
+                activity = HookSignal.activity(activity, hook: s.cliSessionId.flatMap { hookSignals[$0] }, tail: tail, now: now)
+                deadlines += Self.deadlines(tail: tail, transcriptMtime: transcriptMtime, live: liveRunners[s.id] != nil, now: now)
                 // A running tool call with no result, a quiet transcript and no process for it: waiting on you.
                 if let pid = liveRunners[s.id], tail.last == .assistantTool, activity != .failed,
                    let url = s.cliSessionId.flatMap(scanner.transcriptURL), let mtime = Self.mtime(url),
@@ -371,8 +500,9 @@ public final class Monitor {
                     let kids = ProcessTree.childStarts(of: [pid], in: procs!)[pid] ?? []
                     if PromptDetector.isWaiting(open, transcriptMtime: mtime, childStarts: kids, now: now) {
                         var prompt = PromptDetector.prompt(for: s, tool: open)
-                        // A terminal's prompt is answered in the terminal (or through the prompt hook).
-                        if s.isTerminalChat { prompt.viewOnly = true; prompt.canAllowAlways = false }
+                        prompt.viewOnly = PromptDetector.viewOnly(prompt, session: s)
+                        // Row 2 isn't always "don't ask again" in a terminal: "always" only through the hook.
+                        if s.isTerminalChat { prompt.canAllowAlways = false }
                         prompts.append(prompt)
                         activity = .waiting
                     }
@@ -428,18 +558,31 @@ public final class Monitor {
                 tokens7d: acct.sum(now.addingTimeInterval(-7 * 86400), now),
                 tokensPerHourNow: acct.sum(now.addingTimeInterval(-1800), now) * 2,
                 sessions: Array(statuses.prefix(10)),
-                retryMode: config.retryMode(for: p.id)))
+                retryMode: config.retryMode(for: p.id),
+                lastActiveAt: accountSessions.map(\.lastActivityAt).max()))
         }
+
+        // Hidden accounts keep their data; they just leave every list, counter, prompt and notification.
+        let hiddenKeys = Set(config.hiddenAccounts)
+        let hiddenProfiles = Snapshot.hiddenProfileIds(accounts, keys: hiddenKeys)
+        let visible = accounts.filter { !hiddenKeys.contains($0.hideKey) }
+        allStatuses.removeAll { hiddenProfiles.contains($0.info.profileId) }
 
         // Terminal chats are never retried: there's no window to type into, and the terminal may be open.
         engine.update(statuses: allStatuses.filter { !$0.info.isTerminalChat }, accounts: accounts, profiles: profiles,
                       config: config, scanner: scanner, now: now)
-        emitTransitions(accounts, now: now)
+        for a in accounts where hiddenKeys.contains(a.hideKey) { lastStates[a.id] = nil }   // showing it again shouldn't notify about the gap
+        emitTransitions(visible, now: now)
         firstPoll = false
+
+        deadlines += accounts.compactMap { $0.limitedUntil.map { $0.addingTimeInterval(1) } }
+        updateWatcher(dirs: dirs)
+        armDeadline(deadlines, now: now)
 
         let snap = Snapshot(at: now, accounts: accounts, queue: engine.items,
                             engineOwner: engine.owner, scanning: false,
                             moves: moveList, locations: locations, profiles: profiles, prompts: prompts)
+            .hiding(hiddenKeys).ordered(now: now)
         snapshot = snap
         onSnapshot?(snap)
     }
@@ -500,6 +643,35 @@ public final class Monitor {
         default: break
         }
         return .idle
+    }
+
+    /// When the time-based rules can next change a chat: the 30 s and 10 min transcript rules of `activity`, and
+    /// the prompt detector's quiet spells (1 s before it looks, `PromptDetector.quiet`, the slow-tool waits).
+    static func deadlines(tail: TranscriptTail, transcriptMtime: Date?, live: Bool, now: Date) -> [Date] {
+        var out: [Date] = []
+        if let m = transcriptMtime, now.timeIntervalSince(m) < 30 { out.append(m.addingTimeInterval(30.05)) }
+        if let at = tail.lastAt, [.userPrompt, .toolResult, .assistantTool].contains(tail.last), now.timeIntervalSince(at) < 600 {
+            out.append(at.addingTimeInterval(600.05))
+        }
+        if live, tail.last == .assistantTool, let m = transcriptMtime {
+            out += [1.05, PromptDetector.quiet + 0.05].map { m.addingTimeInterval($0) }
+            if let at = tail.lastAt { out += [20.05, 25.05].map { at.addingTimeInterval($0) } }
+        }
+        return out
+    }
+
+    /// The chat's process on top of its transcript: a live process whose turn went quiet, or a terminal
+    /// registry that says busy, keeps an idle-looking chat working. Neither outlasts a turn the transcript
+    /// says is over: Claude Code keeps its registry "busy" while background agents and shells started by the
+    /// turn still run, and those show as the chat's `work`, not as working.
+    static func liveActivity(_ activity: SessionStatus.Activity, tail: TranscriptTail, live: Bool,
+                             registryIdle: Bool, registryBusy: Bool, now: Date) -> SessionStatus.Activity {
+        guard activity == .idle, ![.assistantDone, .apiError, .rateLimited].contains(tail.last) else { return activity }
+        // (Not when a terminal's registry says it's idle.)
+        if live, !registryIdle, let at = tail.lastAt, now.timeIntervalSince(at) < 1800 { return .working }
+        // The terminal registry says the turn is running (it can be quiet for a while).
+        if registryBusy { return .working }
+        return activity
     }
 
     private func emitTransitions(_ accounts: [AccountStatus], now: Date) {

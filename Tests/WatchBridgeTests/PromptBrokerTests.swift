@@ -142,4 +142,63 @@ final class PromptBrokerTests: XCTestCase {
         wait(for: [gone], timeout: 3)
         XCTAssertTrue(broker.prompts.isEmpty)
     }
+
+    // MARK: One identity per prompt (tombstones)
+
+    func detectorCopy(_ chat: String, _ useId: String, at: Date = Date()) -> PendingPrompt {
+        PendingPrompt(id: chat + "/" + useId, chatId: chat, profileId: "terminal", chatTitle: "Terminal chat",
+                      toolName: "AskUserQuestion", summary: "Which one?", detail: nil, source: .desktop, kind: .question,
+                      at: at, canAllowAlways: false)
+    }
+
+    func testAnsweredHookPromptTombstonesItsTranscriptCopy() throws {
+        let (broker, path) = try startBroker(hold: true)
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt appears")
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let input = Data(#"{"hook_event_name":"PermissionRequest","session_id":"term-1","tool_name":"Bash","tool_use_id":"toolu_7","tool_input":{"command":"make"}}"#.utf8)
+        let done = expectation(description: "hook returned")
+        DispatchQueue.global().async {
+            _ = PromptHook.run(stdin: input, socketPath: path, wait: 60, env: [:])
+            done.fulfill()
+        }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        let copy = detectorCopy("term-1", "toolu_7"), other = detectorCopy("term-1", "toolu_8"),
+            elsewhere = detectorCopy("term-2", "toolu_7")
+        XCTAssertFalse(broker.isAnswered(copy), "not answered yet")
+        XCTAssertTrue(broker.answer(id: try XCTUnwrap(broker.prompts.first).id, allow: true))
+        wait(for: [done], timeout: 3)
+        XCTAssertTrue(broker.isAnswered(copy), "the transcript's copy of the answered call stays hidden")
+        XCTAssertFalse(broker.isAnswered(other), "another call of the same chat still shows")
+        XCTAssertFalse(broker.isAnswered(elsewhere))
+        XCTAssertEqual(broker.removingAnswered([copy, other, elsewhere]).map(\.id), [other.id, elsewhere.id])
+        XCTAssertTrue(broker.tombstones(now: Date().addingTimeInterval(PromptBroker.tombstoneLife + 1)).isEmpty, "expires")
+    }
+
+    func testReleasedHookPromptLeavesItsCopyVisible() throws {
+        let (broker, path) = try startBroker(hold: true)
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt appears")
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let done = expectation(description: "hook returned")
+        DispatchQueue.global().async {
+            _ = PromptHook.run(stdin: self.hookInput, socketPath: path, wait: 60, env: [:])
+            done.fulfill()
+        }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        XCTAssertTrue(broker.release(id: try XCTUnwrap(broker.prompts.first).id))
+        wait(for: [done], timeout: 3)
+        XCTAssertTrue(broker.tombstones().isEmpty, "handed back to the terminal: its own prompt decides")
+    }
+
+    func testTombstoneWithoutToolUseIdCoversOlderPromptsOfTheChat() {
+        let t = PromptBroker.Tombstone(chatId: "c", toolUseId: nil, at: Date(timeIntervalSince1970: 1000), promptId: "k-1")
+        XCTAssertTrue(t.covers(detectorCopy("c", "a", at: Date(timeIntervalSince1970: 990))))
+        XCTAssertFalse(t.covers(detectorCopy("c", "b", at: Date(timeIntervalSince1970: 1010))), "a newer prompt shows")
+        var headless = detectorCopy("c", "a", at: Date(timeIntervalSince1970: 990))
+        headless.source = .headless
+        XCTAssertFalse(t.covers(headless), "only transcript copies are hidden")
+    }
 }

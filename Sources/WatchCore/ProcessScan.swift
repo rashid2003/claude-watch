@@ -23,16 +23,20 @@ public struct ProcSample: Sendable {
 /// Lists the user's processes with their memory and CPU % since the previous call.
 public final class ProcessScan {
     private var last: [Int32: (cpu: UInt64, at: UInt64)] = [:]
+    private var identities = ProcIdentityCache()
     private let timebase: mach_timebase_info_data_t = { var t = mach_timebase_info_data_t(); mach_timebase_info(&t); return t }()
 
     public init() {}
 
     public func sample() -> [(ProcSample, cpu: Double)] {
         let now = DispatchTime.now().uptimeNanoseconds
+        let wall = Date()
         var out: [(ProcSample, cpu: Double)] = []
         var seen: [Int32: (cpu: UInt64, at: UInt64)] = [:]
-        for p in ProcessTree.all() {
-            guard let s = Self.read(p.pid, ppid: p.ppid, timebase: timebase) else { continue }
+        let procs = ProcessTree.all()
+        for p in procs {
+            let id = identities.get(p, now: wall) { Self.identity(p.pid) }
+            guard let s = Self.read(p.pid, ppid: p.ppid, identity: id, timebase: timebase) else { continue }
             var pct = 0.0
             if let prev = last[p.pid], now > prev.at, s.cpuNanos >= prev.cpu {
                 pct = Double(s.cpuNanos - prev.cpu) / Double(now - prev.at) * 100
@@ -41,22 +45,28 @@ public final class ProcessScan {
             out.append((s, pct))
         }
         last = seen
+        identities.keep(procs)
         return out
     }
 
-    static func read(_ pid: Int32, ppid: Int32, timebase: mach_timebase_info_data_t) -> ProcSample? {
+    /// What doesn't change while a process lives: its executable and the process macOS holds responsible.
+    static func identity(_ pid: Int32) -> ProcIdentity {
+        let path = pidPath(pid)
+        return ProcIdentity(path: path, name: path.isEmpty ? procName(pid) : (path as NSString).lastPathComponent,
+                            responsible: responsibleFn.map { $0(pid) }.flatMap { $0 > 0 ? $0 : nil })
+    }
+
+    static func read(_ pid: Int32, ppid: Int32, identity id: ProcIdentity, timebase: mach_timebase_info_data_t) -> ProcSample? {
         var info = rusage_info_v4()
         let ok = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
         }
         guard ok == 0 else { return nil }
-        let path = pidPath(pid)
-        let name = path.isEmpty ? procName(pid) : (path as NSString).lastPathComponent
         // On Apple Silicon these are Mach ticks, not nanoseconds.
         let ticks = info.ri_user_time + info.ri_system_time
         let nanos = ticks * UInt64(timebase.numer) / UInt64(max(1, timebase.denom))
-        return ProcSample(pid: pid, ppid: ppid, name: name, path: path, footprint: Int64(info.ri_phys_footprint), cpuNanos: nanos,
-                          responsible: responsibleFn.map { $0(pid) }.flatMap { $0 > 0 ? $0 : nil })
+        return ProcSample(pid: pid, ppid: ppid, name: id.name, path: id.path, footprint: Int64(info.ri_phys_footprint), cpuNanos: nanos,
+                          responsible: id.responsible)
     }
 
     /// Private libquarantine call Activity Monitor uses to attribute XPC services to their app.
@@ -76,6 +86,36 @@ public final class ProcessScan {
         var buf = [CChar](repeating: 0, count: 256)
         guard proc_name(pid, &buf, UInt32(buf.count)) > 0 else { return "pid \(pid)" }
         return String(cString: buf)
+    }
+}
+
+public struct ProcIdentity: Sendable, Equatable {
+    public var path: String
+    public var name: String
+    public var responsible: Int32?
+}
+
+/// Each process's path, name and responsible process, read once per process instead of every 5 s
+/// (three syscalls for each of hundreds of processes). Keyed by pid and start time, so a reused pid
+/// is read again; re-read after `maxAge` too, in case the process exec'd something else.
+struct ProcIdentityCache {
+    static let maxAge: TimeInterval = 120
+    private var entries: [Int32: (started: Date, readAt: Date, id: ProcIdentity)] = [:]
+
+    var count: Int { entries.count }
+
+    mutating func get(_ p: ProcessTree.Proc, now: Date, read: () -> ProcIdentity) -> ProcIdentity {
+        if let e = entries[p.pid], e.started == p.startedAt, now.timeIntervalSince(e.readAt) < Self.maxAge { return e.id }
+        let id = read()
+        entries[p.pid] = (p.startedAt, now, id)
+        return id
+    }
+
+    /// Forgets processes that are gone.
+    mutating func keep(_ procs: [ProcessTree.Proc]) {
+        guard entries.count > procs.count else { return }
+        let live = Set(procs.map(\.pid))
+        entries = entries.filter { live.contains($0.key) }
     }
 }
 

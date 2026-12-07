@@ -37,6 +37,11 @@ public struct BuddyState: Equatable, Sendable {
     public var errors: [BuddyChat]
     public var working: [BuddyChat]
     public var recent: [BuddyChat]
+    /// Chats that need you or broke, but that you chose to ignore until they change.
+    public var ignored: [BuddyChat] = []
+
+    /// Everything waiting on you, most urgent first.
+    public var needsAction: [BuddyChat] { needsYou + errors }
 
     public static let asleep = BuddyState(mood: .sleeping, urgent: nil, needsYou: [], errors: [], working: [], recent: [])
 }
@@ -68,17 +73,23 @@ public struct BuddyTracker: Sendable {
         return (.idle, "Idle")
     }
 
-    public mutating func update(_ snapshot: Snapshot?, now: Date = Date()) -> BuddyState {
+    /// `ignored`: chat id → its last activity when you ignored it. An ignored chat that needs you or
+    /// broke counts as idle until it does something new.
+    public mutating func update(_ snapshot: Snapshot?, ignored: [String: Date] = [:], now: Date = Date()) -> BuddyState {
         guard let snapshot else { return .asleep }
         var seen = Set<String>()
         let sessions = snapshot.accounts.flatMap(\.sessions)
             .filter { !$0.info.isArchived && seen.insert($0.id).inserted }
             .sorted { $0.info.lastActivityAt > $1.info.lastActivityAt }
+        var ignoredChats: [BuddyChat] = []
         let chats = sessions.map { s -> BuddyChat in
-            let (k, why) = Self.kind(of: s, prompts: snapshot.prompts, now: now)
-            return BuddyChat(id: s.id, profileId: s.info.profileId, title: s.info.title.isEmpty ? "Untitled chat" : s.info.title,
-                             isTerminal: s.info.isTerminalChat,
-                             sessionIds: [s.info.id, s.info.cliSessionId].compactMap { $0 } + s.info.priorCliSessionIds, kind: k, reason: why)
+            var c = Self.chat(s, prompts: snapshot.prompts, now: now)
+            let k = c.kind
+            if k == .needsYou || k == .error, Self.isIgnored(s, ignored) {
+                ignoredChats.append(c)
+                c.kind = .idle
+            }
+            return c
         }
         // A chat that was working and now sits idle just finished.
         if primed {
@@ -101,6 +112,20 @@ public struct BuddyTracker: Sendable {
         else if let w = working.first { mood = .busy; urgent = w }
         else { mood = .sleeping; urgent = chats.first }
         return BuddyState(mood: mood, urgent: urgent, needsYou: needs, errors: errors, working: working,
-                          recent: Array(chats.prefix(12)))
+                          recent: Array(chats.prefix(12)), ignored: ignoredChats)
+    }
+
+    /// One chat as the buddy sees it.
+    public static func chat(_ s: SessionStatus, prompts: [PendingPrompt], now: Date = Date()) -> BuddyChat {
+        let (k, why) = kind(of: s, prompts: prompts, now: now)
+        return BuddyChat(id: s.id, profileId: s.info.profileId, title: s.info.title.isEmpty ? "Untitled chat" : s.info.title,
+                         isTerminal: s.info.isTerminalChat,
+                         sessionIds: [s.info.id, s.info.cliSessionId].compactMap { $0 } + s.info.priorCliSessionIds, kind: k, reason: why)
+    }
+
+    /// Ignored, and nothing has happened in the chat since.
+    public static func isIgnored(_ s: SessionStatus, _ ignored: [String: Date]) -> Bool {
+        guard let at = ignored[s.id] else { return false }
+        return s.info.lastActivityAt <= at.addingTimeInterval(1)
     }
 }

@@ -8,6 +8,7 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
+import { FRAME_SIZE_COUNTERS } from "./sizes";
 
 /** Everything that is counted. Errors are the reasons a socket was refused or closed early. */
 export const COUNTERS = [
@@ -29,6 +30,8 @@ export const COUNTERS = [
   "err_frame_too_large",   // frame over the size limit
   "err_mac_not_ready",     // phone sent too much before the Mac joined
   "err_socket_error",      // the runtime reported a socket error
+  "streams_closed_mac_gone", // phone streams closed at once because their Mac's control socket went away
+  ...FRAME_SIZE_COUNTERS,  // Mac → phone frame sizes (src/sizes.ts)
 ] as const;
 
 export type Counter = (typeof COUNTERS)[number];

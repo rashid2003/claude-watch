@@ -4,12 +4,18 @@ import WatchProtocol
 /// A chat line in the menu-bar style: "▸ title · folder   ☑2 ◐1 ☐3 working", then account/time and status.
 struct SessionRowView: View {
     @Environment(RemoteStore.self) private var store
+    /// The chat as the list had it; the row draws the chat's own model (`RemoteStore.chat`), so this chat's changes
+    /// redraw this row alone.
     let session: SessionStatus
     var showAccount = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var chat: SessionStatus { store.session(session.id) ?? session }
+
     var body: some View {
-        let prompt = store.snapshot?.prompts(forChat: session.id).first
+        let session = chat
+        // A prompt answered from here (collapsed, on its way) no longer needs you.
+        let prompt = store.visiblePrompts(forChat: session.id).first { if case .sent = store.card(for: $0) { false } else { true } }
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text("▸").foregroundStyle(Theme.clay).fixedSize()
@@ -31,8 +37,12 @@ struct SessionRowView: View {
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(AccountColor.color(for: session.info.profileId))
                         .frame(width: 6, height: 6)
-                    Text(store.snapshot?.accountName(forProfile: session.info.profileId) ?? session.info.profileId)
+                    Text(store.snapshot?.accountName(forProfile: session.info.profileId) ?? MacScope.raw(session.info.profileId))
                         .truncationMode(.middle)
+                    Text("·").foregroundStyle(.tertiary)
+                }
+                if let mac = store.macLabel(for: session.id) {
+                    Text("⌘ " + mac).truncationMode(.middle)
                     Text("·").foregroundStyle(.tertiary)
                 }
                 if session.info.isTerminalChat { TerminalTag() }
@@ -60,13 +70,20 @@ struct SessionRowView: View {
     }
 
     private var taskSummary: String {
+        let session = chat
         let d = session.tasks.filter { $0.status == .completed }.count
         let p = session.tasks.filter { $0.status == .in_progress }.count
         return "☑\(d) ◐\(p) ☐\(session.tasks.count - d - p)"
     }
 
     private func activity(prompt: PendingPrompt?) -> (String, Color) {
+        let session = chat
         if prompt != nil { return ("needs you", Theme.clay) }
+        switch store.shown(chat: session.id, working: session.isWorking) {
+        case .stopping: return ("stopping…", Theme.yellow)
+        case .working: return ("working", Theme.yellow)
+        case .mac: break
+        }
         if session.isRateLimited { return ("hit limit", Theme.red) }
         switch session.activity {
         case .working: return ("working", Theme.yellow)
@@ -77,13 +94,18 @@ struct SessionRowView: View {
     }
 
     private func detail(prompt: PendingPrompt?) -> (String, Color)? {
+        let session = chat
         if let prompt {
             if prompt.viewOnly == true { return ("◆ \(prompt.toolName): \(prompt.summary) · answer in terminal", Theme.clay) }
-            return prompt.kind == .permission
-                ? ("◆ \(prompt.toolName): \(prompt.summary)", Theme.clay)
-                : ("◆ question · answer on mac", Theme.clay)
+            if prompt.kind == .permission { return ("◆ \(prompt.toolName): \(prompt.summary)", Theme.clay) }
+            if !prompt.isAnswerable { return ("◆ question · answer on mac", Theme.clay) }
+            return (prompt.isPlan ? "◆ plan ready · approve or keep planning" : "◆ asks: \(prompt.summary)", Theme.clay)
         }
         if session.isWorking, let line = session.work?.line {
+            return ("↳ " + line, .secondary)
+        }
+        // A finished turn can leave background agents (or shells) running: the chat is idle, the work isn't.
+        if let w = session.work, let line = Self.backgroundLine(w) {
             return ("↳ " + line, .secondary)
         }
         if let t = session.tasks.first(where: { $0.status == .in_progress }) {
@@ -95,6 +117,15 @@ struct SessionRowView: View {
         }
         if session.activity == .failed, let e = session.info.desktopError { return ("✗ " + e, Theme.red) }
         return nil
+    }
+
+    /// "2 agents running", "1 agent · 1 shell running"; nil when nothing runs in the background.
+    static func backgroundLine(_ w: LiveWork) -> String? {
+        let a = w.activeAgents.count, s = w.activeShells.count
+        var parts: [String] = []
+        if a > 0 { parts.append(a == 1 ? "1 agent" : "\(a) agents") }
+        if s > 0 { parts.append(s == 1 ? "1 shell" : "\(s) shells") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ") + " running"
     }
 }
 
@@ -125,7 +156,7 @@ struct AccountRowView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: pickerWidth)
-                .disabled(!store.canSend || store.isPending(Keys.mode(account.id)))
+                .disabled(!store.canSend(account.id) || store.isPending(Keys.mode(account.id)))
                 if store.isPending(Keys.mode(account.id)) { ProgressView().controlSize(.mini) }
                 Spacer()
                 if showDetailsLink {
@@ -160,7 +191,9 @@ struct AccountRowView: View {
                     .animation(.snappy, value: badge)
             }
             .font(Theme.mono)
-            Text(account.profile.id + (account.alsoOpenIn.isEmpty ? "" : " + " + account.alsoOpenIn.joined(separator: ", ")))
+            // With several Macs on screen, which Mac the account is on comes first.
+            Text((store.macLabel(for: account.id).map { "⌘ " + $0 + " · " } ?? "") + MacScope.raw(account.profile.id)
+                 + (account.alsoOpenIn.isEmpty ? "" : " + " + account.alsoOpenIn.joined(separator: ", ")))
                 .font(Theme.monoTiny)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

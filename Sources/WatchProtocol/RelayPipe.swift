@@ -46,6 +46,11 @@ public final class RelayPipe: @unchecked Sendable {
         onClose?()
     }
 
+    /// A plain `{"t":"ping"}` / `{"t":"pong"}` text frame between an end and the relay itself.
+    public static func isRelayControl(_ text: String) -> Bool {
+        text == #"{"t":"pong"}"# || text == #"{"t":"ping"}"#
+    }
+
     private func pumpLocal() {
         local.receive(minimumIncompleteLength: 1, maximumLength: 64 << 10) { [weak self] data, _, done, error in
             guard let self else { return }
@@ -68,7 +73,11 @@ public final class RelayPipe: @unchecked Sendable {
                 let frame: Data
                 switch try await socket.receive() {
                 case .data(let d): frame = d
-                case .string(let s): frame = Data(s.utf8)
+                case .string(let s):
+                    // The relay's own liveness answer (`{"t":"pong"}`, the DO's auto-response to a plain ping on this
+                    // socket) is not tunnel data: tunnel frames are always binary and sealed.
+                    if RelayPipe.isRelayControl(s) { continue }
+                    frame = Data(s.utf8)
                 @unknown default: continue
                 }
                 let plain = try channel.open(frame)
@@ -89,7 +98,7 @@ public enum RelayStream {
     /// Phone: dial the Mac through the relay and agree keys. Throws `RelayPipeError.closed("mac offline")`
     /// and similar when the relay turns the stream away.
     public static func dial(_ info: RelayInfo, session: URLSession, timeout: TimeInterval = 10) async throws -> (URLSessionWebSocketTask, RelayChannel) {
-        guard let url = info.phoneURL else { throw RelayPipeError.closed("Bad relay address.") }
+        guard let url = info.phonePresenceURL else { throw RelayPipeError.closed("Bad relay address.") }
         let hs = try RelayHandshake.Phone(macKey: info.macKey)
         let task = session.webSocketTask(with: url)
         task.maximumMessageSize = 2 << 20

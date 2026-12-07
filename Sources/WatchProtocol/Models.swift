@@ -32,12 +32,15 @@ public struct Profile: Codable, Hashable, Sendable, Identifiable {
     public var dataDir: URL
     public var launcherApp: URL?   // applet that starts this profile, if any
 
-    public var isDefault: Bool { id == "default" }
+    public var isDefault: Bool { MacScope.raw(id) == "default" }
 
     /// Claude Code sessions run with the `claude` CLI in a terminal (not a desktop window): "terminal"
     /// for the default config dir, "terminal:<dir>" (e.g. "terminal:claude-1") for each other one.
     public static let terminalId = "terminal"
-    public static func isTerminalId(_ id: String) -> Bool { id == terminalId || id.hasPrefix(terminalId + ":") }
+    public static func isTerminalId(_ id: String) -> Bool {
+        let id = MacScope.raw(id)   // a second Mac's ids carry its tag (`MacScope`)
+        return id == terminalId || id.hasPrefix(terminalId + ":")
+    }
     public var isTerminal: Bool { Self.isTerminalId(id) }
 
     public init(id: String, name: String, dataDir: URL, launcherApp: URL? = nil) {
@@ -152,17 +155,24 @@ public struct SessionStatus: Codable, Hashable, Sendable, Identifiable {
 
 public struct LimitForecast: Codable, Hashable, Sendable {
     public var percent: Double?        // best estimate "now"
-    public var samplePercent: Double?  // last observed by the desktop app
+    public var samplePercent: Double?  // last observed (usage API, statusline cache or desktop app)
     public var sampleAt: Date?
     public var ratePerHour: Double?    // % per hour
     public var hitsAt: Date?           // projected time the cap is reached
     public var resetsAt: Date?
     public var resetsFirst: Bool       // the window resets before the cap is hit
+    /// Where the last sample came from ("usage API", "statusline cache", "desktop app"), with a note when
+    /// the primary source failed. Nil from Macs without it.
+    public var source: String?
+    /// Why there is no percentage (every usage source failed), shown instead of a bare "no data".
+    public var error: String?
 
     public init(percent: Double? = nil, samplePercent: Double? = nil, sampleAt: Date? = nil, ratePerHour: Double? = nil,
-                hitsAt: Date? = nil, resetsAt: Date? = nil, resetsFirst: Bool = false) {
+                hitsAt: Date? = nil, resetsAt: Date? = nil, resetsFirst: Bool = false,
+                source: String? = nil, error: String? = nil) {
         self.percent = percent; self.samplePercent = samplePercent; self.sampleAt = sampleAt
         self.ratePerHour = ratePerHour; self.hitsAt = hitsAt; self.resetsAt = resetsAt; self.resetsFirst = resetsFirst
+        self.source = source; self.error = error
     }
 }
 
@@ -183,17 +193,20 @@ public struct AccountStatus: Codable, Hashable, Sendable, Identifiable {
     public var tokensPerHourNow: Double  // weighted, last 30 min
     public var sessions: [SessionStatus] // recent / relevant, newest first
     public var retryMode: RetryMode
+    /// The newest chat activity on the account, listed or not (nil from Macs without it): orders the accounts.
+    public var lastActiveAt: Date? = nil
     public var id: String { profile.id }
 
     public init(profile: Profile, memberProfileIds: [String], alsoOpenIn: [String], accountUuid: String?,
                 running: Bool, pid: Int32?, state: AccountState, limitedUntil: Date?, limitKind: LimitKind?,
                 fiveHour: LimitForecast, weekly: LimitForecast, tokens5h: Double, tokens7d: Double,
-                tokensPerHourNow: Double, sessions: [SessionStatus], retryMode: RetryMode) {
+                tokensPerHourNow: Double, sessions: [SessionStatus], retryMode: RetryMode, lastActiveAt: Date? = nil) {
         self.profile = profile; self.memberProfileIds = memberProfileIds; self.alsoOpenIn = alsoOpenIn
         self.accountUuid = accountUuid; self.running = running; self.pid = pid; self.state = state
         self.limitedUntil = limitedUntil; self.limitKind = limitKind; self.fiveHour = fiveHour
         self.weekly = weekly; self.tokens5h = tokens5h; self.tokens7d = tokens7d
         self.tokensPerHourNow = tokensPerHourNow; self.sessions = sessions; self.retryMode = retryMode
+        self.lastActiveAt = lastActiveAt
     }
 }
 
@@ -227,17 +240,25 @@ public struct Snapshot: Codable, Sendable {
     public var replies: [QueuedReply] = []
     /// Unsent composer text per chat id, from the phone or the desktop window (bridge only).
     public var drafts: [String: ChatDraft] = [:]
+    /// Accounts the user hid: left out of `accounts`, `profiles`, `locations`, `prompts` and `queue`.
+    public var hiddenAccounts: [HiddenAccount] = []
+    /// "Continue at reset" the Mac will send by itself, one per chat (bridge only; empty from older Macs).
+    public var scheduled: [ScheduledContinue] = []
+    /// What the Mac can do for a new chat: CLI dirs, the CLI, terminal app, run-command switch (nil from older Macs).
+    public var newChat: NewChatSupport? = nil
 
     public init(at: Date, accounts: [AccountStatus], queue: [RetryItem], engineOwner: Bool, scanning: Bool,
                 moves: [PendingMove] = [], locations: [ChatLocation] = [], profiles: [Profile] = [],
                 prompts: [PendingPrompt] = [], systemLevel: HealthLevel? = nil, replies: [QueuedReply] = [],
-                drafts: [String: ChatDraft] = [:]) {
+                drafts: [String: ChatDraft] = [:], hiddenAccounts: [HiddenAccount] = [], scheduled: [ScheduledContinue] = [],
+                newChat: NewChatSupport? = nil) {
         self.at = at; self.accounts = accounts; self.queue = queue; self.engineOwner = engineOwner
         self.scanning = scanning; self.moves = moves; self.locations = locations; self.profiles = profiles
         self.prompts = prompts; self.systemLevel = systemLevel; self.replies = replies; self.drafts = drafts
+        self.hiddenAccounts = hiddenAccounts; self.scheduled = scheduled; self.newChat = newChat
     }
 
-    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts }
+    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts, hiddenAccounts, scheduled, newChat }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -253,7 +274,13 @@ public struct Snapshot: Codable, Sendable {
         systemLevel = try c.decodeIfPresent(HealthLevel.self, forKey: .systemLevel)
         replies = try c.decodeIfPresent([QueuedReply].self, forKey: .replies) ?? []
         drafts = (try? c.decodeIfPresent([String: ChatDraft].self, forKey: .drafts)) ?? [:]
+        hiddenAccounts = (try? c.decodeIfPresent([HiddenAccount].self, forKey: .hiddenAccounts)) ?? []
+        scheduled = (try? c.decodeIfPresent([ScheduledContinue].self, forKey: .scheduled)) ?? []
+        newChat = try? c.decodeIfPresent(NewChatSupport.self, forKey: .newChat)
     }
+
+    /// The chat's pending "continue at reset", if any.
+    public func scheduled(forChat id: String) -> ScheduledContinue? { scheduled.first { $0.chatId == id } }
 
     /// Replies queued for one chat, oldest first.
     public func replies(forChat id: String) -> [QueuedReply] { replies.filter { $0.chatId == id } }

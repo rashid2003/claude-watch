@@ -67,11 +67,42 @@ public enum OlderCursor: Hashable, Sendable {
 
 public enum PromptDecision: String, Codable, Sendable, CaseIterable { case allow, deny, allowAlways }
 
+/// One of the questions an `AskUserQuestion` prompt asks, with the options Claude offers.
+public struct PromptQuestion: Codable, Hashable, Sendable {
+    public struct Option: Codable, Hashable, Sendable {
+        public var label: String
+        public var description: String?
+        public init(label: String, description: String? = nil) { self.label = label; self.description = description }
+    }
+    public var question: String
+    public var header: String?
+    public var options: [Option]
+    public var multiSelect: Bool
+
+    public init(question: String, header: String? = nil, options: [Option], multiSelect: Bool = false) {
+        self.question = question; self.header = header; self.options = options; self.multiSelect = multiSelect
+    }
+
+    /// The questions of an `AskUserQuestion` tool input (`{"questions":[{question, header, options, multiSelect}]}`).
+    public static func parse(_ input: [String: Any]) -> [PromptQuestion]? {
+        guard let raw = input["questions"] as? [[String: Any]] else { return nil }
+        let qs = raw.compactMap { q -> PromptQuestion? in
+            guard let text = q["question"] as? String else { return nil }
+            let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { o -> Option? in
+                (o["label"] as? String).map { Option(label: $0, description: o["description"] as? String) }
+            }
+            return PromptQuestion(question: text, header: q["header"] as? String, options: opts,
+                                  multiSelect: q["multiSelect"] as? Bool ?? false)
+        }
+        return qs.isEmpty ? nil : qs
+    }
+}
+
 public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     public enum Source: String, Codable, Sendable { case desktop, headless }
     public enum Kind: String, Codable, Sendable {
         case permission   // a tool waiting for Allow / Deny
-        case question     // AskUserQuestion / ExitPlanMode: answer it on the Mac
+        case question     // AskUserQuestion (pick options) / ExitPlanMode (approve the plan or keep planning)
     }
     public var id: String
     public var chatId: String
@@ -84,16 +115,40 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     public var kind: Kind
     public var at: Date
     public var canAllowAlways: Bool
-    /// Shown for information only: it can't be answered from the phone (a terminal chat's prompt
-    /// without the prompt hook). Nil from older Macs.
+    /// Shown for information only: it can't be answered from the phone. Permissions: nil (older
+    /// Macs) means answerable. Questions: only `false` means answerable (older Macs never set it, and
+    /// they could only answer questions on the Mac).
     public var viewOnly: Bool? = nil
+    /// An `AskUserQuestion` prompt's questions and options. Nil for other prompts and from older Macs.
+    public var questions: [PromptQuestion]? = nil
 
     public init(id: String, chatId: String, profileId: String, chatTitle: String, toolName: String,
                 summary: String, detail: String? = nil, source: Source, kind: Kind = .permission,
-                at: Date, canAllowAlways: Bool = false, viewOnly: Bool? = nil) {
+                at: Date, canAllowAlways: Bool = false, viewOnly: Bool? = nil, questions: [PromptQuestion]? = nil) {
         self.id = id; self.chatId = chatId; self.profileId = profileId; self.chatTitle = chatTitle
         self.toolName = toolName; self.summary = summary; self.detail = detail; self.source = source
         self.kind = kind; self.at = at; self.canAllowAlways = canAllowAlways; self.viewOnly = viewOnly
+        self.questions = questions
+    }
+
+    /// Whether the phone can answer it.
+    public var isAnswerable: Bool { kind == .permission ? viewOnly != true : viewOnly == false }
+    /// An `ExitPlanMode` prompt: allow approves the plan, deny keeps Claude planning.
+    public var isPlan: Bool { toolName == "ExitPlanMode" }
+
+    /// Most options a lock-screen answer offers (a notification shows at most four buttons).
+    public static let maxQuickOptions = 4
+
+    /// One answerable single-select question with 1–4 options: the only kind of question the Lock Screen
+    /// (notification actions, Live Activity buttons) can answer with one tap. The answer is keyed by the
+    /// question's text, so very long ones (over 1,000 bytes) are left to the app, and so are options over
+    /// 150 bytes (a push carries them whole and stays under APNs' 4 KB).
+    public var singleChoice: (question: String, options: [String])? {
+        guard kind == .question, !isPlan, isAnswerable, let qs = questions, qs.count == 1, let q = qs.first,
+              !q.multiSelect, (1...Self.maxQuickOptions).contains(q.options.count), q.question.utf8.count <= 1000,
+              q.options.allSatisfy({ $0.label.utf8.count <= 150 })
+        else { return nil }
+        return (q.question, q.options.map(\.label))
     }
 }
 
@@ -104,15 +159,25 @@ public enum PushCategory {
     /// Shell commands: with the app lock on, the phone asks for Face ID again, so Allow opens the app.
     public static let promptShell = "PROMPT_SHELL"
     public static let promptShellAlways = "PROMPT_SHELL_ALWAYS"
+    /// An `ExitPlanMode` prompt: Approve / Keep planning.
+    public static let plan = "PROMPT_PLAN"
+    /// A single-choice question (`PendingPrompt.singleChoice`): the phone's notification service swaps in a
+    /// category with one button per option; on its own it shows Open.
+    public static let choice = "PROMPT_CHOICE"
+    /// What the phone can't answer from the Lock Screen (view-only prompts, multi-select or typed questions): Open.
+    public static let promptOpen = "PROMPT_OPEN"
     public static let chat = "CHAT"
     public static let account = "ACCOUNT"
     public static let system = "SYSTEM"
 
-    public static var prompts: [String] { [prompt, promptAlways, promptShell, promptShellAlways] }
+    public static var prompts: [String] { [prompt, promptAlways, promptShell, promptShellAlways, plan, choice, promptOpen] }
 
-    /// Questions and view-only prompts are answered on the Mac, so they get the plain chat actions.
     public static func of(_ p: PendingPrompt) -> String {
-        guard p.kind == .permission, p.viewOnly != true else { return chat }
+        guard p.isAnswerable else { return promptOpen }
+        if p.kind == .question {
+            if p.isPlan { return plan }
+            return p.singleChoice != nil ? choice : promptOpen
+        }
         switch (p.toolName == "Bash", p.canAllowAlways) {
         case (false, false): return prompt
         case (false, true): return promptAlways
@@ -161,8 +226,12 @@ public struct PromptAnswerBody: Codable, Sendable {
     public var requestId: String
     public var promptId: String
     public var decision: PromptDecision
-    public init(requestId: String = UUID().uuidString, promptId: String, decision: PromptDecision) {
-        self.requestId = requestId; self.promptId = promptId; self.decision = decision
+    /// An `AskUserQuestion` answer (decision `allow`): question text → the chosen label, several
+    /// labels joined with ", ", or the user's own text. Older Macs ignore it.
+    public var answers: [String: String]?
+    public init(requestId: String = UUID().uuidString, promptId: String, decision: PromptDecision,
+                answers: [String: String]? = nil) {
+        self.requestId = requestId; self.promptId = promptId; self.decision = decision; self.answers = answers
     }
 }
 
@@ -179,10 +248,13 @@ public struct NewChatBody: Codable, Sendable {
     /// Where the chat starts: the account's desktop window, or a background `claude` run (a terminal chat).
     /// Absent from older phones, which mean the desktop.
     public var target: NewChatTarget?
+    /// Terminal target: open a new terminal window on the Mac running `claude` (the prompt may be empty) instead of
+    /// a background run. Phones send it only to Macs that list `Snapshot.newChat`; older Macs ignore it.
+    public var openWindow: Bool?
     public init(requestId: String = UUID().uuidString, profileId: String, cwd: String, prompt: String, trust: Bool? = nil,
-                target: NewChatTarget? = nil) {
+                target: NewChatTarget? = nil, openWindow: Bool? = nil) {
         self.requestId = requestId; self.profileId = profileId; self.cwd = cwd; self.prompt = prompt; self.trust = trust
-        self.target = target
+        self.target = target; self.openWindow = openWindow
     }
 }
 
@@ -190,6 +262,16 @@ public struct ModeBody: Codable, Sendable {
     public var requestId: String
     public var mode: RetryMode
     public init(requestId: String = UUID().uuidString, mode: RetryMode) { self.requestId = requestId; self.mode = mode }
+}
+
+/// Hide an account from Session Watch (or show it again). `key` is `AccountStatus.hideKey` / `HiddenAccount.id`.
+public struct AccountVisibilityBody: Codable, Sendable {
+    public var requestId: String
+    public var key: String
+    public var hidden: Bool
+    public init(requestId: String = UUID().uuidString, key: String, hidden: Bool) {
+        self.requestId = requestId; self.key = key; self.hidden = hidden
+    }
 }
 
 public struct MoveBody: Codable, Sendable {
@@ -242,9 +324,12 @@ public struct PairingPayload: Codable, Sendable, Equatable {
     public var code: String
     /// v2: set when the Mac also listens through the relay.
     public var relay: RelayInfo?
-    public init(macName: String, hosts: [String], port: Int, code: String, relay: RelayInfo? = nil) {
+    /// The Mac's stable id (`BridgeStatus.macId`), so a phone can tell it already knows this Mac. Nil from older Macs.
+    public var macId: String?
+    public init(macName: String, hosts: [String], port: Int, code: String, relay: RelayInfo? = nil, macId: String? = nil) {
         self.v = relay == nil ? 1 : 2
         self.macName = macName; self.hosts = hosts; self.port = port; self.code = code; self.relay = relay
+        self.macId = macId
     }
 }
 
@@ -258,8 +343,10 @@ public struct PairResponse: Codable, Sendable {
     public var token: String
     public var deviceId: String
     public var macName: String
-    public init(token: String, deviceId: String, macName: String) {
-        self.token = token; self.deviceId = deviceId; self.macName = macName
+    /// The Mac's stable id; nil from older Macs.
+    public var macId: String?
+    public init(token: String, deviceId: String, macName: String, macId: String? = nil) {
+        self.token = token; self.deviceId = deviceId; self.macName = macName; self.macId = macId
     }
 }
 
@@ -274,12 +361,15 @@ public struct BridgeStatus: Codable, Sendable {
     public var relay: RelayInfo?
     /// The Mac's `WireProtocol.current`. Nil from Macs before versions were sent (protocol 1).
     public var protocolVersion: Int?
+    /// The Mac's stable id: a phone paired with several Macs tells them apart by it (and replaces a pairing when
+    /// the same Mac is paired again). Nil from older Macs.
+    public var macId: String?
     public init(macName: String, version: String, warnings: [String], pushConfigured: Bool,
                 deviceId: String? = nil, notify: [String: Bool] = [:], relay: RelayInfo? = nil,
-                protocolVersion: Int? = WireProtocol.current) {
+                protocolVersion: Int? = WireProtocol.current, macId: String? = nil) {
         self.macName = macName; self.version = version; self.warnings = warnings
         self.pushConfigured = pushConfigured; self.deviceId = deviceId; self.notify = notify; self.relay = relay
-        self.protocolVersion = protocolVersion
+        self.protocolVersion = protocolVersion; self.macId = macId
     }
 
     /// Which side should be updated, from this phone's point of view (`phoneProtocol` is its own number).

@@ -66,15 +66,43 @@ public enum ProfileDiscovery {
         }
         var map: [String: URL] = [:]
         for app in candidates where app.lastPathComponent.localizedCaseInsensitiveContains("claude") {
-            let script = app.appendingPathComponent("Contents/Resources/Scripts/main.scpt")
-            guard fm.fileExists(atPath: script.path),
-                  let src = Shell.run("/usr/bin/osadecompile", [script.path], timeout: 5)?.out else { continue }
-            // The script may mention several paths (e.g. the hidden .engines copy); take the profile.
-            for part in src.components(separatedBy: "Claude-Profiles/").dropFirst() {
-                let id = String(part.prefix(while: { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." }))
-                if !id.isEmpty, !id.hasPrefix("."), !id.hasPrefix("_") { map[id] = app; break }
-            }
+            let script = app.appendingPathComponent("Contents/Resources/Scripts/main.scpt").path
+            if let id = launcherScripts.profileId(script: script, decompile: decompile) { map[id] = app }
         }
         return map
+    }
+
+    private static func decompile(_ script: String) -> String? {
+        Shell.run("/usr/bin/osadecompile", [script], timeout: 5)?.out
+    }
+
+    /// The profile directory a launcher script opens. The script may mention several paths (e.g. the
+    /// hidden .engines copy); the first plain profile wins.
+    static func profileId(fromScript src: String) -> String? {
+        for part in src.components(separatedBy: "Claude-Profiles/").dropFirst() {
+            let id = String(part.prefix(while: { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." }))
+            if !id.isEmpty, !id.hasPrefix("."), !id.hasPrefix("_") { return id }
+        }
+        return nil
+    }
+
+    /// Decompiling a launcher spawns `osadecompile` (~50 ms of CPU each). Discovery runs every 30 s
+    /// (the system readings name Claude windows) and every 5 minutes in the monitor, with half a
+    /// dozen launchers: keep each script's answer until its mtime changes.
+    static let launcherScripts = LauncherScriptCache()
+}
+
+final class LauncherScriptCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cache: [String: (mtime: Date, id: String?)] = [:]
+
+    /// Nil when the script is missing, can't be read, or names no profile.
+    func profileId(script: String, decompile: (String) -> String?) -> String? {
+        guard let mtime = FileStat.mtime(script) else { return nil }
+        if let hit = lock.withLock({ cache[script] }), hit.mtime == mtime { return hit.id }
+        guard let src = decompile(script) else { return nil }   // failed: try again next time
+        let id = ProfileDiscovery.profileId(fromScript: src)
+        lock.withLock { cache[script] = (mtime, id) }
+        return id
     }
 }

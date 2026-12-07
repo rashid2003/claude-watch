@@ -59,7 +59,7 @@ struct FileScanState: Codable {
 }
 
 struct ScanCache: Codable {
-    var version = 3   // 3: FileScanState.work (live work), so old caches rescan once
+    var version = 4   // 4: tails that skip transcript-only notices and read Esc as the turn's end (rescan once)
     var files: [String: FileScanState] = [:]
     var buckets: [String: TokenBuckets] = [:]   // keyed by desktop session id
 }
@@ -82,7 +82,7 @@ public final class TranscriptScanner {
         self.cacheURL = cacheURL
         self.projectsDirs = [projectsDir]
         if let data = try? Data(contentsOf: cacheURL),
-           let c = try? JSONCoder.decoder.decode(ScanCache.self, from: data), c.version == 3 {
+           let c = try? JSONCoder.decoder.decode(ScanCache.self, from: data), c.version == ScanCache().version {
             cache = c
         } else {
             cache = ScanCache()
@@ -162,30 +162,21 @@ public final class TranscriptScanner {
     }
 
     private func rebuildLocator() {
-        locator = Self.locate(projectsDirs)
+        locator = finder.locate(projectsDirs)
     }
+
+    /// Finds transcripts without walking every folder each time (see `TranscriptLocator`).
+    private let finder = TranscriptLocator()
 
     /// cliSessionId -> files (main first). A session held by more than one config dir (a copied chat)
     /// takes all its files from the dir with the newest main transcript (the earlier dir on a tie),
     /// the same rule `CLIConfigDir.merge` picks its terminal chat by.
-    static func locate(_ projectsDirs: [URL]) -> [String: [URL]] {
-        let fm = FileManager.default
+    static func locate(_ projectsDirs: [URL]) -> [String: [URL]] { TranscriptLocator().locate(projectsDirs) }
+
+    /// Merges per-dir maps; a session in several dirs goes to the one whose main transcript is newest.
+    static func merge(_ perDir: [[String: [URL]]]) -> [String: [URL]] {
         var map: [String: [URL]] = [:]
-        for projects in projectsDirs {
-            var own: [String: [URL]] = [:]
-            for dir in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] {
-                for entry in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
-                    if entry.hasSuffix(".jsonl") {
-                        let id = String(entry.dropLast(6))
-                        own[id, default: []].insert(dir.appendingPathComponent(entry), at: 0)
-                    } else if entry.count == 36 {
-                        let sub = dir.appendingPathComponent(entry).appendingPathComponent("subagents")
-                        for f in (try? fm.contentsOfDirectory(atPath: sub.path)) ?? [] where f.hasSuffix(".jsonl") {
-                            own[entry, default: []].append(sub.appendingPathComponent(f))
-                        }
-                    }
-                }
-            }
+        for own in perDir {
             if map.isEmpty { map = own; continue }
             for (id, files) in own {
                 if let old = map[id], mainMtime(old, id) >= mainMtime(files, id) { continue }
@@ -197,14 +188,12 @@ public final class TranscriptScanner {
 
     private static func mainMtime(_ files: [URL], _ id: String) -> Date {
         guard let main = files.first(where: { $0.lastPathComponent == id + ".jsonl" }) else { return .distantPast }
-        return (try? FileManager.default.attributesOfItem(atPath: main.path)[.modificationDate] as? Date) ?? .distantPast
+        // A plain stat: this runs for every chat copied between config dirs (often over a thousand).
+        return FileStat.mtime(main.path) ?? .distantPast
     }
 
     private func scanFile(_ url: URL, sessionId: String, isMain: Bool, horizon: Date) -> Bool {
-        let fm = FileManager.default
-        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.uint64Value else { return false }
-        let mtime = attrs[.modificationDate] as? Date ?? .distantPast
+        guard let (size, mtime, _) = FileStat.get(url.path) else { return false }
         var st = cache.files[url.path] ?? FileScanState()
         st.isMain = isMain
         if st.offset > size { st = FileScanState(); st.isMain = isMain }  // truncated / rewritten
@@ -224,14 +213,14 @@ public final class TranscriptScanner {
                 let data = (try? h.read(upToCount: chunk)) ?? Data()
                 if data.isEmpty { more = false; return }
                 pending.append(data)
-                var start = pending.startIndex
-                while let nl = pending[start...].firstIndex(of: 0x0A) {
-                    let line = pending[start..<nl]
-                    processLine(line, state: &st, buckets: &buckets, horizon: horizon)
+                let base = pending.startIndex
+                var start = 0
+                for nl in Self.newlines(in: pending) {
+                    processLine(pending[(base + start)..<(base + nl)], state: &st, buckets: &buckets, horizon: horizon)
                     st.offset += UInt64(nl - start + 1)
-                    start = pending.index(after: nl)
+                    start = nl + 1
                 }
-                pending = Data(pending[start...])
+                pending = Data(pending[(base + start)...])
             }
         }
         st.mtime = mtime
@@ -239,6 +228,22 @@ public final class TranscriptScanner {
         cache.buckets[sessionId] = buckets
         dirty = true
         return true
+    }
+
+    /// Offsets (from `startIndex`) of every newline in `data`, found with memchr: a byte-by-byte search
+    /// dominated reading big transcripts.
+    static func newlines(in data: Data) -> [Int] {
+        data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) -> [Int] in
+            guard let p = buf.baseAddress else { return [] }
+            var out: [Int] = []
+            var i = 0
+            while i < buf.count, let hit = memchr(p + i, 0x0A, buf.count - i) {
+                let nl = p.distance(to: UnsafeRawPointer(hit))
+                out.append(nl)
+                i = nl + 1
+            }
+            return out
+        }
     }
 
     func processLine(_ line: Data, state st: inout FileScanState, buckets: inout TokenBuckets, horizon: Date) {
@@ -261,10 +266,13 @@ public final class TranscriptScanner {
         if isUser && line.count > 262_144 {
             // Huge tool results: skip full parse, classify cheaply.
             guard st.isMain else { return }
-            st.tail.last = line.fastRange(of: Data("\"tool_result\"".utf8)) != nil ? .toolResult : .userPrompt
-            if let ts = Self.timestamp(inRaw: line) { st.tail.lastAt = ts }
+            let ts = Self.timestamp(inRaw: line)
+            if line.fastRange(of: Data("\"queueTranscriptOnly\":true".utf8)) == nil {
+                st.tail.last = line.fastRange(of: Data("\"tool_result\"".utf8)) != nil ? .toolResult : .userPrompt
+                if let ts { st.tail.lastAt = ts }
+            }
             if let id = Self.toolUseId(inRaw: line) {
-                st.work?.result(id: id, isError: line.fastRange(of: Data("\"is_error\":true".utf8)) != nil, at: st.tail.lastAt ?? Date())
+                st.work?.result(id: id, isError: line.fastRange(of: Data("\"is_error\":true".utf8)) != nil, at: ts ?? st.tail.lastAt ?? Date())
             }
             return
         }
@@ -280,9 +288,15 @@ public final class TranscriptScanner {
         }
         if type == "user" {
             if obj["isMeta"] as? Bool == true || !st.isMain || sidechain { return }
+            // A background task's notice Claude Code only records (after the answer, or with the next
+            // prompt): it starts no turn.
+            if obj["queueTranscriptOnly"] as? Bool == true { return }
             let msg = obj["message"] as? [String: Any]
             var kind: TranscriptTail.Last = .userPrompt
-            if let content = msg?["content"] as? [[String: Any]],
+            if Self.isInterrupt(msg?["content"]) {
+                // Esc: the turn is over and the chat waits on you, as after an answer.
+                kind = .assistantDone
+            } else if let content = msg?["content"] as? [[String: Any]],
                content.contains(where: { $0["type"] as? String == "tool_result" }) { kind = .toolResult }
             st.tail.last = kind
             st.tail.lastAt = at
@@ -326,6 +340,13 @@ public final class TranscriptScanner {
         }
         st.tail.lastAt = at
         st.tail.lastSuccessAt = at
+    }
+
+    /// Claude Code's "[Request interrupted by user]" / "… for tool use" entry, written when a turn is stopped.
+    static func isInterrupt(_ content: Any?) -> Bool {
+        let texts: [String] = if let s = content as? String { [s] }
+            else { (content as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil } }
+        return texts.contains { $0.hasPrefix("[Request interrupted by user") }
     }
 
     static func toolUseId(inRaw line: Data) -> String? {

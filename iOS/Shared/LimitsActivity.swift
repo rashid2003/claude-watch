@@ -7,6 +7,9 @@ import WatchProtocol
 struct LimitsActivityAttributes: ActivityAttributes {
     typealias ContentState = LiveLimits
     var macName: String
+    /// The pairing (`Credentials.key`, `PushKey.device`) whose Mac drives it, so its buttons answer there. Nil from
+    /// older Macs and activities: the first Mac.
+    var deviceId: String? = nil
 }
 
 /// What the app hands the widgets through a shared Keychain group (no app group needed): the latest limits, and
@@ -33,6 +36,26 @@ enum WidgetShare {
     static func clear() {
         Item.delete(account: "limits")
         Link.clear()
+    }
+
+    /// The buddy picked in the app (Mac tab › buddy), so the Live Activity draws the same one.
+    struct Buddy: Codable, Equatable {
+        var show = true
+        var style = BuddyStyle.blobby.rawValue
+
+        var character: BuddyStyle { BuddyStyle(rawValue: style) ?? .blobby }
+
+        static func load() -> Buddy {
+            Item.read(account: "buddy").flatMap { try? JSONDecoder().decode(Buddy.self, from: $0) } ?? Buddy()
+        }
+
+        /// Copies the app's `buddy.show` / `buddy.style` settings across; writes only when they changed.
+        static func sync(_ d: UserDefaults = .standard) {
+            let b = Buddy(show: d.object(forKey: "buddy.show") as? Bool ?? true,
+                          style: d.string(forKey: "buddy.style") ?? BuddyStyle.blobby.rawValue)
+            guard b != load(), let data = try? JSONEncoder().encode(b) else { return }
+            Item.write(data, account: "buddy")
+        }
     }
 
     /// One generic-password item in the shared group, readable after the first unlock (widgets run while locked).

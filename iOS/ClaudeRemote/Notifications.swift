@@ -2,13 +2,17 @@ import UIKit
 import UserNotifications
 import WatchProtocol
 
-/// Push setup and the notification actions (Allow / Always / Deny / Continue run in the background).
+/// Push setup and the notification actions (Allow / Always / Deny / Continue, approve / keep planning and a
+/// question's options run in the background).
 enum Notifications {
     enum Category {
         static let prompt = PushCategory.prompt
         static let promptAlways = PushCategory.promptAlways
         static let promptShell = PushCategory.promptShell
         static let promptShellAlways = PushCategory.promptShellAlways
+        static let plan = PushCategory.plan
+        static let choice = PushCategory.choice
+        static let promptOpen = PushCategory.promptOpen
         static let chat = PushCategory.chat
         static let account = PushCategory.account
     }
@@ -40,18 +44,30 @@ enum Notifications {
                                           options: [.authenticationRequired])
         let deny = UNNotificationAction(identifier: Action.deny, title: "Deny", options: [.destructive])
         let cont = UNNotificationAction(identifier: Action.cont, title: "Continue", options: [])
+        let approve = UNNotificationAction(identifier: Action.allow, title: "Approve plan", options: [.authenticationRequired])
+        let keepPlanning = UNNotificationAction(identifier: Action.deny, title: "Keep planning", options: [])
         let answer = [allow, deny, open], answerAlways = [allow, always, deny, open]
         func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [])
         }
-        UNUserNotificationCenter.current().setNotificationCategories([
+        let fixed: Set<UNNotificationCategory> = [
             category(Category.prompt, answer),
             category(Category.promptAlways, answerAlways),
             category(Category.promptShell, appLock ? [deny, open] : answer),
             category(Category.promptShellAlways, appLock ? [deny, open] : answerAlways),
+            category(Category.plan, [approve, keepPlanning, open]),
+            // The notification service swaps in one with a button per option; this is what shows without it.
+            category(Category.choice, [open]),
+            category(Category.promptOpen, [open]),
             category(Category.chat, [cont, open]),
             category(Category.account, [open]),
-        ])
+        ]
+        // Keep the per-question categories the notification service registered, so delivered ones keep their buttons.
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationCategories { existing in
+            let dynamic = existing.filter { $0.identifier.hasPrefix(Category.choice + ".") }
+            center.setNotificationCategories(fixed.union(dynamic))
+        }
     }
 
     /// Asks once; registers with APNs whenever notifications are allowed.
@@ -67,71 +83,49 @@ enum Notifications {
 
     static func hex(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }
 
-    /// A notification action gets about 30 s in the background; give up well before that.
-    static let budget: Duration = .seconds(25)
-
-    /// Runs a notification action against the Mac without the UI, inside a background task: the pairing from
-    /// the Keychain, a POST through `RemoteClient` (its usual relay / direct order), then a wait for the job.
+    /// Runs a notification action against the Mac without the UI, inside a background task (`CommandRunner`).
     /// Returns false when it didn't get through; a local notification then says so and opens the chat.
     static func runInBackground(_ c: RemoteCommand, chatId: String?) async -> Bool {
         let task = await BackgroundTask(name: c.label)
-        let reached = Reached()
-        let failure = await withTaskGroup(of: String?.self) { group in
-            group.addTask { await send(c, reached) }
-            group.addTask {
-                try? await Task.sleep(for: budget)
-                // Still running once the Mac has the command is fine: it carries on without us.
-                return Task.isCancelled || reached.value ? nil : "Your Mac didn't answer in time."
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-        if let failure {
-            await postLocal(title: "\(c.label) didn't reach your Mac", body: failure + " Open the chat to answer there.",
-                            chatId: chatId)
-        }
+        let failure = await CommandRunner.run(c)
+        if let failure { await postFailure(c.label, failure, chatId: chatId) }
         await task.end()
         return failure == nil
     }
 
-    /// POST, then re-read the job until it's final. Nil when it went through, otherwise why not.
-    private static func send(_ c: RemoteCommand, _ reached: Reached) async -> String? {
-        guard let creds = Keychain.load() else { return "This iPhone isn't paired with a Mac." }
-        let client = RemoteClient(credentials: creds)
-        do {
-            var job = try await client.perform(c)
-            reached.value = true
-            while !job.status.isFinal {
-                try await Task.sleep(for: .seconds(1))
-                job = try await client.perform(c)   // same requestId: reports the job, doesn't rerun it
-            }
-            return job.status == .done ? nil : job.reason ?? "The Mac couldn't do it."
-        } catch {
-            // Losing the Mac while re-reading a job it already took isn't a failure.
-            return reached.value || error is CancellationError ? nil : error.localizedDescription
+    /// A Lock Screen answer (an option of a question, approve / keep planning) from a notification's `userInfo`:
+    /// the question and labels the Mac put there, read from the Mac when they're missing.
+    /// `chatId` / `promptId` as the lists know them (tagged for the Mac that sent the push).
+    @discardableResult
+    static func answerInBackground(_ answer: QuickAnswer, chatId: String, promptId: String, info: [AnyHashable: Any]) async -> Bool {
+        let task = await BackgroundTask(name: "Answer")
+        let failure: String?
+        let options = (0..<PendingPrompt.maxQuickOptions).compactMap { info["option\($0)"] as? String }
+        if case .option = answer, let body = answer.body(question: info["question"] as? String, options: options) {
+            failure = await CommandRunner.run(.answer(chatId: chatId, promptId: promptId, decision: body.decision,
+                                                      answers: body.answers))
+        } else {
+            failure = await CommandRunner.answer(chatId: chatId, promptId: promptId, answer)
         }
+        if let failure { await postFailure("Answer", failure, chatId: chatId) }
+        await task.end()
+        return failure == nil
     }
 
-    /// Set once the Mac has accepted the command.
-    private final class Reached: @unchecked Sendable {
-        private let lock = NSLock()
-        private var reached = false
-        var value: Bool {
-            get { lock.withLock { reached } }
-            set { lock.withLock { reached = newValue } }
-        }
+    private static func postFailure(_ label: String, _ why: String, chatId: String?) async {
+        ConnectionLog.shared.add("push: \(label.lowercased()) didn't reach the Mac", detail: why, kind: .fail)
+        await CommandRunner.postFailure(title: "\(label) didn't reach your Mac", body: why + " Open the chat to answer there.",
+                                        chatId: chatId)
     }
 
-    static func postLocal(title: String, body: String, chatId: String?) async {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        content.categoryIdentifier = Category.account
-        if let chatId { content.userInfo = ["chatId": chatId] }
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        try? await UNUserNotificationCenter.current().add(req)
+    /// Takes these prompts' notifications off the Lock Screen (the Mac says they were answered elsewhere).
+    static func clear(promptIds: Set<String>) async {
+        guard !promptIds.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications()
+            .filter { ($0.request.content.userInfo["promptId"] as? String).map(promptIds.contains) ?? false }
+            .map(\.request.identifier)
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 }
 

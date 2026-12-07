@@ -20,12 +20,16 @@ public final class SystemWatch: @unchecked Sendable {
     private var history: [HealthPoint] = []
     private var claudeNames: [Int32: String] = [:]
     private var claudeNamesAt = Date.distantPast
+    private var appInfo: [Int32: (path: String?, name: String?)] = [:]
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
     private var _latest: SystemHealth?
     private var _cleanable: [CleanTarget] = []
     private var measuring = false
     private var measuredAt = Date.distantPast
+    /// Free disk space asks CacheDelete for purgeable space (IOKit and XPC round trips): far costlier
+    /// than the other readings and slow to change, so it's read once a minute (and after a clean).
+    private var disk = Throttled<(free: Int64, total: Int64)>(every: 60)
 
     public init(config: @escaping () -> SystemConfig, profiles: @escaping () -> [Profile]) {
         self.config = config
@@ -50,8 +54,31 @@ public final class SystemWatch: @unchecked Sendable {
         queue.sync { timer?.cancel(); timer = nil }
     }
 
+    /// Sizing the clean-up targets walks DerivedData, the npm and Homebrew caches and runs `simctl`:
+    /// seconds of CPU. Nobody sees the sizes until they open the System panel or the phone's system
+    /// view, which call `wantCleanable`; in between they are refreshed hourly.
+    public static let measureEvery: TimeInterval = 3600
+    public static let measureWhenLooking: TimeInterval = 600
+
+    /// Someone is looking at the clean-up sizes: re-measure them if they are over 10 minutes old.
+    public func wantCleanable() { measureCleanable(ifOlderThan: Self.measureWhenLooking, now: Date()) }
+
+    private func measureCleanable(ifOlderThan age: TimeInterval, now: Date) {
+        let start = lock.withLock { () -> Bool in
+            guard !measuring, now.timeIntervalSince(measuredAt) > age else { return false }
+            measuring = true
+            return true
+        }
+        guard start else { return }
+        measureQueue.async { [self] in
+            let t = DiskCleaner().measure()
+            lock.withLock { _cleanable = t; measuredAt = Date(); measuring = false }
+        }
+    }
+
     /// Re-measures the disk targets now (after a clean).
     public func refreshCleanable() {
+        queue.async { [self] in disk.invalidate() }
         measureQueue.async { [self] in
             let t = DiskCleaner().measure()
             lock.withLock { _cleanable = t; measuredAt = Date() }
@@ -61,7 +88,8 @@ public final class SystemWatch: @unchecked Sendable {
     private func tick() {
         let now = Date()
         let cfg = config()
-        let mem = SystemProbe.memory(), swap = SystemProbe.swap(), load = SystemProbe.load(), disk = SystemProbe.disk()
+        let mem = SystemProbe.memory(), swap = SystemProbe.swap(), load = SystemProbe.load()
+        let disk = self.disk.get(now: now) { SystemProbe.disk() }
         let pressure = SystemProbe.pressure()
         let thermal = ProcessInfo.processInfo.thermalState
         let cores = ProcessInfo.processInfo.activeProcessorCount
@@ -76,10 +104,23 @@ public final class SystemWatch: @unchecked Sendable {
             claudeNamesAt = now
         }
         var appPids: [String: Int32] = [:], appNames: [String: String] = [:]
-        for app in NSWorkspace.shared.runningApplications {
-            guard let path = app.bundleURL?.standardizedFileURL.path else { continue }
-            appPids[path] = appPids[path] ?? app.processIdentifier
-            if let n = app.localizedName { appNames[path] = n }
+        // `bundleURL` asks LaunchServices over XPC each time; an app's bundle and name don't change
+        // while it runs, so each pid is asked once.
+        let running = NSWorkspace.shared.runningApplications
+        for app in running {
+            let pid = app.processIdentifier
+            let known = appInfo[pid] ?? {
+                let info = (path: app.bundleURL?.standardizedFileURL.path, name: app.localizedName)
+                appInfo[pid] = info
+                return info
+            }()
+            guard let path = known.path else { continue }
+            appPids[path] = appPids[path] ?? pid
+            if let n = known.name { appNames[path] = n }
+        }
+        if appInfo.count > running.count {
+            let live = Set(running.map(\.processIdentifier))
+            appInfo = appInfo.filter { live.contains($0.key) }
         }
         let myUid = getuid(), me = getpid()
         let apps = AppGrouper.group(scan.sample(), appPid: { appPids[$0] }, appName: { appNames[$0] },
@@ -89,14 +130,8 @@ public final class SystemWatch: @unchecked Sendable {
         history.append(HealthPoint(at: now, memUsed: mem.used, swapUsed: swap.used, diskFree: disk.free, load1: load.one))
         if history.count > Self.historyLength { history.removeFirst(history.count - Self.historyLength) }
 
-        let (cleanable, measuredAt) = lock.withLock { (_cleanable, self.measuredAt) }
-        if now.timeIntervalSince(measuredAt) > 600, !lock.withLock({ measuring }) {
-            lock.withLock { measuring = true }
-            measureQueue.async { [self] in
-                let t = DiskCleaner().measure()
-                lock.withLock { _cleanable = t; self.measuredAt = Date(); measuring = false }
-            }
-        }
+        measureCleanable(ifOlderThan: Self.measureEvery, now: now)
+        let cleanable = lock.withLock { _cleanable }
 
         let h = SystemHealth(at: now, level: level, reasons: reasons, pressure: pressure, memTotal: mem.total, memUsed: mem.used,
                              memCompressed: mem.compressed, swapUsed: swap.used, swapTotal: swap.total, diskFree: disk.free,

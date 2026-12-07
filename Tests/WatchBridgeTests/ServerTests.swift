@@ -10,6 +10,7 @@ final class FakeSource: MessageSource {
 final class FakeHandler: BridgeHandler {
     var snap = Snapshot(at: Date(timeIntervalSince1970: 1_790_600_000), accounts: [], queue: [], engineOwner: true, scanning: false)
     var performed: [String] = []
+    var commands: [BridgeCommand] = []
     var busy = Set<String>()
     let source = FakeSource()
     var finish: ((JobStatus, String?) -> Void)?
@@ -42,6 +43,7 @@ final class FakeHandler: BridgeHandler {
     }
     func perform(_ command: BridgeCommand, device: Device, done: @escaping (JobStatus, String?) -> Void) {
         performed.append(command.name)
+        commands.append(command)
         finish = done
     }
     var drafts: [String: String] = [:]
@@ -144,6 +146,22 @@ final class ServerTests: XCTestCase {
 
         let (s4, _) = try await request("POST", "/v1/chats/local_1/reply", token: token, body: ReplyBody(text: "   "))
         XCTAssertEqual(s4, 400)
+    }
+
+    func testLimitActionRoutes() async throws {
+        let token = try await pair()
+        let (a, _) = try await request("POST", "/v1/chats/local_1/continue-elsewhere", token: token,
+                                       body: ContinueElsewhereBody(toProfileId: "terminal:claude-2"))
+        let (b, _) = try await request("POST", "/v1/chats/local_1/schedule-continue", token: token, body: ScheduleContinueBody())
+        let (c, _) = try await request("POST", "/v1/chats/local_1/schedule-cancel", token: token, body: PlainCommand())
+        let (d, _) = try await request("POST", "/v1/chats/local_1/open", token: token, body: PlainCommand())
+        XCTAssertEqual([a, b, c, d], [202, 202, 202, 202])
+        XCTAssertEqual(handler.performed, ["continue-elsewhere", "schedule-continue", "schedule-cancel", "open"])
+        XCTAssertEqual(handler.commands.first.map { cmd -> String? in
+            if case .continueElsewhere(_, let to, let text) = cmd { return (to ?? "-") + "|" + text } else { return nil } } ?? nil,
+                       "terminal:claude-2|continue")
+        let (bad, _) = try await request("POST", "/v1/chats/local_1/continue-elsewhere", token: token, body: ["nope": 1])
+        XCTAssertEqual(bad, 400)
     }
 
     func testDraftsAreStoredWithoutAJob() async throws {
@@ -263,6 +281,48 @@ final class ServerTests: XCTestCase {
                          HealthPoint(at: Date(timeIntervalSince1970: Double(1_790_600_000 + $0 * 5)), memUsed: 1, swapUsed: 2, diskFree: 3, load1: 4)
                      },
                      auto: AutoActSummary(enabled: false, afterSeconds: 120, quitApps: [], closeIdleClaude: false, cleanTargets: []))
+    }
+
+    func testAccountVisibilityCommand() async throws {
+        let token = try await pair()
+        let (s1, _) = try await request("POST", "/v1/accounts/visibility", token: token,
+                                        body: AccountVisibilityBody(key: "acct/org", hidden: true))
+        XCTAssertEqual(s1, 202)
+        XCTAssertEqual(handler.performed.last, "hide-account")
+        let (s2, _) = try await request("POST", "/v1/accounts/visibility", token: token,
+                                        body: AccountVisibilityBody(key: "acct/org", hidden: false))
+        XCTAssertEqual(s2, 202)
+        XCTAssertEqual(handler.performed.last, "show-account")
+        let (s3, _) = try await request("POST", "/v1/accounts/visibility", token: token, body: AccountVisibilityBody(key: "", hidden: true))
+        XCTAssertEqual(s3, 400)
+        XCTAssertEqual(BridgeCommand.setAccountHidden(key: "acct/org", hidden: true).target, "acct/org")
+    }
+
+    func testNewChatWindowAndRunCommandRoutes() async throws {
+        let token = try await pair()
+        // "Start in Terminal": the window flag only counts for the terminal target; older phones send none.
+        let (a, _) = try await request("POST", "/v1/chats/new", token: token,
+                                       body: NewChatBody(profileId: "terminal:claude-1", cwd: "/tmp", prompt: "", target: .terminal, openWindow: true))
+        let (b, _) = try await request("POST", "/v1/chats/new", token: token,
+                                       body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .desktop, openWindow: true))
+        let (c, _) = try await request("POST", "/v1/chats/new", token: token,
+                                       body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .terminal))
+        XCTAssertEqual([a, b, c], [202, 202, 202])
+        let windows = handler.commands.map { cmd -> Bool? in
+            if case .newChat(_, _, _, _, _, let w) = cmd { return w } else { return nil }
+        }
+        XCTAssertEqual(windows, [true, false, false])
+
+        let (d, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: " make test "))
+        XCTAssertEqual(d, 202)
+        XCTAssertEqual(handler.performed.last, "run-command")
+        guard case .runCommand(let cwd, let command)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual([cwd, command], ["/tmp", "make test"])
+        XCTAssertEqual(handler.commands.last?.target, "/tmp $ make test", "the audit log keeps what was run")
+
+        let (e, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: "  "))
+        let (f, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "", command: "ls"))
+        XCTAssertEqual([e, f], [400, 400])
     }
 
     func testSystemRoutesAndCommands() async throws {

@@ -1,4 +1,5 @@
 import Foundation
+import WatchProtocol
 
 /// A tool call in the main transcript that has no result yet.
 public struct OpenToolUse: Sendable, Hashable {
@@ -6,8 +7,18 @@ public struct OpenToolUse: Sendable, Hashable {
     public var name: String
     public var fields: [String: String]   // top-level string inputs (+ "question" for AskUserQuestion)
     public var at: Date
-    public init(id: String, name: String, fields: [String: String], at: Date) {
-        self.id = id; self.name = name; self.fields = fields; self.at = at
+    /// AskUserQuestion's questions and options.
+    public var questions: [PromptQuestion]?
+    public init(id: String, name: String, fields: [String: String], at: Date, questions: [PromptQuestion]? = nil) {
+        self.id = id; self.name = name; self.fields = fields; self.at = at; self.questions = questions
+    }
+
+    /// From a tool call's raw input.
+    public init(id: String, name: String, input: [String: Any], at: Date) {
+        var fields = input.compactMapValues { $0 as? String }
+        let questions = name == "AskUserQuestion" ? PromptQuestion.parse(input) : nil
+        if let q = questions?.first?.question { fields["question"] = q }
+        self.init(id: id, name: name, fields: fields, at: at, questions: questions)
     }
 }
 
@@ -47,10 +58,8 @@ public enum PromptDetector {
                 switch block["type"] as? String {
                 case "tool_use" where type == "assistant":
                     guard let id = block["id"] as? String else { continue }
-                    let input = block["input"] as? [String: Any] ?? [:]
-                    var fields = input.compactMapValues { $0 as? String }
-                    if let q = (input["questions"] as? [[String: Any]])?.first?["question"] as? String { fields["question"] = q }
-                    open.append(OpenToolUse(id: id, name: block["name"] as? String ?? "Tool", fields: fields, at: at))
+                    open.append(OpenToolUse(id: id, name: block["name"] as? String ?? "Tool",
+                                            input: block["input"] as? [String: Any] ?? [:], at: at))
                 case "tool_result" where type == "user":
                     let id = block["tool_use_id"] as? String
                     open.removeAll { $0.id == id }
@@ -77,6 +86,20 @@ public enum PromptDetector {
         }
     }
 
+    /// Whether the phone can only look at a prompt found in a transcript. Desktop windows have a button
+    /// for every answer. A live terminal takes keys: a permission, or one single-choice question (the
+    /// prompt hook answers the rest, and replaces this copy when it's on). Nil: answerable, as older Macs sent it.
+    public static func viewOnly(_ p: PendingPrompt, session s: SessionInfo) -> Bool? {
+        if s.isTerminalChat {
+            guard s.openInTerminal == true else { return true }
+            if p.kind == .permission { return false }
+            guard !p.isPlan, let qs = p.questions, qs.count == 1, !qs[0].multiSelect else { return true }
+            return false
+        }
+        if p.kind == .permission { return nil }
+        return p.isPlan || p.questions != nil ? false : true
+    }
+
     public static func prompt(for s: SessionInfo, tool t: OpenToolUse, source: PendingPrompt.Source = .desktop) -> PendingPrompt {
         let question = t.name == "AskUserQuestion" || t.name == "ExitPlanMode"
         let summary: String
@@ -91,7 +114,9 @@ public enum PromptDetector {
             let path = t.fields["file_path"] ?? t.fields["notebook_path"] ?? ""
             summary = "\(t.name) \(short(path))"
             detail = path
-        case "AskUserQuestion": summary = t.fields["question"] ?? "Claude has a question"
+        case "AskUserQuestion":
+            let more = (t.questions?.count ?? 0) > 1 ? " (+\(t.questions!.count - 1) more)" : ""
+            summary = (t.fields["question"] ?? "Claude has a question") + more
         case "ExitPlanMode": summary = "Claude proposed a plan"; detail = t.fields["plan"]
         default:
             summary = ChatFeed.oneLiner(tool: t.name, input: t.fields)
@@ -100,6 +125,6 @@ public enum PromptDetector {
         return PendingPrompt(id: s.id + "/" + t.id, chatId: s.id, profileId: s.profileId, chatTitle: s.title,
                              toolName: t.name, summary: summary, detail: detail.map { String($0.prefix(4096)) },
                              source: source, kind: question ? .question : .permission, at: t.at,
-                             canAllowAlways: !question)
+                             canAllowAlways: !question, questions: t.questions)
     }
 }

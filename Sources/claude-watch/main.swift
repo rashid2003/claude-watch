@@ -124,7 +124,7 @@ func render(_ snap: Snapshot, width: Int, detailed: Bool = true) -> String {
             var fc = Fmt.forecast(f, pace: a.tokensPerHourNow, now: now)
             if let h = f.hitsAt, !f.resetsFirst, h.timeIntervalSince(now) < 3600, (f.percent ?? 0) < 100 { fc = A.clay(fc) }
             else { fc = A.dim(fc) }
-            let age = f.sampleAt.map { A.dim("  sampled " + Fmt.ago($0, now: now)) } ?? ""
+            let age = f.sampleAt.map { A.dim("  sampled " + Fmt.ago($0, now: now) + (f.source.map { " · " + $0 } ?? "")) } ?? ""
             out.append("  " + A.dim(label) + "  " + bar(f.percent) + "  " + pct + " " + fc + (detailed ? age : ""))
         }
         let pace = a.tokensPerHourNow > 0 ? " · pace " + Fmt.tokens(a.tokensPerHourNow) + "/h" : ""
@@ -194,6 +194,8 @@ func usage() -> Never {
       claude-watch prompt-hook [--socket <path>] [--wait <seconds>]
                                        (internal) Claude Code PermissionRequest hook: asks the iPhone
                                        about a terminal chat's prompt (Settings › Answer terminal prompts)
+      claude-watch hook-event          (internal) Claude Code lifecycle hook (turn start/end, session start/end):
+                                       tells the running app at once; prints nothing, always exits 0
     """)
     exit(0)
 }
@@ -289,6 +291,7 @@ case "terminal":
         let hook = PromptHookInstaller.realFile(d.settings).path
         print(A.bold("Prompt hook  ") + (PromptHookInstaller.isInstalled(settings: d.settings) ? A.green("installed") : A.dim("off"))
               + A.dim("  " + d.settings.path + (hook != d.settings.standardizedFileURL.path ? " → " + hook : "")))
+        print(A.bold("Turn hooks   ") + (ActivityHookInstaller.isInstalled(settings: d.settings) ? A.green("installed") : A.dim("off")))
         print(A.bold("Registry     ") + "\(registry.count) running session\(registry.count == 1 ? "" : "s") · "
               + "\(registry.filter(\.isDesktop).count) desktop · \(live.count) terminal")
         let chats = index.sessions(excluding: desktopIds, live: live, accountUuid: d.identity, profileId: d.profileId)
@@ -374,6 +377,12 @@ case "prompt-hook":
     if let out = PromptHook.run(stdin: input, socketPath: flag("--socket") ?? Paths.bridgeSocket, wait: wait) {
         FileHandle.standardOutput.write(out + Data([0x0A]))
     }
+    exit(0)
+
+case "hook-event":
+    // Run by Claude Code on UserPromptSubmit / Stop / SessionEnd …; JSON on stdin. Forwards it to the app's bridge
+    // on 127.0.0.1 and exits 0 with no output whatever happens, so it can never slow down or confuse Claude.
+    HookForwarder.run(stdin: FileHandle.standardInput.readDataToEndOfFile())
     exit(0)
 
 case "set-apns-key":

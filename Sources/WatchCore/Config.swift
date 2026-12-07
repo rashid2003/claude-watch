@@ -1,4 +1,5 @@
 import Foundation
+import WatchProtocol
 
 public enum Paths {
     public static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
@@ -50,8 +51,15 @@ public enum Paths {
     public static var replyQueue: URL { support.appendingPathComponent("reply-queue.json") }
     /// Unsent composer text per chat (phone and desktop), 0600.
     public static var drafts: URL { support.appendingPathComponent("drafts.json") }
+    /// "Continue at reset" requests from the phone or the Mac, 0600.
+    /// Last good app manifest (+ `.etag`) and the announcements dismissed on this Mac.
+    public static var manifestCache: URL { support.appendingPathComponent("manifest-cache.json") }
+    public static var announcementsSeen: URL { support.appendingPathComponent("announcements-seen.json") }
+    public static var continueSchedule: URL { support.appendingPathComponent("continue-schedule.json") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
+    /// The secret `claude-watch hook-event` sends to the bridge's `/v1/hook` (0600).
+    public static var hookToken: URL { support.appendingPathComponent("hook-token") }
     /// Retry requests for the engine owner, one per line (see `RetryRequest`).
     public static var retryRequest: URL { support.appendingPathComponent("retry-request") }
     public static var logs: URL {
@@ -119,6 +127,9 @@ public struct AutoActConfig: Codable, Sendable, Equatable {
 
 public struct Config: Codable, Sendable, Equatable {
     public var pollSeconds: Double = 15
+    /// Poll as soon as something changes (file events, Claude Code hooks, a closed terminal) instead of only every
+    /// `pollSeconds`; the timer then runs every `max(pollSeconds, 30)` s as a backstop. Off: the timer alone.
+    public var eventDriven: Bool = true
     public var defaultRetryMode: RetryMode = .ui
     public var retryMessage: String = "continue"
     public var retryDelaySeconds: Double = 60
@@ -139,16 +150,31 @@ public struct Config: Codable, Sendable, Equatable {
     /// Prevent idle sleep while a phone is paired, so it can reach the Mac.
     public var keepAwakeWhenPaired: Bool = false
     public var keepAwakeOnlyOnAC: Bool = true
+    /// Prevent idle sleep (the display may still sleep) while a phone is paired and a Claude chat is working or
+    /// waiting on an answer, on battery too: sleeping would pause the chat and cut the phone off.
+    public var keepAwakeWhileChatsRun: Bool = true
     /// Only accept phones signed into the same Tailscale account as this Mac (`tailscale whois`).
     public var requireTailnetOwner: Bool = true
     /// Also reachable through the Session Watch relay, so phones need no Tailscale. End-to-end encrypted.
     public var relayEnabled: Bool = true
-    public var relayURL: String = "wss://relay.sessionwatch.lajward.co"
+    public var relayURL: String = Config.relayDefault
+    public static let relayDefault = "wss://relay.swatch.lajward.dev"
+    /// The relay's first address; a config that still holds it moves to `relayDefault`.
+    public static let relayOld = "wss://relay.sessionwatch.lajward.co"
     /// Mac app appearance: the menu bar item and the Dock icon (at least one stays on).
     public var showInMenuBar: Bool = true
     public var showInDock: Bool = true
     /// System health: disk thresholds and the opt-in auto-act.
     public var system = SystemConfig()
+    /// Accounts hidden from Session Watch (`AccountStatus.hideKey`). Their data is left alone.
+    public var hiddenAccounts: [String] = []
+    /// Where new terminal windows open ("Start in Terminal", run command); nil: iTerm2 when it's running, else Terminal.
+    public var terminalApp: TerminalApp? = nil
+    /// Let a paired iPhone open a terminal and run any command in it. Off by default: it is arbitrary command execution.
+    public var remoteRunCommand: Bool = false
+    /// The over-the-air manifest: minimum / latest app version and announcements (relay `GET /app/v1/manifest.json`).
+    /// Empty: never checked.
+    public var manifestURL: String = AppManifest.defaultURL
 
     public init() {}
 
@@ -156,6 +182,7 @@ public struct Config: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Config()
         pollSeconds = try c.decodeIfPresent(Double.self, forKey: .pollSeconds) ?? d.pollSeconds
+        eventDriven = try c.decodeIfPresent(Bool.self, forKey: .eventDriven) ?? d.eventDriven
         defaultRetryMode = try c.decodeIfPresent(RetryMode.self, forKey: .defaultRetryMode) ?? d.defaultRetryMode
         retryMessage = try c.decodeIfPresent(String.self, forKey: .retryMessage) ?? d.retryMessage
         retryDelaySeconds = try c.decodeIfPresent(Double.self, forKey: .retryDelaySeconds) ?? d.retryDelaySeconds
@@ -170,12 +197,24 @@ public struct Config: Codable, Sendable, Equatable {
         bridgePort = try c.decodeIfPresent(Int.self, forKey: .bridgePort) ?? d.bridgePort
         keepAwakeWhenPaired = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeWhenPaired) ?? d.keepAwakeWhenPaired
         keepAwakeOnlyOnAC = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeOnlyOnAC) ?? d.keepAwakeOnlyOnAC
+        keepAwakeWhileChatsRun = try c.decodeIfPresent(Bool.self, forKey: .keepAwakeWhileChatsRun) ?? d.keepAwakeWhileChatsRun
         requireTailnetOwner = try c.decodeIfPresent(Bool.self, forKey: .requireTailnetOwner) ?? d.requireTailnetOwner
         relayEnabled = try c.decodeIfPresent(Bool.self, forKey: .relayEnabled) ?? d.relayEnabled
         relayURL = try c.decodeIfPresent(String.self, forKey: .relayURL) ?? d.relayURL
+        if relayURL == Config.relayOld { relayURL = Config.relayDefault }
         showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? d.showInMenuBar
         showInDock = try c.decodeIfPresent(Bool.self, forKey: .showInDock) ?? d.showInDock
         system = try c.decodeIfPresent(SystemConfig.self, forKey: .system) ?? d.system
+        hiddenAccounts = try c.decodeIfPresent([String].self, forKey: .hiddenAccounts) ?? []
+        terminalApp = try? c.decodeIfPresent(TerminalApp.self, forKey: .terminalApp)
+        remoteRunCommand = try c.decodeIfPresent(Bool.self, forKey: .remoteRunCommand) ?? d.remoteRunCommand
+        manifestURL = try c.decodeIfPresent(String.self, forKey: .manifestURL) ?? d.manifestURL
+    }
+
+    /// Hides (or shows again) the account with this `hideKey`.
+    public mutating func setAccount(_ key: String, hidden: Bool) {
+        hiddenAccounts.removeAll { $0 == key }
+        if hidden { hiddenAccounts.append(key) }
     }
 
     public func retryMode(for profileId: String) -> RetryMode {

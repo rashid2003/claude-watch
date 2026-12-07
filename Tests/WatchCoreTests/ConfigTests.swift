@@ -12,6 +12,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(cfg.defaultRetryMode, .cli)
         XCTAssertEqual(cfg.retryMessage, "go on")
         XCTAssertEqual(cfg.bridgePort, 7433)
+        XCTAssertTrue(cfg.keepAwakeWhileChatsRun, "a config from before the setting keeps the Mac awake while chats run")
     }
 
     func testRoundTripThroughFile() throws {
@@ -33,6 +34,7 @@ final class ConfigTests: XCTestCase {
         cfg.requireTailnetOwner = false
         cfg.keepAwakeWhenPaired = true
         cfg.keepAwakeOnlyOnAC = false
+        cfg.keepAwakeWhileChatsRun = false
         cfg.profiles["p1"] = ProfileConfig(name: "Work", retryMode: .cli)
         try cfg.save(to: url)
 
@@ -67,5 +69,44 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(partial.system.auto.cleanTargets, ["npm"], "trash is never auto-emptied")
         XCTAssertEqual(partial.system.diskWarnGB, 50)
         XCTAssertEqual(partial.system.auto.afterSeconds, 120)
+    }
+
+    func testHiddenAccountsDefaultEmptyAndRoundTrip() throws {
+        // config.json from before accounts could be hidden.
+        let old = #"{"pollSeconds": 20}"#
+        var cfg = try JSONCoder.decoder.decode(Config.self, from: Data(old.utf8))
+        XCTAssertEqual(cfg.hiddenAccounts, [])
+
+        cfg.setAccount("acct/org", hidden: true)
+        cfg.setAccount("acct/org", hidden: true)   // twice: still once
+        cfg.setAccount("profile:terminal", hidden: true)
+        XCTAssertEqual(cfg.hiddenAccounts, ["acct/org", "profile:terminal"])
+        let back = try JSONCoder.decoder.decode(Config.self, from: JSONCoder.pretty.encode(cfg))
+        XCTAssertEqual(back.hiddenAccounts, ["acct/org", "profile:terminal"])
+
+        cfg.setAccount("acct/org", hidden: false)
+        XCTAssertEqual(cfg.hiddenAccounts, ["profile:terminal"])
+    }
+}
+
+final class RelayAddressTests: XCTestCase {
+    func testOldRelayAddressMovesToTheNewOne() throws {
+        let old = try JSONDecoder().decode(Config.self, from: Data(#"{"relayURL":"wss://relay.sessionwatch.lajward.co"}"#.utf8))
+        XCTAssertEqual(old.relayURL, "wss://relay.swatch.lajward.dev")
+        let own = try JSONDecoder().decode(Config.self, from: Data(#"{"relayURL":"wss://my.relay.example"}"#.utf8))
+        XCTAssertEqual(own.relayURL, "wss://my.relay.example", "a relay of your own is kept")
+        XCTAssertEqual(Config().relayURL, "wss://relay.swatch.lajward.dev")
+    }
+}
+
+final class ManifestURLConfigTests: XCTestCase {
+    func testDefaultsToTheRelayAndCanBeOverridden() throws {
+        XCTAssertEqual(Config().manifestURL, "https://relay.swatch.lajward.dev/app/v1/manifest.json")
+        let old = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+        XCTAssertEqual(old.manifestURL, Config().manifestURL, "a config from before the setting gets the default")
+        let own = try JSONDecoder().decode(Config.self, from: Data(#"{"manifestURL":"https://example.dev/m.json"}"#.utf8))
+        XCTAssertEqual(own.manifestURL, "https://example.dev/m.json")
+        let off = try JSONDecoder().decode(Config.self, from: Data(#"{"manifestURL":""}"#.utf8))
+        XCTAssertEqual(off.manifestURL, "", "empty turns the check off")
     }
 }

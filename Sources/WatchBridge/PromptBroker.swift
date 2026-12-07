@@ -13,8 +13,25 @@ public final class PromptBroker: @unchecked Sendable {
     /// Longest a terminal hook request is held, whatever it asks for.
     public static let hookMaxWait: TimeInterval = 600
     private let lock = NSLock()
-    private var pending: [String: (prompt: PendingPrompt, fd: Int32)] = [:]
+    private var pending: [String: Entry] = [:]
+
+    /// A request held open: the prompt shown to the phone, the asker's descriptor, and what an answer
+    /// needs to echo back (the tool input for questions and plans, the "always" rules for the hook).
+    private struct Entry {
+        var prompt: PendingPrompt
+        var fd: Int32
+        var input: [String: Any]?
+        var suggestions: [Any]?
+        /// The tool call's id (`tool_use_id`), when the asker sent one: the same id the transcript detector sees.
+        var toolUseId: String?
+    }
     private var listenFD: Int32 = -1
+    /// Prompts answered (here, or by the asker hanging up because the terminal answered): the transcript
+    /// detector's copy of the same tool call must not come back until the transcript has moved on.
+    private var tombstones: [Tombstone] = []
+    /// How long a tombstone lasts. Tool use ids are unique, so a long life only costs memory; it covers a tool
+    /// that runs a while after it was allowed (its `tool_result` lands only when it finishes).
+    public static let tombstoneLife: TimeInterval = 600
     /// Chat title and profile for a desktop session id.
     public var describe: ((String) -> (title: String, profileId: String)?)?
     /// Whether to put a terminal hook request in front of the phone (a phone can be reached and the
@@ -25,6 +42,46 @@ public final class PromptBroker: @unchecked Sendable {
     public init(path: String) { self.path = path }
 
     public var prompts: [PendingPrompt] { lock.withLock { pending.values.map(\.prompt).sorted { $0.at < $1.at } } }
+
+    /// An answered prompt: its chat, its tool call (when known) and when it was answered.
+    public struct Tombstone: Sendable, Equatable {
+        public var chatId: String
+        public var toolUseId: String?
+        public var at: Date
+        /// The broker prompt's own id.
+        public var promptId: String
+        public init(chatId: String, toolUseId: String?, at: Date, promptId: String) {
+            self.chatId = chatId; self.toolUseId = toolUseId; self.at = at; self.promptId = promptId
+        }
+
+        /// Whether a prompt found in the transcript (id `<chat>/<tool use id>`) is this answered one. Without a
+        /// tool use id, any of the chat's prompts that started before the answer counts (it is that one, or older).
+        public func covers(_ p: PendingPrompt) -> Bool {
+            guard p.source != .headless, p.chatId == chatId else { return false }
+            if let toolUseId { return p.id.hasSuffix("/" + toolUseId) }
+            return p.at <= at.addingTimeInterval(1)
+        }
+    }
+
+    /// Answered prompts still remembered (newest last).
+    public func tombstones(now: Date = Date()) -> [Tombstone] {
+        lock.withLock {
+            tombstones.removeAll { now.timeIntervalSince($0.at) > Self.tombstoneLife }
+            return tombstones
+        }
+    }
+
+    /// Whether a transcript-detected prompt is the copy of one answered through the broker.
+    public func isAnswered(_ p: PendingPrompt, now: Date = Date()) -> Bool {
+        tombstones(now: now).contains { $0.covers(p) }
+    }
+
+    /// Drops what `merge` should hide anymore: copies of answered prompts.
+    public func removingAnswered(_ list: [PendingPrompt], now: Date = Date()) -> [PendingPrompt] {
+        let t = tombstones(now: now)
+        guard !t.isEmpty else { return list }
+        return list.filter { p in !t.contains { $0.covers(p) } }
+    }
 
     /// Hook prompts have ids starting with this (headless ones with "h-").
     public static let hookPrefix = "k-"
@@ -90,12 +147,22 @@ public final class PromptBroker: @unchecked Sendable {
         }
         let d = describe?(sessionId)
         let detail = (obj["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let tool = obj["toolName"] as? String ?? "tool"
+        let input = obj["input"] as? [String: Any]
+        let suggestions = (obj["suggestions"] as? [Any]).flatMap { $0.isEmpty ? nil : $0 }
+        let toolUseId = (obj["toolUseId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let question = Self.isQuestion(tool)
+        let questions = tool == "AskUserQuestion" ? input.flatMap(PromptQuestion.parse) : nil
+        // A question needs its input echoed back with the answer; one that came without it can't be answered here.
+        let answerable = !question || (input != nil && (tool != "AskUserQuestion" || questions != nil))
         let prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
                                    profileId: d?.profileId ?? "", chatTitle: d?.title ?? "Chat",
-                                   toolName: obj["toolName"] as? String ?? "tool",
+                                   toolName: tool,
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
-                                   source: .headless, at: Date(), canAllowAlways: false)
-        lock.withLock { pending[prompt.id] = (prompt, fd) }
+                                   source: .headless, kind: question ? .question : .permission, at: Date(),
+                                   canAllowAlways: hook && !question && suggestions != nil,
+                                   viewOnly: question ? !answerable : nil, questions: questions)
+        lock.withLock { pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId) }
         onChange?(prompts)
 
         let wait = hook ? min(Self.hookMaxWait, max(1, (obj["wait"] as? NSNumber)?.doubleValue ?? Self.hookMaxWait)) : Self.timeout
@@ -108,20 +175,76 @@ public final class PromptBroker: @unchecked Sendable {
             }
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             guard poll(&p, 1, 500) > 0 else { continue }
-            // The asker never sends more than its one line: readable now means it hung up.
+            // The asker never sends more than its one line: readable now means it hung up (for the terminal hook:
+            // the prompt was answered in the terminal, so its transcript copy is answered too).
             var b: UInt8 = 0
-            if read(fd, &b, 1) <= 0, lock.withLock({ pending.removeValue(forKey: prompt.id) }) != nil {
+            if read(fd, &b, 1) <= 0, let e = lock.withLock({ pending.removeValue(forKey: prompt.id) }) {
+                if hook { lock.withLock { remember(e) } }
                 onChange?(prompts)
             }
         }
     }
+
+    /// Tools that ask the user something rather than ask to run.
+    public static func isQuestion(_ tool: String) -> Bool { tool == "AskUserQuestion" || tool == "ExitPlanMode" }
 
     /// Answers a pending prompt. False if it's gone.
     @discardableResult
     public func answer(id: String, allow: Bool, message: String? = nil) -> Bool {
         var reply: [String: Any] = ["decision": allow ? "allow" : "deny"]
         if let message { reply["message"] = message }
-        return finish(id: id, reply: reply)
+        return finish(id: id, reply: reply, answered: true)
+    }
+
+    /// Answers a pending prompt with the phone's decision: questions get their answers, plans their
+    /// approval, and "always" the rules Claude Code suggested. Fails with a reason the phone can show.
+    public func answer(id: String, decision: PromptDecision, answers: [String: String]?) -> Result<Void, PromptAnswerError> {
+        guard let e = lock.withLock({ pending[id] }) else { return .failure(.gone) }
+        let reply: [String: Any]
+        switch Self.reply(tool: e.prompt.toolName, input: e.input, suggestions: e.suggestions, decision: decision, answers: answers) {
+        case .success(let r): reply = r
+        case .failure(let err): return .failure(err)
+        }
+        return finish(id: id, reply: reply, answered: true) ? .success(()) : .failure(.gone)
+    }
+
+    public enum PromptAnswerError: Error, Equatable {
+        case gone, noAnswers, notAnswerable
+        public var message: String {
+            switch self {
+            case .gone: "Prompt no longer pending"
+            case .noAnswers: "Pick an answer first"
+            case .notAnswerable: "This question can't be answered from the phone. Answer it on the Mac"
+            }
+        }
+    }
+
+    /// The broker's reply line for a decision (pure, for tests).
+    public static func reply(tool: String, input: [String: Any]?, suggestions: [Any]?, decision: PromptDecision,
+                             answers: [String: String]?) -> Result<[String: Any], PromptAnswerError> {
+        if decision == .deny {
+            let message: String
+            switch tool {
+            case "ExitPlanMode": message = "The user wants you to keep planning. Ask what to change before trying again."
+            case "AskUserQuestion": message = "The user skipped this question from their phone."
+            default: message = "Denied from the phone"
+            }
+            return .success(["decision": "deny", "message": message])
+        }
+        switch tool {
+        case "AskUserQuestion":
+            guard var input else { return .failure(.notAnswerable) }
+            guard let answers, !answers.isEmpty else { return .failure(.noAnswers) }
+            input["answers"] = answers
+            return .success(["decision": "allow", "updatedInput": input])
+        case "ExitPlanMode":
+            guard let input else { return .failure(.notAnswerable) }
+            return .success(["decision": "allow", "updatedInput": input])
+        default:
+            var r: [String: Any] = ["decision": "allow"]
+            if decision == .allowAlways, let suggestions { r["updatedPermissions"] = suggestions }
+            return .success(r)
+        }
     }
 
     /// Hands a terminal hook prompt back to the terminal (its own prompt decides). False if it's gone.
@@ -135,17 +258,26 @@ public final class PromptBroker: @unchecked Sendable {
     }
 
     /// Removes a prompt and writes its reply (nil: none), under the lock so the serving thread
-    /// can't close the descriptor mid-write. The serving thread closes it.
+    /// can't close the descriptor mid-write. The serving thread closes it. `answered`: the phone decided it, so
+    /// the transcript's copy is tombstoned (a hand-back to the terminal isn't: its own prompt still shows).
     @discardableResult
-    private func finish(id: String, reply: [String: Any]?) -> Bool {
+    private func finish(id: String, reply: [String: Any]?, answered: Bool = false) -> Bool {
         let done = lock.withLock { () -> Bool in
             guard let entry = pending.removeValue(forKey: id) else { return false }
+            if answered { remember(entry) }
             if let reply { Self.write(entry.fd, reply) }
             shutdown(entry.fd, SHUT_RDWR)
             return true
         }
         if done { onChange?(prompts) }
         return done
+    }
+
+    /// Under the lock.
+    private func remember(_ e: Entry, now: Date = Date()) {
+        tombstones.append(Tombstone(chatId: e.prompt.chatId, toolUseId: e.toolUseId, at: now, promptId: e.prompt.id))
+        tombstones.removeAll { now.timeIntervalSince($0.at) > Self.tombstoneLife }
+        if tombstones.count > 256 { tombstones.removeFirst(tombstones.count - 256) }
     }
 
     private static func write(_ fd: Int32, _ obj: [String: Any]) {

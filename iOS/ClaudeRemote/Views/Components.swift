@@ -43,13 +43,15 @@ extension View {
     func remoteHeader() -> some View { modifier(RemoteHeader()) }
 }
 
-/// "chats · updated 12s ago" — and, when the stream isn't live, "· reconnecting  retry".
+/// "chats · updated 12s ago" — and, when the stream isn't live, "· reconnecting  retry", with the relay's reason
+/// underneath when it gave one ("Your Mac is asleep since 23:13. …").
 struct StatusStrip: View {
     @Environment(RemoteStore.self) private var store
     let section: String
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { ctx in
+          VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(section).font(Theme.monoBold).layoutPriority(2)
                 Text("·").foregroundStyle(.tertiary)
@@ -66,10 +68,19 @@ struct StatusStrip: View {
                 if store.connection == .offline {
                     Button("retry") { store.reconnect() }.buttonStyle(.clayLink).fixedSize()
                 }
+                if store.hasSeveralMacs { MacPicker() }
             }
             .font(Theme.monoSmall)
             .lineLimit(1)
             .animation(.snappy, value: store.connection)
+            if let note = store.offlineNote(now: ctx.date) {
+                Text(note)
+                    .font(Theme.monoTiny)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
+          }
         }
         .padding(.vertical, 6)
         VersionBanner()
@@ -82,6 +93,35 @@ struct StatusStrip: View {
     }
 }
 
+/// "all macs ▾" / one Mac's name: which Macs the chats and accounts lists show. Only with several Macs paired.
+struct MacPicker: View {
+    @Environment(RemoteStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        Menu {
+            Picker("Macs", selection: $store.macFilter) {
+                Text("All Macs").tag(String?.none)
+                ForEach(store.macs) { m in
+                    Text(m.name).tag(String?.some(m.key))
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text("⌘").foregroundStyle(Theme.clay)
+                Text(store.macFilter.flatMap { k in store.macs.first { $0.key == k }?.name } ?? "all macs")
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: 150, minHeight: 28, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Show chats and accounts of")
+        .sensoryFeedback(.selection, trigger: store.macFilter)
+    }
+}
+
 /// One-line connection notice for screens without a status strip (chat, sheets).
 struct ConnectionBanner: View {
     @Environment(RemoteStore.self) private var store
@@ -91,14 +131,19 @@ struct ConnectionBanner: View {
             TimelineView(.periodic(from: .now, by: 15)) { ctx in
                 HStack(spacing: 6) {
                     ConnectionDot(connection: store.connection)
-                    Text(text(ctx.date)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(text(ctx.date)).foregroundStyle(.secondary).lineLimit(1)
+                        if let note = store.offlineNote(now: ctx.date) {
+                            Text(note).font(Theme.monoTiny).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer(minLength: 0)
                     if store.connection == .offline {
                         Button("retry") { store.reconnect() }.buttonStyle(.clayLink).fixedSize()
                     }
                 }
                 .font(Theme.monoSmall)
-                .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 5).fill(Theme.code))

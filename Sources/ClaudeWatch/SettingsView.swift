@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 import WatchCore
+import WatchProtocol
 
 /// Edits config.json (through `WatchModel.updateConfig`). Used by the main window's Settings
 /// section and the standard Settings scene (⌘,).
@@ -49,6 +50,8 @@ struct SettingsView: View {
                 note("At least one of the menu bar item and the Dock icon stays on.")
             }
 
+            accountsSection
+
             Section {
                 Picker("Default retry mode", selection: bind(\.defaultRetryMode)) {
                     ForEach(RetryMode.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
@@ -60,9 +63,16 @@ struct SettingsView: View {
                 number("Max failure age", bind(\.maxFailureAgeHours, clamp: { min(24 * 14, max(0.5, $0)) }), unit: "h")
                 number("Warn before cap", bind(\.warnBeforeCapMinutes, clamp: { min(600, max(0, $0)) }), unit: "min")
                 number("Poll every", bind(\.pollSeconds, clamp: { min(600, max(3, $0)) }), unit: "s")
+                Toggle("Update as soon as a chat changes", isOn: bind(\.eventDriven))
+                    .onChange(of: cfg.eventDriven) { _, on in
+                        guard !Paths.isSideBySide else { return }
+                        let want = on && cfg.bridgeEnabled
+                        DispatchQueue.global(qos: .utility).async { ActivityHookInstaller.sync(on: want, cli: BridgeController.cliPath()) }
+                    }
             } header: { header("retries") } footer: {
                 note("UI types the message into the Claude window; CLI resumes the chat with the claude CLI. "
-                     + "Accounts can override the mode in Overview.")
+                     + "Accounts can override the mode in Overview. Updating as chats change watches their files and "
+                     + "adds Claude Code hooks for turn start and end; polling then runs every 30 s at least, as a backstop.")
             }
 
             Section {
@@ -120,18 +130,34 @@ struct SettingsView: View {
                 if cfg.relayEnabled && cfg.bridgeEnabled {
                     LabeledContent("Relay") { relayStatus }
                 }
-                Toggle("Keep awake when paired", isOn: bind(\.keepAwakeWhenPaired))
+                Toggle("Keep awake while Claude works", isOn: bind(\.keepAwakeWhileChatsRun))
+                Text("While an iPhone is paired and a chat is working or waiting for your answer, the Mac doesn't "
+                     + "fall asleep on its own, on battery too, so the iPhone can still reach it. The screen can still "
+                     + "turn off; closing the lid still puts the Mac to sleep.")
+                    .font(Theme.monoSmall).foregroundStyle(.secondary)
+                Toggle("Always keep awake when paired", isOn: bind(\.keepAwakeWhenPaired))
                 Toggle("Only on AC power", isOn: bind(\.keepAwakeOnlyOnAC))
                     .disabled(!cfg.keepAwakeWhenPaired)
-                Toggle("Answer terminal prompts from iPhone",
+                Toggle("Answer terminal prompts and questions from iPhone",
                        isOn: Binding(get: { terminalHook.installed }, set: { terminalHook.set($0) }))
                     .disabled(!terminalHook.installed && (TerminalHookItem.cli == nil || !cfg.bridgeEnabled))
+                Text("Adds a hook to each ~/.claude*/settings.json. Terminal chats started before it was added still work from the phone: it presses the keys in Terminal, iTerm2 or tmux.")
+                    .font(Theme.monoSmall).foregroundStyle(.secondary)
                 if !terminalHook.perDir.isEmpty {
                     Text(terminalHook.perDir.joined(separator: " · ")).font(Theme.monoSmall).foregroundStyle(.secondary)
                 }
                 if let e = terminalHook.error {
                     Text(e).font(Theme.monoSmall).foregroundStyle(Theme.red)
                 }
+                Picker("New terminals open in", selection: bind(\.terminalApp)) {
+                    Text("Auto (iTerm2 if running)").tag(TerminalApp?.none)
+                    ForEach(TerminalApp.allCases, id: \.self) { Text($0.label).tag(TerminalApp?.some($0)) }
+                }
+                Toggle("Run commands from iPhone", isOn: bind(\.remoteRunCommand))
+                Text(cfg.remoteRunCommand
+                     ? "A paired iPhone can open a terminal here and run any command in it. Every one is written to the remote log."
+                     : "Off: the iPhone can start claude in a new terminal, but not run other commands.")
+                    .font(Theme.monoSmall).foregroundStyle(cfg.remoteRunCommand ? Theme.yellow : .secondary)
                 if bridgeNeedsRestart {
                     HStack {
                         Text("Restart Session Watch to apply the bridge change.").foregroundStyle(Theme.yellow)
@@ -197,6 +223,48 @@ struct SettingsView: View {
             if a.id.hasPrefix("claude:") { return nil }
             return a.id.hasPrefix("pid:") ? a.name : a.id
         }.filter { !have.contains($0) }
+    }
+
+    /// Every account, in the order the lists use, with a way to hide it; hidden ones below with "Show again".
+    @ViewBuilder var accountsSection: some View {
+        let shown = model.snapshot?.accounts ?? []
+        let hidden = model.snapshot?.hiddenAccounts ?? []
+        // Hidden in config.json but not found on this Mac right now (signed out, profile removed).
+        let missing = cfg.hiddenAccounts.filter { k in !hidden.contains { $0.id == k } }
+        Section {
+            ForEach(shown) { a in
+                LabeledContent {
+                    Button("Hide") { model.setAccount(a.hideKey, hidden: true) }
+                } label: {
+                    Text(a.profile.name)
+                    Text(Theme.label(a.state)).foregroundStyle(Theme.color(a.state))
+                }
+            }
+            if shown.isEmpty { note("No accounts found yet.") }
+        } header: { header("accounts") } footer: {
+            note("Running accounts come first, the most recently active on top; accounts idle for 30 days go last. "
+                 + "Hiding an account leaves it out of every list, counter, notification and the iPhone. Nothing is deleted.")
+        }
+        if !hidden.isEmpty || !missing.isEmpty {
+            Section {
+                ForEach(hidden) { h in
+                    LabeledContent {
+                        Button("Show again") { model.setAccount(h.id, hidden: false) }
+                    } label: {
+                        Text(h.name)
+                        Text("last active " + Fmt.ago(h.lastActiveAt)).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(missing, id: \.self) { k in
+                    LabeledContent {
+                        Button("Show again") { model.setAccount(k, hidden: false) }
+                    } label: {
+                        Text(k)
+                        Text("not found on this Mac right now").foregroundStyle(.secondary)
+                    }
+                }
+            } header: { header("hidden accounts") }
+        }
     }
 
     func header(_ t: String) -> some View { Text(t).font(Theme.mono.weight(.semibold)).foregroundStyle(Theme.clay) }
@@ -272,7 +340,23 @@ struct TerminalHookItem {
         }
     }
 
+    /// The user's own choice ("on" / "off"); unset means never chosen, which counts as on.
+    static let choiceKey = "promptHook.choice"
+
+    /// On by default: adds the hook to every CLI config dir that lacks it (new `~/.claude-N` dirs
+    /// included), unless it was turned off in Settings. Runs at launch, off the main thread.
+    static func applyDefault() {
+        guard UserDefaults.standard.string(forKey: choiceKey) != "off", let cli = Self.cli else { return }
+        UserDefaults.standard.set("on", forKey: choiceKey)   // turned off later in Settings, it stays off
+        let command = PromptHookInstaller.command(cli: cli, socket: Paths.bridgeSocket)
+        for file in PromptHookInstaller.files(CLIConfigDir.discover().map(\.settings))
+        where !PromptHookInstaller.isInstalled(settings: file) {
+            try? PromptHookInstaller.install(settings: file, command: command)
+        }
+    }
+
     mutating func set(_ on: Bool) {
+        UserDefaults.standard.set(on ? "on" : "off", forKey: Self.choiceKey)
         do {
             for file in PromptHookInstaller.files(dirs.map(\.settings)) {
                 if on {

@@ -60,24 +60,44 @@ public final class RelayConnector: @unchecked Sendable {
         case failed(String)
     }
 
+    /// How the control socket is kept honest. The defaults suit the real relay; tests shrink them.
+    public struct Timing: Sendable {
+        public var pingEvery: TimeInterval = 20
+        public var connectTimeout: TimeInterval = 15
+        public var silenceTimeout: TimeInterval = 50
+        /// How often the watchdog looks at the socket.
+        public var tick: TimeInterval = 5
+        public var backoffBase: TimeInterval = 1
+        public var backoffCap: TimeInterval = 60
+        /// The wait after another copy of this Mac's identity took over the room.
+        public var replacedDelay: TimeInterval = 60
+        public init() {}
+    }
+
     public let identity: RelayIdentity
     public let url: String
     private let localPort: UInt16
     private let key: Curve25519.KeyAgreement.PrivateKey
     private let session: URLSession
+    private let timing: Timing
     private let queue = DispatchQueue(label: "relay.connector")
     private var control: URLSessionWebSocketTask?
     private var pipes: [ObjectIdentifier: RelayPipe] = [:]
     private var running = false
-    private var attempt = 0
+    private var backoff: ReconnectBackoff
+    private var liveness: RelayLiveness
+    /// Bumped for every new control socket (and on stop): callbacks from an older one are ignored.
     private var generation = 0
     public private(set) var status: Status = .off { didSet { if status != oldValue { onStatus?(status) } } }
     public var onStatus: ((Status) -> Void)?
     public var maxStreams = 32
 
-    public init(url: String, identity: RelayIdentity, localPort: UInt16) throws {
-        self.url = url; self.identity = identity; self.localPort = localPort
+    public init(url: String, identity: RelayIdentity, localPort: UInt16, timing: Timing = Timing()) throws {
+        self.url = url; self.identity = identity; self.localPort = localPort; self.timing = timing
         key = try identity.privateKey
+        backoff = ReconnectBackoff(base: timing.backoffBase, cap: timing.backoffCap)
+        liveness = RelayLiveness(pingEvery: timing.pingEvery, connectTimeout: timing.connectTimeout,
+                                 silenceTimeout: timing.silenceTimeout)
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 20
         cfg.waitsForConnectivity = true
@@ -91,6 +111,7 @@ public final class RelayConnector: @unchecked Sendable {
         queue.async { [self] in
             guard !running else { return }
             running = true
+            backoff.reset()
             connect()
         }
     }
@@ -104,6 +125,31 @@ public final class RelayConnector: @unchecked Sendable {
             pipes.values.forEach { $0.close() }
             pipes = [:]
             status = .off
+        }
+    }
+
+    /// Going to sleep (or otherwise away for a while): tells the relay why on the control socket, so phones that try
+    /// meanwhile hear "asleep since …" instead of a bare "offline", then stops like `stop()`. `done` runs once the
+    /// frame went out, or failed to (call `start()` to come back). Older relays ignore the frame.
+    public func goAway(_ why: String, done: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            let task = control
+            let connected = status == .connected
+            running = false
+            generation += 1
+            pipes.values.forEach { $0.close() }
+            pipes = [:]
+            status = .off
+            control = nil
+            guard let task, connected,
+                  let frame = try? JSONSerialization.data(withJSONObject: ["t": "away", "why": why]) else {
+                task?.cancel(with: .goingAway, reason: nil)
+                return done()
+            }
+            task.send(.string(String(decoding: frame, as: UTF8.self))) { _ in
+                task.cancel(with: .goingAway, reason: nil)
+                done()
+            }
         }
     }
 
@@ -125,19 +171,22 @@ public final class RelayConnector: @unchecked Sendable {
         let task = session.webSocketTask(with: request(url))
         control = task
         task.resume()
+        liveness.opened(at: Date())
         Task { await listen(task, gen) }
         ping(task, gen)
+        watch(gen)
     }
 
     private func listen(_ task: URLSessionWebSocketTask, _ gen: Int) async {
         do {
             while true {
                 let msg = try await task.receive()
-                guard case .string(let text) = msg,
-                      let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String] else { continue }
                 queue.async { [self] in
                     guard gen == generation else { return }
-                    if status != .connected { status = .connected; attempt = 0 }
+                    liveness.heard(at: Date())   // pongs too: they are what proves the socket alive
+                    if status != .connected { status = .connected; backoff.reset() }
+                    guard case .string(let text) = msg,
+                          let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String] else { return }
                     if obj["t"] == "open", let sid = obj["sid"] { openStream(sid) }
                 }
             }
@@ -145,23 +194,49 @@ public final class RelayConnector: @unchecked Sendable {
             queue.async { [self] in
                 guard gen == generation, running else { return }
                 let why = RelayStream.closeError(task)?.errorDescription ?? error.localizedDescription
-                status = .failed(why)
                 // Another copy of this Mac's identity took over the room: back off instead of fighting it.
-                let replaced = why.contains("replaced")
-                attempt += 1
-                let delay = replaced ? 60 : min(60, 1 << min(attempt, 6))
-                queue.asyncAfter(deadline: .now() + .seconds(delay)) { [self] in
-                    if gen == generation, running { connect() }
-                }
+                let replaced = task.closeCode.rawValue == 4409 || why.contains("replaced")
+                reconnect(why, replaced: replaced)
             }
+        }
+    }
+
+    /// The watchdog: a socket that never finishes its upgrade, or stops answering pings without
+    /// closing (both seen across a relay deploy), would otherwise hold the Mac off the relay for good.
+    private func watch(_ gen: Int) {
+        queue.asyncAfter(deadline: .now() + timing.tick) { [weak self] in
+            guard let self, gen == generation, running, let task = control else { return }
+            switch liveness.tick(now: Date()) {
+            case .wait: break
+            case .ping: ping(task, gen)
+            case .reconnect(let why): return reconnect(why, replaced: false)
+            }
+            watch(gen)
         }
     }
 
     /// The relay answers `{"t":"ping"}` itself without waking up; the first pong also marks us connected.
     private func ping(_ task: URLSessionWebSocketTask, _ gen: Int) {
-        guard gen == generation, running else { return }
-        task.send(.string(#"{"t":"ping"}"#)) { _ in }
-        queue.asyncAfter(deadline: .now() + 30) { [weak self] in self?.ping(task, gen) }
+        task.send(.string(#"{"t":"ping"}"#)) { [weak self] error in
+            guard error != nil, let self else { return }
+            // A failed send means the socket is gone; cancelling ends `listen`, which reconnects.
+            queue.async { if gen == self.generation { task.cancel(with: .goingAway, reason: nil) } }
+        }
+    }
+
+    /// Drops the current control socket and dials again after a backoff with jitter.
+    private func reconnect(_ why: String, replaced: Bool) {
+        generation += 1   // late callbacks from the dropped socket are ignored from here on
+        control?.cancel(with: .goingAway, reason: nil)
+        control = nil
+        status = .failed(why)
+        let wait = backoff.next()
+        let delay = replaced ? max(timing.replacedDelay, wait) : wait
+        let gen = generation
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, gen == generation, running else { return }
+            connect()
+        }
     }
 
     // MARK: Streams

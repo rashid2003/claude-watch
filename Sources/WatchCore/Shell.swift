@@ -33,7 +33,7 @@ public enum ClaudeProcesses {
     /// Main Claude.app processes, keyed by their --user-data-dir (nil = default profile).
     public static func list() -> [Instance] {
         var out: [Instance] = []
-        for pid in Runners.allPids() {
+        for pid in Runners.claudePids() {
             guard let (args, _) = Runners.procArgs(pid, wantEnv: false), let exe = args.first,
                   exe.hasSuffix(".app/Contents/MacOS/Claude"),
                   !args.contains(where: { $0.hasPrefix("--type=") })   // Electron helpers

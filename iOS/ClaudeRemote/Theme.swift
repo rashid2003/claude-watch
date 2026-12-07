@@ -149,7 +149,8 @@ struct LimitRow: View {
             Text(Fmt.forecast(f, pace: pace, now: now))
                 .foregroundStyle(soon ? Theme.clay : .secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(typeSize > .large ? 2 : 1)   // at big text sizes wrap rather than lose the reset time
+                // At big text sizes wrap rather than lose the reset time; a "no data" reason gets room to explain.
+                .lineLimit(f.percent == nil && f.error != nil ? 3 : typeSize > .large ? 2 : 1)
                 .minimumScaleFactor(0.85)
         }
         .animation(.snappy, value: f.percent)

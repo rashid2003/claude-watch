@@ -12,6 +12,9 @@ public struct ActivityPush: Sendable, Equatable {
     public var macName: String
     public var important: Bool
     public var now: Date
+    /// The device the push is for, put in a start's attributes so the phone's Lock Screen buttons answer through
+    /// the pairing with this Mac (`PushKey.device`).
+    public var device: String?
 
     public init(event: Event, state: LiveLimits, macName: String, important: Bool, now: Date) {
         self.event = event; self.state = state; self.macName = macName; self.important = important; self.now = now
@@ -42,7 +45,9 @@ public struct ActivityPush: Sendable, Equatable {
         switch event {
         case .start:
             aps["attributes-type"] = Self.attributesType
-            aps["attributes"] = ["macName": macName]
+            var attributes = ["macName": macName]
+            if let device { attributes[PushKey.device] = device }
+            aps["attributes"] = attributes
             aps["alert"] = ["title": "Claude limits", "body": "Tracking your accounts on the Lock Screen."]
         case .update:
             break
@@ -133,7 +138,9 @@ public final class LiveActivityDriver: @unchecked Sendable {
                       startTried[d.id].map({ now.timeIntervalSince($0) > Self.startRetry }) ?? true else { return out }
                 startTried[d.id] = now
                 sent[d.id] = nil
-                out.append((start, ActivityPush(event: .start, state: limits, macName: macName, important: true, now: now)))
+                var push = ActivityPush(event: .start, state: limits, macName: macName, important: true, now: now)
+                push.device = d.id
+                out.append((start, push))
                 return out
             }
             let last = sent[d.id]
@@ -152,9 +159,9 @@ public final class LiveActivityDriver: @unchecked Sendable {
         lock.withLock { sent[deviceId] = nil }
     }
 
-    /// A state change, a prompt appearing or going, an account joining or leaving, or a window crossing 90% or resetting.
+    /// A state change, a prompt appearing, going or changing, an account joining or leaving, or a window crossing 90% or resetting.
     static func isImportant(from a: LiveLimits, to b: LiveLimits) -> Bool {
-        guard a.prompts == b.prompts, a.accounts.map(\.id) == b.accounts.map(\.id) else { return true }
+        guard a.prompts == b.prompts, a.asks == b.asks, a.accounts.map(\.id) == b.accounts.map(\.id) else { return true }
         for (x, y) in zip(a.accounts, b.accounts) {
             if x.state != y.state || x.limitedUntil != y.limitedUntil { return true }
             for (p, q) in [(x.five, y.five), (x.week, y.week)] {

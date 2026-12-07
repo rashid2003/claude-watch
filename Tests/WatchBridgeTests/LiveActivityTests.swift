@@ -183,6 +183,14 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertTrue(d.plan(for: dev, limits(), macName: "Mac", now: t0 + 60).isEmpty, "start is retried only every 10 min")
     }
 
+    func testRemoteStartNamesTheDeviceInItsAttributes() throws {
+        let plan = LiveActivityDriver().plan(for: device(token: nil), limits(), macName: "Mac", now: t0)
+        let push = try XCTUnwrap(plan.first?.push)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: push.payload()) as? [String: Any])
+        let attrs = try XCTUnwrap((obj["aps"] as? [String: Any])?["attributes"] as? [String: String])
+        XCTAssertEqual(attrs, ["macName": "Mac", "deviceId": "dev-1"])
+    }
+
     func testDoesNotStartRemotelyWhileTheAppIsOpen() {
         var dev = device(token: nil)
         dev.lastSeenAt = t0 - 20
@@ -225,6 +233,33 @@ final class LiveActivityTests: XCTestCase {
                                                                 updated: 1_800_000_000), macName: "Rashid's MacBook Pro",
                                 important: true, now: t0)
         XCTAssertLessThan(push.payload().count, 4096)
+    }
+
+    func testPushWithAsksFitsTheLimit() {
+        let accounts = (0..<LiveLimits.maxAccounts).map {
+            LiveLimits.Account(id: "account-\($0)", name: "some-long-domain-name-\($0).example.com", org: "An Organisation Name",
+                               state: .limited, five: 100, week: 99, fiveResets: 1_800_000_000, weekResets: 1_800_000_000,
+                               limitedUntil: 1_800_000_000, working: 3)
+        }
+        // As long as `LiveAsk` clips them, in a two-byte script.
+        func wide(_ n: Int) -> String { String(repeating: "ب", count: n) }
+        let asks = (0..<LiveAsk.maxCount).map {
+            LiveAsk(id: "local_\(UUID().uuidString)/toolu_\($0)", chat: "local_\(UUID().uuidString)", title: wide(40), account: wide(24),
+                    summary: wide(80), kind: .choice, options: [wide(24), wide(24), wide(24), wide(24)], question: wide(400))
+        }
+        let state = LiveLimits(accounts: accounts, hidden: 3, prompts: 9, working: 9, updated: 1_800_000_000, asks: asks).fitted()
+        let push = ActivityPush(event: .start, state: state, macName: "Rashid's MacBook Pro", important: true, now: t0)
+        XCTAssertLessThan(push.payload().count, 4096)
+        XCTAssertFalse(state.asks?.isEmpty ?? true)
+    }
+
+    func testAnAskChangingIsImportant() {
+        var a = limits(five: 40), b = limits(five: 40)
+        a.prompts = 1; b.prompts = 1
+        a.asks = [LiveAsk(id: "p1", chat: "c", title: "t", account: "w", summary: "s", kind: .permission)]
+        b.asks = [LiveAsk(id: "p2", chat: "c", title: "t", account: "w", summary: "s", kind: .permission)]
+        XCTAssertTrue(LiveActivityDriver.isImportant(from: a, to: b), "one prompt answered, the next one waiting")
+        XCTAssertFalse(LiveActivityDriver.isImportant(from: a, to: a))
     }
 
     func testImportanceThresholds() {

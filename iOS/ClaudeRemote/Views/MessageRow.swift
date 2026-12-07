@@ -198,6 +198,101 @@ struct QueuedReplyRow: View {
     }
 }
 
+/// sending → sent → delivered, for this phone's own answers and replies: ◌ not written yet, ◷ waiting for the Mac
+/// (offline), ✓ on its way, ✓✓ the Mac has it, ! didn't go through.
+struct DeliveryGlyph: View {
+    let state: OutboxEntry.State
+
+    var body: some View {
+        Text(glyph)
+            .font(Theme.monoTiny)
+            .foregroundStyle(color)
+            .fixedSize()
+            .contentTransition(.opacity)
+            .animation(.snappy, value: state)
+            .accessibilityLabel(label)
+    }
+
+    private var glyph: String {
+        switch state {
+        case .local: "◌"
+        case .queuedOffline: "◷"
+        case .sent: "✓"
+        case .accepted, .done: "✓✓"
+        case .failed: "!"
+        }
+    }
+
+    private var color: Color {
+        switch state {
+        case .accepted, .done: Theme.green
+        case .failed: Theme.red
+        default: .secondary
+        }
+    }
+
+    private var label: String {
+        switch state {
+        case .local: "sending"
+        case .queuedOffline: "waiting for the Mac"
+        case .sent: "sent"
+        case .accepted, .done: "delivered"
+        case .failed: "not sent"
+        }
+    }
+}
+
+/// A reply this phone sent, drawn at once (before the Mac has it) until the transcript line replaces it. Waiting
+/// offline or failed, it offers retry (same command), edit and remove.
+struct LocalReplyRow: View {
+    let entry: OutboxEntry
+    let text: String
+    var retry: () -> Void = {}
+    var edit: () -> Void = {}
+    var remove: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold).fixedSize()
+                Text(MessageRow.markdown(text))
+                    .fontWeight(.medium)
+                    .foregroundStyle(entry.state == .failed ? Color.secondary : Color.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                DeliveryGlyph(state: entry.state).padding(.leading, 6)
+            }
+            .font(Theme.mono)
+            if entry.state == .failed || entry.state == .queuedOffline {
+                HStack(spacing: 12) {
+                    Text(entry.state == .failed ? "not sent · " + (entry.reason ?? "the Mac didn't take it")
+                                                : "waiting for the Mac · sends when it's back")
+                        .font(Theme.monoTiny)
+                        .foregroundStyle(entry.state == .failed ? Theme.red : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if entry.state == .failed {
+                        Button("retry", action: retry).accessibilityLabel("Retry sending")
+                    }
+                    Button("edit", action: edit).accessibilityLabel("Edit the message")
+                    Button(action: remove) { Text("✕").frame(minWidth: 24) }.accessibilityLabel("Remove the message")
+                }
+                .font(Theme.monoTiny)
+                .buttonStyle(LinkButtonStyle(color: Theme.clay, font: Theme.monoTiny))
+                .frame(minHeight: 28)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.highlight.opacity(entry.state == .local ? 0.6 : 1)))
+        .overlay {
+            if entry.state == .failed { RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.red.opacity(0.6), lineWidth: 1) }
+        }
+        .padding(.top, 6)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 #Preview {
     ScrollView {
         VStack(alignment: .leading, spacing: 8) {

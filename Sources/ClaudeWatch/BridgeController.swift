@@ -20,6 +20,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     let runner: HeadlessRunner
     private let lock = NSLock()
     private var latest: Snapshot?
+    /// Signalled with every new Monitor snapshot (`latest`), so a command can wait for the poll that shows its effect.
+    private let snapshotArrived = NSCondition()
+    private var snapshotCount = 0
     private var touched: [String: Date] = [:]          // chats the phone acted on -> when
     /// Replies sent from the phone while their chat was busy.
     let replies = ReplyQueue(url: Paths.replyQueue)
@@ -27,6 +30,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     private var draining = Set<String>()                // chats whose queued replies are being sent
     /// Unsent text per chat: posted by the phone, or read from the desktop composer while a phone watches the chat.
     let drafts = DraftBook(url: Paths.drafts)
+    /// "Continue at reset" requests; sent from `update` once due.
+    let schedule = ContinueSchedule(url: Paths.continueSchedule)
+    /// Called on the main queue with the scheduled continues when they change (Mac chat list).
+    var onSchedule: (([ScheduledContinue]) -> Void)?
     private let draftReader = DesktopDraftReader()
     private let draftQueue = DispatchQueue(label: "claude-watch.drafts", qos: .utility)
     private var draftTimer: DispatchSourceTimer?
@@ -36,10 +43,17 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// Transcripts read from their end, so opening a chat on the phone reads only its newest lines and reopening only what is new.
     private let transcripts: TranscriptCache
     private var lastActivity: [String: SessionStatus.Activity] = [:]
-    private var knownPrompts = Set<String>()
+    /// Which prompts were pushed already (one push per prompt) and which went away (their pushes get cleared).
+    private var promptPushes = PromptPushLedger()
     private var firstSnapshot = true
     private var sleepAssertion: IOPMAssertionID = 0
+    /// Between willSleep and didWake: the relay stays off (it said "away") until the Mac is back.
+    private var asleep = false
     private let work = DispatchQueue(label: "claude-watch.remote-actions")
+    /// CLI dirs and whether the `claude` CLI is found: looked up off the snapshot path, at most once a minute.
+    private var cliInfo: (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)?
+    private var cliInfoLoading = false
+    private let cliInfoQueue = DispatchQueue(label: "claude-watch.cli-info", qos: .utility)
     /// Set by WatchModel; the source of `systemHealth()` and of re-measuring after a clean.
     weak var systemWatch: SystemWatch?
     private var health: SystemHealth?
@@ -67,9 +81,21 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         let tool = Self.cliPath()
         runner = HeadlessRunner(promptTool: { sid in tool.map { [$0, "prompt-tool", "--socket", socket, "--session", sid] } })
         server.handler = self
+        let macId = MacIdentity.load(at: Paths.devices.deletingLastPathComponent().appendingPathComponent("mac-id"))
+        server.macId = macId
+        pusher.macId = macId
         // Read the setting per connection, so turning it off or on in Settings applies right away.
         server.peerCheck = { [owner, monitor] in !monitor.config.requireTailnetOwner || owner.allows($0) }
         server.onDevicesChanged = { [weak self] in self?.devicesChanged() }
+        // A transcript was written: the chats open on a phone get their new messages now, not at the next tick.
+        monitor.onFilesChanged = { [weak server] paths in
+            if paths.contains(where: { $0.hasSuffix(".jsonl") }) { server?.pokeFeeds() }
+        }
+        // Claude Code lifecycle hooks (`claude-watch hook-event`): a turn started or ended, poll now.
+        server.hookToken = HookToken.loadOrCreate()
+        server.onHook = { [weak monitor] body in
+            if let h = HookSignal(hookInput: body) { monitor?.hook(h) }
+        }
         server.pairing.onClose = { [weak self] in DispatchQueue.main.async { self?.onChange?() } }
         broker.describe = { [weak self] id in
             guard let s = self?.session(id) else { return nil }
@@ -105,7 +131,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         t.resume()
         draftTimer = t
         let all = drafts.all
-        DispatchQueue.main.async { [weak self] in self?.onDrafts?(all) }
+        let scheduled = schedule.all
+        DispatchQueue.main.async { [weak self] in self?.onDrafts?(all); self?.onSchedule?(scheduled) }
         observeSleep()
         // Development: pair the Simulator without the menu (CLAUDE_WATCH_DEV_PAIR_CODE=123456).
         if let code = ProcessInfo.processInfo.environment["CLAUDE_WATCH_DEV_PAIR_CODE"], code.count == 6 {
@@ -131,10 +158,21 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         // Delivered on the main thread; the system waits for observers, so the goodbye push gets out before sleep.
         powerObservers = [
             nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self] _ in
-                self?.macGoingOffline(LiveLimits.Offline.sleep)
+                guard let self else { return }
+                // Tell the relay first (phones then hear "asleep since …"), in parallel with the Live Activity pushes.
+                let away = DispatchGroup()
+                if let r = lock.withLock({ self.asleep = true; return self.relay }) {
+                    away.enter()
+                    r.goAway("sleep") { away.leave() }
+                }
+                macGoingOffline(LiveLimits.Offline.sleep)
+                _ = away.wait(timeout: .now() + 1)
             },
             nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
-                self?.macWoke()
+                guard let self else { return }
+                let r = lock.withLock { self.asleep = false; return self.relay }
+                r?.start()
+                macWoke()
             },
         ]
     }
@@ -152,11 +190,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         releaseStaleHookPrompts(s)
         let merged = merge(s)
         lock.withLock { latest = s }
+        snapshotArrived.lock(); snapshotCount += 1; snapshotArrived.broadcast(); snapshotArrived.unlock()
         server.publish(snapshot: merged)
         notifyTransitions(merged)
         driveLiveActivities(merged)
         drainReplies(merged)
-        evaluateKeepAwake()
+        fireScheduled(merged)
+        evaluateKeepAwake(merged)
         syncRelay()
     }
 
@@ -172,6 +212,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             r.stop()
             relay = nil
         }
+        // Back on after a sleep whose didWake went missing (start() does nothing when already running).
+        if want, let r = relay, !lock.withLock({ asleep }) { r.start() }
         guard want, relay == nil else { return }
         do {
             let r = try RelayConnector(url: cfg.relayURL, identity: RelayIdentity.loadOrCreate(at: Paths.relayIdentity),
@@ -209,11 +251,28 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         m.systemLevel = lock.withLock { health?.level }
         m.replies = replies.all
         m.drafts = drafts.all
+        m.scheduled = schedule.all
+        m.newChat = newChatSupport()
+        // One identity per prompt: once the phone answered a hook/headless prompt, the transcript's copy of the same
+        // tool call stays hidden until the transcript moves on (it used to come back with fresh buttons for up to a
+        // poll: "the question again").
+        let before = m.prompts
+        m.prompts = broker.removingAnswered(before)
         let extra = broker.prompts
+        // A chat whose only prompt was hidden that way reads "working" (Claude goes on), not "waiting".
+        if m.prompts.count != before.count {
+            let hidden = Set(before.map(\.chatId)).subtracting(m.prompts.map(\.chatId)).subtracting(extra.map(\.chatId))
+            for a in m.accounts.indices {
+                for i in m.accounts[a].sessions.indices
+                where hidden.contains(m.accounts[a].sessions[i].id) && m.accounts[a].sessions[i].activity == .waiting {
+                    m.accounts[a].sessions[i].activity = .working
+                }
+            }
+        }
         guard !extra.isEmpty else { return m }
         // A terminal prompt the phone can answer (through the hook) replaces its view-only copy.
         let answerable = Set(extra.map(\.chatId))
-        m.prompts.removeAll { $0.viewOnly == true && answerable.contains($0.chatId) }
+        m.prompts.removeAll { $0.source != .headless && answerable.contains($0.chatId) }
         m.prompts += extra
         let waiting = Set(extra.map(\.chatId))
         for a in m.accounts.indices {
@@ -222,6 +281,62 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             }
         }
         return m
+    }
+
+    // MARK: New chat
+
+    /// What the phone's new-chat sheet needs to know about this Mac. The CLI lookup runs in the background; until the
+    /// first one finishes there is none.
+    private func newChatSupport() -> NewChatSupport? {
+        let info = lock.withLock { () -> (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)? in
+            if (cliInfo.map { Date().timeIntervalSince($0.at) > 60 } ?? true) && !cliInfoLoading {
+                cliInfoLoading = true
+                cliInfoQueue.async { [weak self] in self?.loadCLIInfo() }
+            }
+            return cliInfo
+        }
+        guard let info else { return nil }
+        let cfg = monitor.config
+        return NewChatSupport(cliFound: info.cliFound, cliDirs: info.dirs,
+                              terminalApp: cfg.terminalApp ?? (info.iterm ? .iterm2 : .terminal),
+                              runCommandAllowed: cfg.remoteRunCommand)
+    }
+
+    @discardableResult
+    private func loadCLIInfo() -> (cliFound: Bool, dirs: [CLIDir]) {
+        let dirs = CLIConfigDir.discover().map {
+            CLIDir(id: $0.profileId, name: $0.profile.name, accountUuid: $0.account?.identity, email: $0.account?.email)
+        }
+        let found = CLIRetry.binary(for: CLIConfigDir.profile(id: Profile.terminalId) ?? Profile(id: Profile.terminalId, name: "Terminal",
+                                                                                                    dataDir: Paths.home.appendingPathComponent(".claude"))) != nil
+        let iterm = TerminalInjector.isRunning("iTerm2")
+        lock.withLock { cliInfo = (Date(), found, dirs, iterm); cliInfoLoading = false }
+        return (found, dirs)
+    }
+
+    /// The phone's pre-flight, run again here on what the Mac sees now: the first thing that blocks, if any.
+    private func preflight(profileId: String, profile p: Profile, cwd: String, prompt: String, target: NewChatTarget,
+                           openWindow: Bool) -> NewChatPreflight.Issue? {
+        let info = lock.withLock({ cliInfo }).map { ($0.cliFound, $0.dirs) } ?? loadCLIInfo()
+        var snap = lock.withLock { latest }
+        snap?.newChat = NewChatSupport(cliFound: info.0, cliDirs: info.1)
+        let choice = NewChatChoice.list(target, snapshot: snap).first { $0.id == profileId }
+            ?? NewChatChoice(id: profileId, name: p.name, account: snap?.account(forProfile: profileId) ?? snap?.accounts.first { $0.id == profileId },
+                             cliDir: info.1.first { $0.id == profileId })
+        let check = checkFolder(cwd)
+        let folder: NewChatPreflight.Folder = check.map { !$0.exists ? .missing : $0.trusted ? .trusted : .untrusted } ?? .unknown
+        return NewChatPreflight.check(.init(target: target, openWindow: openWindow, connected: true, choice: choice,
+                                            support: snap?.newChat, folder: cwd, folderStatus: folder, prompt: prompt)).blocking.first
+    }
+
+    /// "Start in Terminal": a new terminal window in the folder running `claude` under the account's CLI login.
+    private func newChatWindow(profile p: Profile, cwd: String, prompt: String) -> (JobStatus, String?) {
+        guard let run = terminalProfile(for: p) else { return (.failed, "\(p.name) has no terminal (CLI) login on the Mac") }
+        guard let bin = CLIRetry.binary(for: run) else { return (.failed, "claude CLI not found") }
+        // The default dir runs with no CLAUDE_CONFIG_DIR, like HeadlessRunner does.
+        let dir = run.id == Profile.terminalId ? nil : CLIConfigDir(dir: run.dataDir, isDefault: false).env
+        let app = TerminalLaunch.app(for: monitor.config.terminalApp)
+        return result(TerminalLaunch.open(TerminalLaunch.newChat(binary: bin, cwd: cwd, configDir: dir, prompt: prompt), in: app))
     }
 
     // MARK: Drafts
@@ -250,7 +365,6 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         if let s = lock.withLock({ latest }) { server.publish(snapshot: merge(s)) }
         let all = drafts.all
         DispatchQueue.main.async { [weak self] in self?.onDrafts?(all) }
-        observeSleep()
     }
 
     private func session(_ id: String) -> SessionStatus? {
@@ -290,6 +404,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     func systemHealth() -> SystemHealth? {
+        systemWatch?.wantCleanable()
         guard var h = systemWatch?.latest ?? lock.withLock({ health }) else { return nil }
         h.auto = monitor.config.system.auto.summary
         return h
@@ -321,7 +436,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         if Self.cliPath() == nil { w.append("claude-watch CLI not found, so background replies can't ask you about tools.") }
         return BridgeStatus(macName: server.macName, version: Self.version, warnings: w, pushConfigured: pusher.isConfigured,
-                            deviceId: device.id, notify: device.notify, relay: relay?.info)
+                            deviceId: device.id, notify: device.notify, relay: relay?.info, macId: server.macId)
     }
 
     private func transcript(_ chatId: String) -> URL? {
@@ -388,9 +503,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .reply(let id, _):
             guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
             if s.info.openInTerminal == true, s.activity == .waiting { return (409, TerminalInjector.waitingMessage) }
-        case .answer(_, let pid, _):
+        case .answer(_, let pid, _, _):
             guard let p = snapshot()?.prompts.first(where: { $0.id == pid }) else { return (409, "That prompt is no longer pending") }
-            if p.viewOnly == true { return (409, Self.answerInTerminal) }
+            if !p.isAnswerable { return (409, p.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal) }
         case .sendNow(let rid):
             guard replies.all.contains(where: { $0.id == rid }) else { return (404, "That message was already sent") }
         case .stop(let id):
@@ -398,12 +513,26 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.info.isTerminalChat, !runner.isRunning(sessionId: id) { return (409, "Stop this chat in the terminal on the Mac") }
         case .move(let id, _):
             if session(id)?.info.isTerminalChat == true { return (409, "Terminal chats can't be moved to another window") }
-        case .newChat(let p, let cwd, let prompt, let trust, let target):
+        case .newChat(let p, let cwd, let prompt, let trust, let target, let window):
             guard let prof = profile(p) else { return (404, "Unknown account") }
             if target == .desktop, prof.isTerminal { return (400, "Start terminal chats in a terminal on the Mac") }
             guard FileManager.default.fileExists(atPath: cwd) else { return (400, "No such folder on the Mac: \(cwd)") }
-            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (400, "Write a prompt first") }
-            if !trust && !WorkspaceTrust.isTrusted(cwd) { return (409, DesktopActions.untrustedMessage) }
+            if let issue = preflight(profileId: p, profile: prof, cwd: cwd, prompt: prompt, target: target, openWindow: window) {
+                switch issue.code {
+                case .noFolder, .folderMissing, .noPrompt, .promptTooLong, .noAccount: return (400, issue.message)
+                default: return (409, issue.message)
+                }
+            }
+            // In a window, claude asks about the folder itself.
+            if !trust && !window && !WorkspaceTrust.isTrusted(cwd) { return (409, DesktopActions.untrustedMessage) }
+        case .runCommand(let cwd, _):
+            guard monitor.config.remoteRunCommand else {
+                return (403, "Running commands from the iPhone is off. Turn it on in Session Watch → Settings on the Mac")
+            }
+            var dir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: cwd, isDirectory: &dir), dir.boolValue else {
+                return (400, "No such folder on the Mac: \(cwd)")
+            }
         case .retry(let item), .cancelRetry(let item):
             guard lock.withLock({ latest })?.queue.contains(where: { $0.id == item }) == true else { return (404, "Not in the retry queue") }
         case .quitApp(let id):
@@ -415,6 +544,19 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if !g.ok { return (403, g.message) }
         case .cleanDisk(let t):
             if let bad = t.first(where: { !DiskCleaner.ids.contains($0) }) { return (400, "Unknown disk target \(bad)") }
+        case .continueElsewhere(let id, let to, _):
+            guard let s = session(id), let snap = lock.withLock({ latest }) else { return (404, "That chat isn't listed on the Mac any more") }
+            if s.activity == .working || runner.isRunning(sessionId: id) { return (409, HeadlessRunner.busyMessage) }
+            let targets = LimitPolicy.continueTargets(for: s, in: snap)
+            if targets.isEmpty { return (409, "No other account with a terminal login is under its limit") }
+            if let to, !targets.contains(where: { $0.profileId == to }) { return (409, "That account can't take the chat now") }
+        case .scheduleContinue(let id, let at):
+            guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
+            if at == nil, LimitPolicy.resetAt(s, account: lock.withLock({ latest })?.account(forProfile: s.info.profileId)) == nil {
+                return (409, "The Mac doesn't know when this limit resets")
+            }
+        case .openOnMac(let id):
+            guard session(id) != nil else { return (404, "That chat isn't listed on the Mac any more") }
         default: break
         }
         return nil
@@ -422,7 +564,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     func perform(_ command: BridgeCommand, device: Device, done: @escaping (JobStatus, String?) -> Void) {
         switch command {
-        case .reply(let id, _), .answer(let id, _, _), .stop(let id): lock.withLock { touched[id] = Date() }
+        case .reply(let id, _), .answer(let id, _, _, _), .stop(let id): lock.withLock { touched[id] = Date() }
         default: break
         }
         if case .reply(let id, _) = command, drafts.clear(chatId: id) { draftsChanged() }   // the draft was sent
@@ -448,6 +590,31 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     static let answerInTerminal = "Answer this in the terminal on the Mac"
+    static let answerConfirmTimeout: TimeInterval = 10
+
+    /// Waits until a Monitor snapshot taken after now no longer has the prompt (true), or `timeout` passes.
+    /// Event-driven: wakes on each new snapshot instead of sleeping in fixed steps.
+    private func confirmGone(promptId: String, timeout: TimeInterval) -> Bool {
+        let pressedAt = Date()
+        let deadline = pressedAt.addingTimeInterval(timeout)
+        var nudge = pressedAt.addingTimeInterval(1)
+        monitor.refreshNow()
+        snapshotArrived.lock()
+        defer { snapshotArrived.unlock() }
+        while true {
+            if let s = lock.withLock({ latest }), s.at > pressedAt, !s.prompts.contains(where: { $0.id == promptId }) {
+                return true
+            }
+            let now = Date()
+            if now >= deadline { return false }
+            if now >= nudge {
+                monitor.refreshNow()
+                nudge = now.addingTimeInterval(1)
+            }
+            let seen = snapshotCount
+            while snapshotCount == seen, snapshotArrived.wait(until: min(deadline, nudge)) {}
+        }
+    }
 
     /// Sends a reply now: in the background with the account's CLI token, else typed into the desktop window.
     /// Terminal chats always go in the background, as whoever the `claude` CLI is signed into.
@@ -521,24 +688,42 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             republish()
             return (.done, nil)
 
-        case .answer(let chatId, let promptId, let decision):
+        case .answer(let chatId, let promptId, let decision, let answers):
             guard let prompt = snapshot()?.prompts.first(where: { $0.id == promptId }) else { return (.failed, "Prompt no longer pending") }
             if prompt.source == .headless {
-                return broker.answer(id: promptId, allow: decision != .deny) ? (.done, nil) : (.failed, "Prompt no longer pending")
+                switch broker.answer(id: promptId, decision: decision, answers: answers) {
+                case .success: return (.done, nil)
+                case .failure(let e): return (.failed, e.message)
+                }
             }
-            guard prompt.kind == .permission else { return (.failed, "Answer this question on the Mac") }
+            guard prompt.isAnswerable else {
+                return (.failed, prompt.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal)
+            }
             guard let s = session(chatId), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
-            if prompt.viewOnly == true || s.info.isTerminalChat { return (.failed, Self.answerInTerminal) }
-            let r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
-            guard case .success = r else { return result(r) }
-            // Pressed: confirm the prompt went away.
-            for _ in 0..<10 {
-                usleep(1_000_000)
-                monitor.refreshNow()
-                usleep(300_000)
-                if snapshot()?.prompts.contains(where: { $0.id == promptId }) != true { return (.done, nil) }
+            if prompt.kind == .question, !prompt.isPlan, decision != .deny, answers?.isEmpty != false {
+                return (.failed, "Pick an answer first")
             }
-            return (.failed, "Pressed the button, but the prompt is still showing on the Mac")
+            let r: Result<String, RetryError>
+            if s.info.isTerminalChat {
+                // A live terminal: press the key you would press there.
+                guard s.info.openInTerminal == true,
+                      let key = TerminalInjector.key(for: decision, prompt: prompt, answers: answers) else {
+                    return (.failed, decision == .allowAlways
+                            ? "“Always” works in a terminal once the prompt hook is on (Session Watch → Settings)"
+                            : Self.answerInTerminal)
+                }
+                r = TerminalInjector().press(key, session: s.info, dataDir: p.dataDir)
+            } else if prompt.kind == .question, !prompt.isPlan, decision != .deny, let answers, let qs = prompt.questions {
+                r = DesktopActions.answerQuestions(answers, questions: qs, session: s.info, profile: p)
+            } else {
+                r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
+            }
+            guard case .success = r else { return result(r) }
+            // Pressed: done as soon as a poll after the press no longer finds the prompt. The tool_result Claude
+            // writes triggers that poll through file events (typically 100–400 ms); a refresh every second backs it up.
+            if confirmGone(promptId: promptId, timeout: Self.answerConfirmTimeout) { return (.done, nil) }
+            return (.failed, s.info.isTerminalChat ? "Pressed the key, but the prompt is still showing in the terminal"
+                                                   : "Pressed the button, but the prompt is still showing on the Mac")
 
         case .stop(let id):
             if runner.stop(sessionId: id) { return (.done, "Stopped the background run") }
@@ -546,8 +731,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.info.isTerminalChat { return (.failed, "Stop this chat in the terminal on the Mac") }
             return result(DesktopActions.stop(session: s.info, profile: p))
 
-        case .newChat(let pid, let cwd, let prompt, let trust, let target):
+        case .newChat(let pid, let cwd, let prompt, let trust, let target, let window):
             guard let p = profile(pid), target == .terminal || !p.isTerminal else { return (.failed, "Unknown account") }
+            if target == .terminal, window {
+                let r = newChatWindow(profile: p, cwd: cwd, prompt: prompt)
+                monitor.refreshNow()
+                return r
+            }
             if target == .terminal {
                 // The account's own terminal login when it has one, else its desktop token.
                 let run = terminalProfile(for: p) ?? p
@@ -610,6 +800,137 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .setAutoAct(let on):
             monitor.updateConfig({ $0.system.auto.enabled = on }, done: nil)
             return (.done, on ? "Auto-act on" : "Auto-act off")
+        case .setAccountHidden(let key, let hidden):
+            monitor.updateConfig({ $0.setAccount(key, hidden: hidden) }, done: nil)
+            return (.done, hidden ? "Account hidden" : "Account shown again")
+
+        case .continueElsewhere(let id, let to, let text):
+            return continueElsewhere(id, to: to, text: text)
+
+        case .scheduleContinue(let id, let at):
+            guard let s = session(id) else { return (.failed, "Chat not found") }
+            let account = lock.withLock { latest }?.account(forProfile: s.info.profileId)
+            guard let reset = at ?? LimitPolicy.resetAt(s, account: account) else { return (.failed, "The Mac doesn't know when this limit resets") }
+            let fire = at ?? reset.addingTimeInterval(LimitPolicy.resetGrace)
+            schedule.set(ScheduledContinue(chatId: id, profileId: s.info.profileId, title: s.info.title, fireAt: max(fire, Date())))
+            scheduleChanged()
+            return (.done, "Continues at " + Fmt.time(fire))
+
+        case .cancelScheduledContinue(let id):
+            guard schedule.cancel(chatId: id) else { return (.failed, "Nothing was scheduled for this chat") }
+            scheduleChanged()
+            return (.done, nil)
+
+        case .openOnMac(let id):
+            return openOnMac(id)
+
+        case .runCommand(let cwd, let command):
+            // Checked again here: the setting may have been turned off since the check.
+            guard monitor.config.remoteRunCommand else { return (.failed, "Running commands from the iPhone is off on the Mac") }
+            return result(TerminalLaunch.open(TerminalLaunch.inFolder(cwd, command), in: TerminalLaunch.app(for: monitor.config.terminalApp)))
+        }
+    }
+
+    // MARK: Limit actions
+
+    /// Copies a limited chat into another account's terminal config dir under a new id and continues it there in
+    /// the background. The original stays as it was; its retry item and scheduled continue are dropped so the two
+    /// copies don't both go on.
+    private func continueElsewhere(_ id: String, to: String?, text: String) -> (JobStatus, String?) {
+        guard let snap = lock.withLock({ latest }), let s = session(id) else { return (.failed, "Chat not found") }
+        if s.activity == .working || runner.isRunning(sessionId: id) { return (.failed, HeadlessRunner.busyMessage) }
+        let targets = LimitPolicy.continueTargets(for: s, in: snap)
+        guard let target = to.map({ t in targets.first { $0.profileId == t } }) ?? targets.first else {
+            return (.failed, "No other account with a terminal login is under its limit")
+        }
+        guard let p = profile(target.profileId), p.isTerminal else { return (.failed, "That account's terminal login wasn't found") }
+        guard let cli = s.info.cliSessionId, let src = monitor.sync({ $0.transcriptURL(cliSessionId: cli) }) else {
+            return (.failed, "The chat's transcript wasn't found on the Mac")
+        }
+        let copy: TranscriptCopier.Copy
+        switch TranscriptCopier.copy(source: src, oldSessionId: cli, toConfigDir: p.dataDir) {
+        case .success(let c): copy = c
+        case .failure(let e): return (.failed, e.message)
+        }
+        var info = SessionInfo(id: copy.newSessionId, cliSessionId: copy.newSessionId, priorCliSessionIds: [], profileId: p.id,
+                               accountUuid: "", title: s.info.title, cwd: s.info.cwd, model: s.info.model,
+                               permissionMode: s.info.permissionMode, lastActivityAt: Date(), isArchived: false,
+                               desktopError: nil, desktopErrorAt: nil, hasPendingPermission: false)
+        info.isTerminal = true
+        switch runner.reply(text, session: info, profile: p, activity: .idle) {
+        case .success:
+            lock.withLock { touched[copy.newSessionId] = Date() }
+            if schedule.cancel(chatId: id) { scheduleChanged() }
+            for it in snap.queue where it.sessionId == id && it.isActive { monitor.perform { $0.engine.request(.dismiss(it.id)) } }
+            monitor.refreshNow()
+            return (.done, "Continuing as \(target.accountName) (\(p.name))")
+        case .failure(let e):
+            try? FileManager.default.removeItem(at: copy.target)
+            return (.failed, e.message)
+        }
+    }
+
+    /// Fronts the chat where it runs: its live terminal tab, a new Terminal window resuming it, or its Claude window.
+    private func openOnMac(_ id: String) -> (JobStatus, String?) {
+        guard let s = session(id), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
+        guard s.info.isTerminalChat else {
+            DesktopLink.reveal(sessionId: s.id, profile: p)
+            return (.done, "Opened in the \(p.name) window")
+        }
+        let ids = Set([s.id] + (s.info.cliSessionId.map { [$0] } ?? []))
+        if s.info.openInTerminal == true, BuddyOpen.focusTerminal(sessionIds: ids, dataDir: p.dataDir) {
+            return (.done, "Brought its terminal to the front")
+        }
+        if runner.isRunning(sessionId: id) { return (.failed, "It's running in the background now; open it when it finishes") }
+        guard let cli = s.info.cliSessionId else { return (.failed, "This chat has no CLI session to resume") }
+        guard let bin = CLIRetry.binary(for: p) else { return (.failed, "claude CLI not found") }
+        // The default dir runs with no CLAUDE_CONFIG_DIR, like HeadlessRunner does.
+        let dir = p.id == Profile.terminalId ? nil : CLIConfigDir(dir: p.dataDir, isDefault: false).env
+        return result(TerminalLaunch.open(TerminalLaunch.command(binary: bin, cliSessionId: cli, cwd: s.info.cwd, configDir: dir)))
+    }
+
+    /// Sends due scheduled continues, holds back those whose account is still limited, drops those that moved on.
+    private func fireScheduled(_ snap: Snapshot) {
+        let due = schedule.takeDue(now: Date())
+        guard !due.isEmpty else { return }
+        for c in due {
+            let s = snap.sessions.first { $0.id == c.chatId }
+            let account = s.flatMap { snap.account(forProfile: $0.info.profileId) }
+            switch ContinueSchedule.decide(c, session: s, account: account, now: Date()) {
+            case .drop: continue
+            case .postpone(let at): schedule.postpone(c, to: at, note: "Waiting for the limit to reset")
+            case .send:
+                guard let s else { continue }
+                lock.withLock { touched[c.chatId] = Date() }
+                work.async { [self] in
+                    let (status, reason) = isBusy(s) ? (.done, nil) : send(c.text, to: s)
+                    if status != .done {
+                        let title = accountName(snap, s.info.profileId) + " · " + s.info.title
+                        push(PushNote(category: PushCategory.chat, title: title,
+                                      body: "Couldn't continue at reset: " + (reason ?? "unknown error"), threadId: s.id,
+                                      collapseId: "chat-" + s.id, userInfo: ["chatId": s.id, "profileId": s.info.profileId]), .failed)
+                    }
+                    monitor.refreshNow()
+                }
+            }
+        }
+        scheduleChanged()
+    }
+
+    private func scheduleChanged() {
+        republish()
+        let all = schedule.all
+        DispatchQueue.main.async { [weak self] in self?.onSchedule?(all) }
+    }
+
+    /// Runs a command from the Mac's own UI: same checks and work as the phone's, logged as "mac".
+    func runFromMac(_ command: BridgeCommand, done: @escaping (JobStatus, String?) -> Void) {
+        if let (_, message) = check(command) { done(.failed, message); return }
+        work.async { [self] in
+            let (status, reason) = run(command)
+            server.audit.append(device: "mac", command: command.name, target: command.target, result: status.rawValue, reason: reason)
+            done(status, reason)
+            monitor.refreshNow()
         }
     }
 
@@ -683,11 +1004,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     private func notifyTransitions(_ s: Snapshot) {
         var newPrompts: [PendingPrompt] = []
+        var gonePrompts: [String] = []
         var changes: [(SessionStatus, SessionStatus.Activity?)] = []
         lock.withLock {
-            let ids = Set(s.prompts.map(\.id))
-            newPrompts = s.prompts.filter { !knownPrompts.contains($0.id) }
-            knownPrompts = ids
+            (newPrompts, gonePrompts) = promptPushes.update(s.prompts)
             for sess in s.accounts.flatMap(\.sessions) {
                 let before = lastActivity[sess.id]
                 lastActivity[sess.id] = sess.activity
@@ -697,8 +1017,16 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         if lock.withLock({ let f = firstSnapshot; firstSnapshot = false; return f }) { return }
 
-        for p in newPrompts {
-            push(.prompt(p, account: accountName(s, p.profileId)), .prompt)
+        if !newPrompts.isEmpty, pusher.isConfigured {
+            // Each push carries the prompt and the live seq that added it (wire protocol 5).
+            let notes = newPrompts.map { ($0, accountName(s, $0.profileId)) }
+            server.liveMark { [weak self] epoch, seq in
+                for (p, account) in notes { self?.push(.prompt(p, account: account, live: (epoch, seq)), .prompt) }
+            }
+        }
+        // Answered here, on the Mac or on another phone: take its notification off the Lock Screen.
+        if !gonePrompts.isEmpty, pusher.isConfigured {
+            for d in server.devices.all where d.wants(.prompt) { pusher.sendClear(promptIds: gonePrompts, to: d) }
         }
         let recent = lock.withLock { touched }
         for (sess, before) in changes where recent[sess.id] != nil {
@@ -748,13 +1076,16 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         if let name = TailscaleAddresses.magicDNSName() { hosts.append(name) }
         hosts += TailscaleAddresses.current()
         hosts.append("127.0.0.1")
-        return PairingPayload(macName: server.macName, hosts: hosts, port: Int(server.port), code: code, relay: relay?.info)
+        return PairingPayload(macName: server.macName, hosts: hosts, port: Int(server.port), code: code, relay: relay?.info,
+                              macId: server.macId)
     }
 
-    private func evaluateKeepAwake() {
+    /// On every snapshot (and when devices change); the assertion itself only changes when the answer does.
+    private func evaluateKeepAwake(_ snap: Snapshot? = nil) {
         let cfg = monitor.config
         let onAC = (IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?) == kIOPMACPowerKey
-        setKeepAwake(cfg.keepAwakeWhenPaired && !server.devices.all.isEmpty && (onAC || !cfg.keepAwakeOnlyOnAC))
+        let reason = KeepAwake.reason(cfg, paired: !server.devices.all.isEmpty, onAC: onAC, snapshot: snap ?? snapshot())
+        setKeepAwake(reason != nil)
     }
 
     private func setKeepAwake(_ on: Bool) {
@@ -762,7 +1093,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if on, sleepAssertion == 0 {
                 IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                                             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                            "ClaudeWatch: keep the Mac reachable from the paired iPhone" as CFString, &sleepAssertion)
+                                            "Session Watch: keep this Mac reachable from the paired iPhone while Claude works" as CFString, &sleepAssertion)
             } else if !on, sleepAssertion != 0 {
                 IOPMAssertionRelease(sleepAssertion)
                 sleepAssertion = 0
