@@ -14,9 +14,12 @@ privacy.html    what is read, stored and sent (accurate to Mac 0.9.0 / iPhone 1.
 terms.html      Mac licence, iPhone under Apple's standard EULA, subscriptions via Apple, acceptable use, trademarks
 changelog.html  released Mac versions
 404.html        root-relative paths (/assets/...), since the host serves it at any URL
-articles/       guides (added separately)
+articles/       index.html (the list of guides) + one page per guide, e.g. claude-code-mac-mini.html
+sitemap.xml     every indexable page (not 404), absolute https://swatch.lajward.dev/ URLs, lastmod
+robots.txt      allows everything, and names the search and AI crawlers explicitly; points at the sitemap
+llms.txt        llmstxt.org summary for AI assistants: what it is, facts, links to every page and guide
 assets/         site.css · landing.js · buddy.js (+ buddy/ sprite sheets) · companion.js · companion-core.js · ui.js
-                · icon-64.png / icon-180.png / icon-512.png (the real app icon) · shots/ · og.png · og.svg
+                · icon-64.png / icon-180.png / icon-512.png (the real app icon) · shots/ · og.png (share image)
 ```
 
 ## Deploy (Cloudflare Pages)
@@ -35,7 +38,8 @@ The site's domain is `https://swatch.lajward.dev/` (canonical links and `og:url`
 | `download.html` (`#iphone`) | `TODO(go-live)`: App Store URL and Apple's official badge, once the app is live. No badge before that. |
 | `terms.html` (`#law`) | Governing law and venue: to be confirmed. |
 | Pro | The site says Pro is an in-app subscription in the iPhone app, priced in the App Store. Make sure that is true at launch; never put a price on the site. |
-| Version numbers | `0.9.0` is in `download.html` and `changelog.html`; there is no templating. |
+| Version numbers | `0.9.0` is in `download.html` and `changelog.html` (and `softwareVersion` in the `SoftwareApplication` JSON-LD on `index.html` and `download.html`); there is no templating. |
+| `sitemap.xml` | `lastmod` is 2026-12-07 everywhere; bump it for pages that change. |
 
 ## Copy rules
 
@@ -49,16 +53,60 @@ nothing else), the compliance rules and the voice. In short:
 - `scripts/site-check.sh` enforces the banned phrases, the notice, canonical links and that no pricing or billing
   is left.
 
-## Regenerating the OG image
+## SEO and AEO
 
-`assets/og.svg` is the source; `assets/og.png` (1200×630) is what the meta tags point at. To
-re-render after editing the SVG, screenshot it at exactly 1200×630 — e.g. put the SVG in an
-`<img>` of that size in a scratch HTML file and run headless Chrome:
+Every page carries a unique `<title>` (60 characters at most) and meta description (155 at most), a canonical
+link (extensionless, e.g. `https://swatch.lajward.dev/docs`), `og:title/description/url/image`, `twitter:card`,
+the icon-64 favicon and the icon-180 apple-touch-icon. `404.html` is `noindex` and has no canonical.
+
+JSON-LD (in `<head>`):
+- `index.html`: `Organization` (Lajward), `WebSite`, `SoftwareApplication`, `FAQPage`
+- `download.html`: `SoftwareApplication` (`operatingSystem` "macOS 14, iOS 18", `DeveloperApplication`, no offers
+  or prices until they are live)
+- `support.html`: `FAQPage`
+- each guide: `Article` + `BreadcrumbList`; `articles/index.html`: `BreadcrumbList`
+
+The `FAQPage` blocks must match the visible FAQ word for word. **When you edit a FAQ, update its JSON-LD**:
+`faqPage()` in `scripts/site-seo.mjs` builds the object from the page's `<details>` (`node -e` it, or copy the
+text by hand). `scripts/site-seo.mjs` (run by `site-check.sh`) checks all of the above, that every block parses,
+that `sitemap.xml` lists exactly the indexable pages, that `robots.txt` and `llms.txt` say what they must, and
+that every local link in the guides resolves.
+
+New page? Add it to `sitemap.xml` and `llms.txt`.
+
+## Guides (`articles/`)
+
+Each guide answers one question people search for. The rules:
+- 700–1200 words, plain voice (see Copy rules). The first paragraph (`<p class="answer">`) answers the title's
+  question in two or three sentences; the rest explains.
+- Steps as an `<ol>`, real screenshots only (`<picture>` with the WebP source, width, height and alt), a short
+  FAQ at the end (`<h2 id="faq">` then `<h3>` question + `<p>` answer, the answer's first sentence direct),
+  "Last updated" with a `<time>`.
+- Links to the relevant docs and download sections. Facts about Anthropic's plans come only from Anthropic's
+  own pages, linked, and are described, never advice on getting around a limit.
+
+To add one:
+1. Copy an existing guide in `articles/` to `articles/<short-slug>.html`.
+2. Change the `<title>`, description, canonical, `og:*`, the `Article` JSON-LD (`headline`, `description`,
+   `dateModified`, `mainEntityOfPage`) and the last `BreadcrumbList` item. Keep URLs extensionless.
+3. Write the body, then update the crumb, the "Last updated" date and the "More guides" line at the end of the
+   other guides.
+4. Add a card to `articles/index.html`, the URL to `sitemap.xml` and a line to `llms.txt`.
+5. Run `scripts/site-check.sh`.
+
+## The share image
+
+`assets/og.png` (1200×630, under 200 KB) is what every `og:image` points at: the real app icon, the hero
+headline and a crop of the real `ios-prompt` screenshot. Its source is `scripts/og.html`. To re-render:
 
 ```sh
-chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
-  --window-size=1200,630 --screenshot=og.png wrapper.html
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+  --force-device-scale-factor=1 --allow-file-access-from-files --window-size=1200,630 \
+  --screenshot="$PWD/og-raw.png" "file://$PWD/scripts/og.html"
 ```
+
+then reduce it to 256 colours (Pillow's `quantize`, or pngquant) to keep it small, and save it as
+`website/assets/og.png`.
 
 ## Design
 
