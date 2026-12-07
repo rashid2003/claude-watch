@@ -10,29 +10,42 @@ fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 ok() { echo "ok:   $*"; }
 
-# 1. Nothing is loaded from another host (links, og:image and billing's API fetch are fine).
+# 1. Nothing is loaded from another host (links and og:image are fine).
 if grep -nE '<(script|img|iframe|source)[^>]+src="https?://|<link[^>]+href="https?://[^"]*"[^>]*rel="(stylesheet|preconnect)"|<link[^>]+rel="(stylesheet|preconnect)"[^>]+href="https?://' website/*.html; then
   bad "external load in html"; else ok "no external loads in html"; fi
 if grep -nE '@import|url\(["'"'"']?https?:' website/assets/*.css; then bad "external load in css"; else ok "no external loads in css"; fi
 
-# 2. Future agents only on the landing page, and only next to "coming soon" or "roadmap".
-files=$(grep -lE 'Codex|Gemini|Cursor' website/*.html | grep -v '^website/index.html$' || true)
-[ -z "$files" ] && ok "future agents only on index" || bad "future agents named in: $files"
-if grep -nE 'Codex|Gemini|Cursor' website/index.html | grep -viE 'coming soon|roadmap|affiliated'; then
-  bad "future agent named without 'coming soon' or 'roadmap'"; else ok "future agents always marked"; fi
+# 2. Future agents are only ever named as planned, or in the trademark notice. Cursor is gone.
+if grep -nE 'Codex|Gemini' website/*.html | grep -viE 'planned|trademark'; then
+  bad "Codex or Gemini named without 'planned' (or outside the trademark notice)"; else ok "future agents always marked planned"; fi
+if grep -n 'Cursor' website/*.html; then bad "Cursor is named"; else ok "no Cursor"; fi
 
 # 3. Only the known addresses appear.
 extra=$(grep -ohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' website/*.html | sort -u | grep -vE '^(hello@lajward\.dev|you@example\.com)$' || true)
 [ -z "$extra" ] && ok "only known email addresses" || bad "unexpected addresses: $extra"
 
-# 4. billing.js hooks still exist.
-for id in code-apply code-input code-msg email-input; do grep -q "id=\"$id\"" website/pricing.html || bad "pricing.html lost #$id"; done
-for p in pro_monthly pro_yearly lifetime; do
-  grep -q "data-price=\"$p\"" website/index.html || bad "index.html lost data-price=$p"
-  grep -q "data-price=\"$p\"" website/pricing.html || bad "pricing.html lost data-price=$p"
-  grep -q "data-checkout=\"$p\"" website/pricing.html || bad "pricing.html lost data-checkout=$p"
+# 4. No pricing page, checkout or prices: Pro is an App Store subscription and the site shows no price.
+for f in pricing.html thanks.html assets/billing.js assets/terminal.js; do [ -e "website/$f" ] && bad "website/$f should be gone"; done
+if grep -nE 'pricing\.html|thanks\.html|billing\.js|terminal\.js|data-price=|data-checkout=|[Ss]tripe|billing\.sessionwatch|\$[0-9]' website/*.html website/assets/*.js; then
+  bad "pricing, billing or a price is still referenced"; else ok "no pricing, billing or prices"; fi
+
+# 4e. Compliance (docs/superpowers/specs/2026-12-07-launch-site.md): phrases the site must never use, in
+#     the text of any page, and the independence/trademark notice in every footer.
+for f in website/*.html; do
+  txt=$(sed -e 's/<[^>]*>/ /g' "$f")
+  hits=$(echo "$txt" | grep -noiE 'every account|cap resets?|back the moment|unlimited|remote desktop|rotate accounts|official|partner|beat (the |your )?limits?|avoid (the |your )?limits?|24/7|while you sleep|unattended|share with your team|sign in with (Claude|ChatGPT|Google)|supercharge|seamless|revolutionary|magic' || true)
+  [ -z "$hits" ] || bad "$f uses a banned phrase: $(echo $hits | head -c 200)"
+  grep -q 'not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google' "$f" || bad "$f lacks the independence notice"
+  grep -q 'does not raise or bypass any limit' "$f" || bad "$f lacks the 'does not raise or bypass any limit' line"
+  grep -q 'trademarks of Apple Inc' "$f" || bad "$f lacks the Apple credit line"
+  grep -q 'trademarks of Anthropic, PBC' "$f" || bad "$f lacks the Anthropic trademark line"
+  [ "$(grep -c '<h1' "$f")" -eq 1 ] || bad "$f does not have exactly one h1"
+  if [ "$(basename "$f")" != 404.html ]; then
+    grep -qE '<link rel="canonical" href="https://swatch\.lajward\.dev/[a-z0-9/-]*">' "$f" || bad "$f lacks a canonical link"
+  fi
+  grep -q 'sessionwatch\.lajward\.co' "$f" && bad "$f still uses the old domain"
 done
-ok "billing hooks checked"
+ok "compliance phrases, notices, h1 and canonical checked"
 
 # 4b. The landing's Buddy and notification hooks (companion.js, companion-core.js) still exist.
 for t in $(grep -oE 'target: "#[a-z-]+"' website/assets/companion-core.js | sed 's/.*#//; s/"//' | sort -u); do
@@ -46,13 +59,12 @@ for ch in blobby pixel bolt; do grep -q "class=\"pick-c\" data-char=\"$ch\"" web
 for p in pet walks bubble; do grep -q "data-pref=\"$p\"" website/index.html || bad "index.html lost the $p switch"; done
 ok "buddy hooks checked"
 
-# 4d. The hero is the real window plus the reset card for its limited account; no avatar arc.
+# 4d. The hero is the real Chats window plus the prompt its needs-you chat is waiting on; no avatar arc.
 grep -qE 'class="(crew|crew-i)[ "]' website/index.html && bad "index.html still has the hero's avatar arc (.crew)"
-grep -q 'id="reset-card"' website/index.html || bad "index.html lost the hero's reset card (#reset-card)"
-for n in "Refactor the billing worker" "Migrate the D1 schema" "Fix flaky invoice tests"; do
-  grep -q "<b>$n</b>" website/index.html || bad "reset card lost the chat '$n' (it must match mac-overview-dark)"
-done
-grep -q 'assets/shots/mac-overview-dark.png' website/index.html || bad "hero lost the mac-overview-dark screenshot"
+grep -q 'id="prompt-card"' website/index.html || bad "index.html lost the hero's prompt card (#prompt-card)"
+grep -q '<b>Tune the relay timeouts</b>' website/index.html || bad "prompt card lost its chat (it must match mac-chats and ios-prompt)"
+grep -q '<code class="pc-cmd">npx wrangler deploy --env staging</code>' website/index.html || bad "prompt card lost its command"
+grep -q 'assets/shots/mac-chats.png' website/index.html || bad "hero lost the mac-chats screenshot"
 ok "hero checked"
 
 # 4c. App visuals are the real screenshots: every one used exists as PNG + WebP, sits in a <picture>
@@ -98,12 +110,16 @@ flags=(--headless=new --disable-gpu --hide-scrollbars --force-prefers-reduced-mo
        --allow-file-access-from-files --user-data-dir="$OUT/chrome")
 pages=()
 for f in website/*.html; do pages+=("$(basename "$f" .html)"); done
+# Where each page is loaded from. 404.html uses root paths (/assets/...) because the host serves it at
+# any URL; a copy with those pointed at website/ stands in for it here.
+sed -E "s#(href|src)=\"/#\\1=\"file://$PWD/website/#g" website/404.html >"$OUT/404.html"
+page_path() { [ "$1" = 404 ] && echo "$OUT/404.html" || echo "$PWD/website/$1.html"; }
 
 {
   echo '<!doctype html><html><body style="margin:0"><pre id="r">pending</pre>'
   for n in "${pages[@]}"; do
     for w in 1440 375; do
-      echo "<iframe data-n=\"$n\" src=\"file://$PWD/website/$n.html\" style=\"width:${w}px;height:900px;border:0;display:block\"></iframe>"
+      echo "<iframe data-n=\"$n\" src=\"file://$(page_path "$n")\" style=\"width:${w}px;height:900px;border:0;display:block\"></iframe>"
     done
   done
   cat <<'JS'
@@ -143,10 +159,10 @@ while read -r _ n w sw sh; do
   h=$(( sh > 16000 ? 16000 : sh ))
   [ "$sh" -le 16000 ] || echo "note: $n at $w is ${sh}px tall; the screenshot stops at 16000px"
   if [ "$w" = 1440 ]; then
-    shot "$OUT/$n-1440.png" 1440 "$h" "file://$PWD/website/$n.html" || bad "screenshot $n-1440"
+    shot "$OUT/$n-1440.png" 1440 "$h" "file://$(page_path "$n")" || bad "screenshot $n-1440"
   else
     printf '<!doctype html><html><body style="margin:0;background:#000"><iframe src="file://%s" style="width:375px;height:%spx;border:0;display:block;margin-left:63px"></iframe></body></html>\n' \
-      "$PWD/website/$n.html" "$h" >"$OUT/frame-$n.html"
+      "$(page_path "$n")" "$h" >"$OUT/frame-$n.html"
     shot "$OUT/$n-375.png" 501 "$h" "file://$OUT/frame-$n.html" || bad "screenshot $n-375"
     sips -c "$h" 375 "$OUT/$n-375.png" >/dev/null 2>&1 || bad "crop $n-375"
   fi
