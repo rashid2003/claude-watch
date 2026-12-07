@@ -17,12 +17,12 @@
 
   /* Each one is an event the app really shows, pointing at the section that explains it. */
   var NOTES = [
-    { mood: "needsyou",    title: "acme",                    reason: "5-hour cap in ~30 min",          target: "#forecast" },
-    { mood: "celebrating", title: "Acme is free again",      reason: "resuming 3 chats",               target: "#resume" },
-    { mood: "error",       title: "ios pairing flow",        reason: "limit hit again, back in queue", target: "#resume" },
-    { mood: "needsyou",    title: "migrate d1 schema",       reason: "Allow Bash: npm test?",          target: "#phone" },
-    { mood: "error",       title: "swap at 6 GB",            reason: "Chrome is using 4.1 GB",         target: "#mac" },
-    { mood: "celebrating", title: "refactor billing worker", reason: "Finished, verified",             target: "#resume" }
+    { mood: "needsyou",    title: "tune the relay timeouts", reason: "Allow Bash: npx wrangler deploy?", target: "#prompts" },
+    { mood: "celebrating", title: "ios pairing flow",        reason: "Finished",                         target: "#follow" },
+    { mood: "needsyou",    title: "migrate d1 schema",       reason: "Plan ready for your review",       target: "#prompts" },
+    { mood: "needsyou",    title: "draft the launch email",  reason: "Asks you a question",              target: "#prompts" },
+    { mood: "error",       title: "swap at 6 GB",            reason: "Chrome is using 4.1 GB",           target: "#mac" },
+    { mood: "celebrating", title: "refactor billing worker", reason: "Finished",                         target: "#follow" }
   ];
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }

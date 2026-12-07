@@ -21,44 +21,30 @@
   rest.forEach(function (el) { io.observe(el); });
 })();
 
-/* The hero's reset card: Acme's clock ticks to 4:00:00, the cap resets and its three chats flip to
-   resumed one by one, then it holds and plays again. The markup is the final state, which is what
-   reduced motion (and no JS) shows. */
+/* The hero's prompt card: the prompt waits, Allow is tapped, it reads "Allowed from iPhone", then it
+   holds and plays again. The markup is the waiting prompt, which is what reduced motion (and no JS) shows. */
 (function () {
   "use strict";
-  var card = document.getElementById("reset-card");
+  var card = document.getElementById("prompt-card");
   if (!card || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  var time = card.querySelector(".rc-time");
-  var rows = Array.prototype.slice.call(card.querySelectorAll(".rc-rows li"));
   var timer = null;
   function at(ms, f) { timer = setTimeout(f, ms); }
   function play() {
-    card.classList.remove("is-reset", "is-back");
-    rows.forEach(function (r) { r.classList.remove("done"); });
-    var s = 55;
-    (function tick() {
-      time.textContent = s < 60 ? "3:59:" + s : "4:00:00";
-      if (s < 60) { s++; at(1000, tick); return; }
-      card.classList.add("is-reset");
-      var i = 0;
-      (function flip() {
-        if (i < rows.length) { rows[i++].classList.add("done"); at(650, flip); return; }
-        card.classList.add("is-back");
-        at(7000, play);
-      })();
-    })();
+    card.classList.remove("is-tap", "is-allowed");
+    at(2600, function () {
+      card.classList.add("is-tap");
+      at(450, function () {
+        card.classList.add("is-allowed");
+        at(4200, play);
+      });
+    });
   }
   /* Only while it can be seen: stop when scrolled away or the tab is hidden, restart from the top. */
   var seen = true;
   function sync() {
     var run = seen && !document.hidden;
-    if (run && !timer) at(900, play);
-    if (!run && timer) {
-      clearTimeout(timer); timer = null;
-      card.classList.add("is-reset", "is-back");
-      rows.forEach(function (r) { r.classList.add("done"); });
-      time.textContent = "4:00:00";
-    }
+    if (run && !timer) play();
+    if (!run && timer) { clearTimeout(timer); timer = null; card.classList.remove("is-tap", "is-allowed"); }
   }
   document.addEventListener("visibilitychange", sync);
   if ("IntersectionObserver" in window) {

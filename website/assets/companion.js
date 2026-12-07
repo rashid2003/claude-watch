@@ -168,7 +168,7 @@
     if (document.hidden) { hideNote(); setMood("sleeping"); } else setMood("busy");
   });
 
-  /* Quiet while the visitor is deciding: pricing and FAQ. */
+  /* Quiet while the visitor is deciding: the FAQ and the download section. */
   if ("IntersectionObserver" in window) {
     var quiet = new Set();
     var qio = new IntersectionObserver(function (es) {
@@ -176,7 +176,7 @@
       st.paused = quiet.size > 0;
       if (st.paused) hideNote();
     }, { threshold: 0.3 });
-    ["pricing", "faq"].forEach(function (id) { var el = document.getElementById(id); if (el) qio.observe(el); });
+    ["faq", "get"].forEach(function (id) { var el = document.getElementById(id); if (el) qio.observe(el); });
   }
 
   /* ---------- drag along the bottom ---------- */
