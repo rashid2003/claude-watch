@@ -23,8 +23,12 @@ struct NewChatView: View {
     @State private var checked: (path: String, result: FolderCheck?)?
     @State private var starting = false
     @FocusState private var focus: Field?
+    /// The prompt field's height, so the page can follow it as it grows under the keyboard.
+    @State private var promptHeight: CGFloat = 0
 
     private enum Field { case folder, prompt }
+    /// Below the prompt: scrolling here keeps the field's last line and the start button above the keyboard.
+    private static let promptEnd = "promptEnd"
 
     /// What the Mac says about the folder in the field.
     enum FolderState: Equatable { case empty, checking, missing, untrusted, trusted, unknown }
@@ -68,25 +72,32 @@ struct NewChatView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ConnectionBanner().padding(.top, 8)
-                    modeSection
-                    Divider().padding(.top, 10)
-                    accountSection
-                    Divider().padding(.top, 10)
-                    folderSection
-                    Divider().padding(.top, 10)
-                    promptSection
-                    checkSection.padding(.top, 10)
-                    startRow.padding(.top, 10)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ConnectionBanner().padding(.top, 8)
+                        modeSection
+                        Divider().padding(.top, 10)
+                        accountSection
+                        Divider().padding(.top, 10)
+                        folderSection
+                        Divider().padding(.top, 10)
+                        promptSection
+                        checkSection.padding(.top, 10)
+                        startRow.padding(.top, 10).id(Self.promptEnd)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                    .disabled(starting)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
-                .disabled(starting)
+                .scrollDismissesKeyboard(.immediately)
+                .scrollBounceBehavior(.basedOnSize)
+                // A growing field doesn't move the page by itself: once the text passes the keyboard, follow it down.
+                .onChange(of: promptHeight) { old, new in
+                    guard focus == .prompt, new > old else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.promptEnd, anchor: .bottom) }
+                }
             }
-            .scrollDismissesKeyboard(.immediately)
-            .scrollBounceBehavior(.basedOnSize)
             .screenBackground()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -332,6 +343,7 @@ struct NewChatView: View {
                 .strokeBorder(focus == .prompt ? Theme.clay : Theme.hairline))
             .contentShape(Rectangle())
             .onTapGesture { focus = .prompt }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { promptHeight = $0 }
     }
 
     // MARK: Pre-flight
