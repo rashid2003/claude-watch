@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Session Watch — Support</title>
-<meta name="description" content="How to get help with Session Watch: where to write, what to include, how long it takes, and how to report a bug or ask for a feature.">
-<meta property="og:title" content="Session Watch — Support">
-<meta property="og:description" content="Where to write, what to include, and what to expect back. A human answers.">
-<meta property="og:type" content="article">
-<meta property="og:url" content="https://sessionwatch.lajward.co/support">
-<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<title>Session Watch support and FAQ</title>
+<meta name="description" content="Answers to common questions about Session Watch, how to contact us at hello@lajward.dev, and how to report a security issue.">
+<link rel="canonical" href="https://swatch.lajward.dev/support">
+<meta property="og:title" content="Session Watch support and FAQ">
+<meta property="og:description" content="Answers to common questions about Session Watch, how to contact us at hello@lajward.dev, and how to report a security issue.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://swatch.lajward.dev/support">
+<meta property="og:image" content="https://swatch.lajward.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="assets/site.css">
 <script>document.documentElement.classList.add("js");</script>
 </head>
@@ -21,12 +23,11 @@
 
 <nav class="nav" id="nav" aria-label="Main">
   <div class="nav-in">
-    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">✻</span>Session Watch</a>
+    <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
     <div class="nav-links">
-      <a href="index.html#limits">Features</a>
-      <a href="pricing.html">Pricing</a>
+      <a href="index.html#follow">Features</a>
       <a href="docs.html">Docs</a>
-      <a href="changelog.html">Changelog</a>
+      <a href="articles/">Guides</a>
       <a href="support.html" aria-current="page">Support</a>
       <a class="btn btn-white btn-sm" href="download.html">Download</a>
     </div>
@@ -36,102 +37,78 @@
 
 <main class="page">
 <div class="wrap">
-
 <header class="page-head">
   <span class="crumb"><a href="index.html">Home</a> / Support</span>
   <h1>Support.</h1>
-  <p class="dim">One person builds this, and that person answers the email. That means no ticket queue and no script — and it means saying plainly what you can expect.</p>
+  <p class="dim">Answers to common questions, and how to reach us. For setup and fixes, see the <a href="docs.html">docs</a>.</p>
 </header>
 
-<section>
+<section id="contact">
   <div class="install-options">
     <div class="install-card">
-      <h3><span class="glyph">▸</span> Email <span class="badge badge-green">Fastest</span></h3>
-      <p>Anything at all: a bug, a question, billing, a refund, a licence problem, a feature you want.</p>
-      <div class="copyline">
-        <pre><code>hello@lajward.dev</code></pre>
-        <button class="copy-btn" data-copy="hello@lajward.dev">Copy</button>
-      </div>
-      <div class="spacer"></div>
-      <a class="btn btn-outline" href="mailto:hello@lajward.dev?subject=session%20watch">Write an email</a>
+      <h3><span class="glyph">▸</span> Write to us</h3>
+      <p>Email <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>. A person reads every message.</p>
+      <p class="small dim">Please include your macOS and iOS versions, the Session Watch version (Mac menu → About), what you did and what happened instead. A screenshot helps. Leave out anything from your chats you would rather not share.</p>
+    </div>
+    <div class="install-card" id="security">
+      <h3><span class="glyph">▸</span> Report a security issue</h3>
+      <p>Email <a href="mailto:hello@lajward.dev?subject=Security">hello@lajward.dev</a> with "Security" in the subject. Tell us what you found and how to reproduce it.</p>
+      <p class="small dim">Please give us a reasonable time to fix it before you share it publicly. We will confirm we received your report and keep you posted.</p>
     </div>
     <div class="install-card">
-      <h3><span class="glyph">▸</span> GitHub issues</h3>
-      <p>Bugs and feature requests that other people would benefit from seeing. Public, searchable, and where the fix gets discussed.</p>
-      <div class="spacer"></div>
-      <a class="btn btn-outline" href="https://github.com/rashid2003/claude-watch/issues" rel="noopener">Open an issue</a>
-      <span class="tiny dim">Do not paste logs with private paths into a public issue</span>
-    </div>
-    <div class="install-card">
-      <h3><span class="glyph">▸</span> Before you write</h3>
-      <ul class="req-list">
-        <li><a href="docs.html#troubleshooting">Troubleshooting</a> covers most of it</li>
-        <li><a href="docs.html#permissions">Permissions</a> — the usual cause</li>
-        <li><a href="changelog.html">Changelog</a> — maybe it is already fixed</li>
-      </ul>
+      <h3><span class="glyph">▸</span> Subscriptions and refunds</h3>
+      <p>Subscriptions in the iPhone app are billed and managed by Apple. To cancel, open Settings → your name → Subscriptions on the iPhone. Apple handles refund requests at <a href="https://reportaproblem.apple.com" rel="noopener">reportaproblem.apple.com</a>.</p>
     </div>
   </div>
 </section>
 
-<section class="hairline-top">
-<div class="doc-grid">
-
-  <nav class="toc" aria-label="On this page">
-    <span class="group-label">On this page</span>
-    <a href="#expect">What to expect</a>
-    <a href="#include">What to include</a>
-    <a href="#logs">Where the logs are</a>
-    <a href="#billing">Billing and refunds</a>
-    <a href="#features">Feature requests</a>
-    <a href="#security">Security</a>
-  </nav>
-
-  <div class="prose">
-
-    <h2 id="expect">What to expect</h2>
-    <ul>
-      <li>A reply from a person, not a bot, usually within <b>two business days</b>. Pro email goes first.</li>
-      <li>If it is a bug, you get told whether it is reproduced and roughly when a fix lands — or that it will not be fixed, and why.</li>
-      <li>Refunds inside 14 days are not negotiated. You ask, you get it. <a href="terms.html#refunds">The policy.</a></li>
-      <li>There is no phone line and no live chat. One person cannot staff those honestly.</li>
-    </ul>
-
-    <h2 id="include">What to include</h2>
-    <p>A good report is usually three lines and a version number. In order of how much it helps:</p>
-    <ol>
-      <li><b>What you expected and what happened instead.</b></li>
-      <li><b>Versions</b> — the Mac app version (settings, or the about box), your macOS version, and the iPhone app version if that is where it went wrong.</li>
-      <li><b>Which surface</b> — the Mac window, the menu bar, the terminal dashboard, or the phone.</li>
-      <li><b>Which kind of chat</b> — the Claude desktop app, or Claude Code in a terminal.</li>
-      <li><b>Retry mode</b> for the account involved (<code>ui</code>, <code>cli</code> or <code>off</code>), if it is about retries.</li>
-      <li>Output of <code>claude-watch status</code>, and <code>claude-watch queue</code> if the queue is involved.</li>
-      <li>A screenshot, if it is visual.</li>
-    </ol>
-
-    <h2 id="logs">Where the logs are</h2>
-    <p>Everything Session Watch writes lives in one folder:</p>
-    <pre><code>~/Library/Application Support/claude-watch/</code></pre>
-    <ul>
-      <li><code>config.json</code> — your settings</li>
-      <li>the log, the queue state and the retry log</li>
-      <li><code>moves/</code> — backups of every chat move, which is also how a move is undone</li>
-      <li><code>devices.json</code> — paired phones, by token hash only</li>
-      <li><code>remote-log.jsonl</code> — every action a phone asked for</li>
-    </ul>
-    <p>These stay on your Mac. Nothing is uploaded, which also means nothing is collected automatically when something breaks — if you want us to see a log, you have to send it. <b>Read it first:</b> it can contain chat titles, folder paths and account names. Trim what you do not want to share; a trimmed log is better than no log.</p>
-
-    <h2 id="billing">Billing and refunds</h2>
-    <p>Write with the email you used at checkout. We can look up a licence, move you between plans, re-send a receipt, fix a licence that will not unlock, or refund you.</p>
-    <p>Stripe holds the card details — we cannot see them and cannot change them for you; use the link in your Stripe receipt. What we store about a customer is in <a href="privacy.html">privacy</a>: the email, the plan and its status.</p>
-
-    <h2 id="features">Feature requests</h2>
-    <p>Worth asking for. The roadmap is small and opinionated, and what people actually ask for moves up it — Android and agents other than Claude are both on the list and both get prioritised by demand. Tell us what you are trying to do rather than which button you want; the problem is more useful than the design.</p>
-
-    <h2 id="security">Security</h2>
-    <p>If you find something security-relevant — in the Mac app, the iPhone app, the relay or the billing service — email <a href="mailto:hello@lajward.dev?subject=security">hello@lajward.dev</a> with “security” in the subject and please do not open a public issue first. You get an acknowledgement within two business days, credit if you want it, and an honest timeline.</p>
-
+<section class="hairline-top" id="faq">
+  <div class="section-head">
+    <span class="kicker">FAQ</span>
+    <h2>Common questions.</h2>
   </div>
-</div>
+  <div class="faq">
+    <details>
+      <summary>What does Session Watch do?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>It lets you follow and steer the Claude Code sessions on your Mac from your iPhone. You can read a session as it streams, reply, stop it, answer permission prompts and questions, approve plans and start new chats.</p></div>
+    </details>
+    <details>
+      <summary>Which agents does it work with?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Claude Code, in the terminal and as Code sessions in the Claude desktop app. Support for Codex and Gemini CLI is planned, with no date yet.</p></div>
+    </details>
+    <details>
+      <summary>Does it work with Linux servers or Windows?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Not yet. Session Watch runs on Macs today. Support for Linux servers is planned; Windows and Android are not.</p></div>
+    </details>
+    <details>
+      <summary>How much does it cost?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>The Mac app is free to download. Session Watch Pro is an in-app subscription in the iPhone app, billed by Apple; the price is shown in the App Store.</p></div>
+    </details>
+    <details>
+      <summary>Do I need an account?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>No. There is no Session Watch account. You pair your phone with a QR code and a 6-digit code. Claude Code stays signed in to your own account on your Mac, and Session Watch never sees or stores your password.</p></div>
+    </details>
+    <details>
+      <summary>Can you read my code or my chats?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>No. Chats travel end-to-end encrypted between your Mac and your phone, and the relay only forwards ciphertext. Notifications are the exception: they go through Apple's push service with a short summary, such as the chat title and the command waiting for you. <a href="privacy.html">Privacy in full.</a></p></div>
+    </details>
+    <details>
+      <summary>Does my Mac have to stay on?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Yes. Your sessions run on your Mac, so it needs to be on and online for the phone to reach it. Session Watch keeps it from sleeping on its own while a chat is working, and can keep it awake whenever a phone is paired.</p></div>
+    </details>
+    <details>
+      <summary>Can I use it with more than one Mac?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Yes. One iPhone can pair with several Macs and shows the chats of all of them. Install the Mac app on each and pair them one by one.</p></div>
+    </details>
+    <details>
+      <summary>Does Session Watch change how much I can use Claude?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>No. It uses the Claude Code you installed, signed in to your own account, and your plan's terms and limits apply as usual. The Mac app shows the usage figures your plan reports, nothing more.</p></div>
+    </details>
+    <details>
+      <summary>Is Session Watch made by Anthropic?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>No. Session Watch is an independent product made by Lajward, not affiliated with or endorsed by Anthropic.</p></div>
+    </details>
+  </div>
 </section>
 
 </div>
@@ -140,16 +117,14 @@
 <footer>
   <div class="wrap">
     <div class="foot">
-      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">✻</span>Session Watch</a>
+      <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
       <nav class="foot-links" aria-label="Footer">
-        <a href="download.html">Download</a><a href="pricing.html">Pricing</a><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/rashid2003/claude-watch" rel="noopener">GitHub</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+        <a href="download.html">Download</a><a href="docs.html">Docs</a><a href="articles/">Guides</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
       </nav>
     </div>
-    <p class="legal">© 2026 Lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic, OpenAI, Google or Anysphere. Claude is a trademark of Anthropic, PBC.</p>
+    <p class="legal" id="notice">© 2026 Lajward. Session Watch is an independent product and is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC; Codex is a trademark of OpenAI; Gemini is a trademark of Google LLC. All other marks belong to their owners. Your use of any agent stays under its provider's terms and your plan's limits; Session Watch does not raise or bypass any limit. Apple, iPhone and Mac are trademarks of Apple Inc., registered in the U.S. and other countries.</p>
   </div>
 </footer>
 
-<div class="toast" id="toast" role="status"></div>
-<script src="assets/ui.js"></script>
 </body>
 </html>

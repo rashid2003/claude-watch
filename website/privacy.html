@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Session Watch — Privacy</title>
-<meta name="description" content="What Session Watch reads, what it stores, and what it never sends anywhere.">
-<meta property="og:title" content="Session Watch — Privacy">
-<meta property="og:description" content="What Session Watch reads, what it stores, and what it never sends anywhere.">
-<meta property="og:type" content="article">
-<meta property="og:url" content="https://sessionwatch.lajward.co/privacy">
-<meta property="og:image" content="https://sessionwatch.lajward.co/assets/og.png">
+<title>Session Watch privacy policy</title>
+<meta name="description" content="What Session Watch reads, stores and sends: no analytics or tracking, end-to-end encrypted relay, what notifications contain, and how to delete your data.">
+<link rel="canonical" href="https://swatch.lajward.dev/privacy">
+<meta property="og:title" content="Session Watch privacy policy">
+<meta property="og:description" content="What Session Watch reads, stores and sends: no analytics or tracking, end-to-end encrypted relay, what notifications contain, and how to delete your data.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://swatch.lajward.dev/privacy">
+<meta property="og:image" content="https://swatch.lajward.dev/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="assets/site.css">
 <script>document.documentElement.classList.add("js");</script>
 </head>
@@ -21,12 +23,11 @@
 
 <nav class="nav" id="nav" aria-label="Main">
   <div class="nav-in">
-    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">✻</span>Session Watch</a>
+    <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
     <div class="nav-links">
-      <a href="index.html#limits">Features</a>
-      <a href="pricing.html">Pricing</a>
+      <a href="index.html#follow">Features</a>
       <a href="docs.html">Docs</a>
-      <a href="changelog.html">Changelog</a>
+      <a href="articles/">Guides</a>
       <a href="support.html">Support</a>
       <a class="btn btn-white btn-sm" href="download.html">Download</a>
     </div>
@@ -36,54 +37,101 @@
 
 <main class="page">
 <div class="wrap">
-
 <header class="page-head">
   <span class="crumb"><a href="index.html">Home</a> / Privacy</span>
-  <h1>The short version: we can't read your stuff.</h1>
-  <p class="dim">Updated October 2026. This covers the Mac app, the iPhone app, the relay, and this website.</p>
+  <h1>Privacy.</h1>
+  <p class="dim">Updated 7 December 2026. This covers the Session Watch Mac app (0.9.0), the iPhone app (1.0), the relay and this website.</p>
 </header>
 
 <section>
+<div class="doc-grid">
 
-  <div class="stack" style="gap:32px; max-width:72ch">
-    <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> The Mac app</h3>
-      <p class="dim small">Reads Claude's transcript and config files on your own disk to show you what your sessions are doing. It does not send your conversations, code, usage data or anything else to us or to any third party. There is no analytics, no telemetry, no crash reporter phoning home.</p>
-    </div>
-    <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> The iPhone connection</h3>
-      <p class="dim small">Your phone and Mac talk over an end-to-end encrypted channel (X25519 key agreement, ChaCha20-Poly1305 encryption). The key is generated on your Mac and transferred to the phone inside the pairing QR code — it never touches a server. When the relay is used, it forwards opaque ciphertext and keeps no message content. You can bypass the relay entirely with direct Wi-Fi or your own tailnet.</p>
-    </div>
-    <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> Push notifications</h3>
-      <p class="dim small">Notification payloads are delivered through Apple's push service. They carry the minimum needed to show the alert, and sensitive detail stays on your devices.</p>
-    </div>
-    <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> Purchases</h3>
-      <p class="dim small">Payments are processed by Stripe; your card never touches our systems. For an active licence we store: your email address, the plan, and its status. That is the entire customer database. The 14-day trial needs no email, no card and no account, so a trial user is not in it at all. Ask us to delete your row anytime at <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>.</p>
-    </div>
-    <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> This website</h3>
-      <p class="dim small">No cookies, no analytics and no trackers today. If traffic measurement is ever added here it will be cookieless and server-side, it will be named on this page before it is switched on, and it will never apply to the apps — the no-telemetry promise is about the Mac and iPhone apps and is not negotiable. The pricing page talks to our billing service only when you apply a discount code or start a checkout. Nothing on this site is loaded from another host: no web fonts, no CDNs.</p>
-    </div>
-    <div class="stack" style="gap:8px">
-      <h3><span class="glyph">▸</span> App Store label</h3>
-      <p class="dim small">The iPhone app's privacy label is “Data Not Collected”, and it means it.</p>
-    </div>
+  <nav class="toc" aria-label="On this page">
+    <span class="group-label">On this page</span>
+    <a href="#short">In short</a>
+    <a href="#mac">The Mac app</a>
+    <a href="#usage">Usage figures</a>
+    <a href="#relay">The relay</a>
+    <a href="#push">Notifications</a>
+    <a href="#iphone">The iPhone app</a>
+    <a href="#purchases">Purchases</a>
+    <a href="#website">This website</a>
+    <a href="#delete">Deleting your data</a>
+    <a href="#contact">Contact</a>
+  </nav>
+
+  <div class="prose">
+
+    <h2 id="short">In short</h2>
+    <ul>
+      <li>There is no Session Watch account, and no analytics, tracking, advertising or crash reporting in the apps or on this site.</li>
+      <li>Your chats are read on your Mac and sent to your iPhone end-to-end encrypted. The relay forwards ciphertext it cannot read.</li>
+      <li>Notifications go through Apple's push service and carry a short summary of what needs you. They are encrypted on the way, but not end to end.</li>
+      <li>To show your usage figures, the Mac app asks Anthropic for them with the sign-in Claude Code already stored on your Mac.</li>
+    </ul>
+    <p>Session Watch is published by Lajward ("we"). Questions: <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>.</p>
+
+    <h2 id="mac">The Mac app</h2>
+    <p><b>What it reads, on your Mac:</b> Claude Code's transcripts, session and settings files in <code>~/.claude</code>, in folders set with <code>CLAUDE_CONFIG_DIR</code> and in <code>~/.claude-*</code> folders; the Claude desktop app's files in <code>~/Library/Application Support/Claude</code> and <code>~/Claude-Profiles</code>; and a few environment variables of running Claude processes, to tell which window runs which chat. With your permission it reads the text of terminal tabs and desktop app windows to answer prompts. It does not record your screen.</p>
+    <p><b>What it writes, on your Mac:</b> its settings, the list of paired phones (with only a hash of each phone's token, and their push tokens), a log of actions taken from the phone, and logs of runs started from the phone, which include their output. All of this stays in <code>~/Library/Application Support/claude-watch</code>. It also adds hooks to Claude Code's <code>settings.json</code>, after saving a backup, so prompts reach your phone (<a href="docs.html#permissions">details</a>).</p>
+    <p><b>What it sends:</b> nothing to us. It connects to the relay (if you use it), to Apple's push service (for notifications), to Anthropic (for usage figures, below), and to this website at launch and every six hours, to check for a newer version. That check sends no identifiers.</p>
+
+    <h2 id="usage">Usage figures</h2>
+    <p>The Mac app shows the usage your Claude plan reports. To get it, it reads the sign-in token Claude Code stored on your Mac (in the Keychain or Claude Code's credentials file) and asks Anthropic's usage endpoint, about every five minutes per account. The token is sent only to Anthropic, never to us or the relay. Session Watch never sees or stores your password. Anthropic's own privacy policy covers that request.</p>
+
+    <h2 id="relay">The relay</h2>
+    <p>The relay (<code>relay.swatch.lajward.dev</code>) passes messages between your Mac and your phone when they are not on the same Tailscale network. It runs on Cloudflare.</p>
+    <ul>
+      <li><b>Encrypted end to end.</b> The Mac's public key is in the pairing QR code; the phone and Mac agree keys with X25519 and encrypt every message with ChaCha20-Poly1305. The relay cannot read your chats, prompts or commands.</li>
+      <li><b>What it keeps</b> for each paired Mac: a hash of the Mac's relay secret, when the Mac was last seen, whether it is away and why (for example asleep), and its app version. Nothing else.</li>
+      <li><b>What it doesn't keep:</b> message contents or IP addresses. Our counters only count events. Cloudflare processes IP addresses to deliver the traffic, under its own privacy policy.</li>
+    </ul>
+    <p>With Tailscale, the phone talks to the Mac over your own tailnet, encrypted by Tailscale, and the relay is not used. Tailscale's terms cover that connection.</p>
+
+    <h2 id="push">Notifications</h2>
+    <p>When a chat needs you or finishes, your Mac sends a notification straight to Apple Push Notification service, which delivers it to your iPhone. So it can be shown on the lock screen and answered from there, a notification contains a short summary: the account and chat name, what the agent wants (for example the tool and the command), or the question and its options. It is encrypted on its way to Apple, but it is not end-to-end encrypted. If you'd rather not send this, turn notifications off for Session Watch on the iPhone.</p>
+
+    <h2 id="iphone">The iPhone app</h2>
+    <ul>
+      <li>Your pairings are kept in the iPhone's Keychain, on this device only, and are not synced.</li>
+      <li>Chats, drafts and a connection log are cached on the phone so the app opens quickly. Widgets and the Live Activity read from the same device.</li>
+      <li>The camera is used only to scan the pairing QR code.</li>
+      <li>Face ID is handled by iOS; the app only learns whether it succeeded.</li>
+      <li>The app contains no analytics or tracking code, and its privacy manifest declares no tracking and no collected data.</li>
+    </ul>
+
+    <h2 id="purchases">Purchases</h2>
+    <p>Subscriptions in the iPhone app are sold and billed by Apple. Apple handles the payment; we don't receive your name, email or payment details.</p>
+
+    <h2 id="website">This website</h2>
+    <p>No cookies, no analytics, no third-party scripts or fonts. The landing page remembers which Buddy you picked, in your browser's session storage, for the length of your visit. The site is hosted on Cloudflare, which processes standard request data such as IP addresses to serve it. If you email us, we keep the conversation so we can answer you.</p>
+
+    <h2 id="delete">Deleting your data</h2>
+    <ul>
+      <li><b>Mac:</b> quit the app, move it to the Trash and delete <code>~/Library/Application Support/claude-watch</code>. To remove the hooks, restore the <code>settings.json</code> backup.</li>
+      <li><b>iPhone:</b> unpair each Mac (removing the last one wipes the pairings, cache and drafts), then delete the app.</li>
+      <li><b>Relay:</b> to delete the record for your Mac, email us and we will remove it.</li>
+    </ul>
+
+    <h2 id="contact">Changes and contact</h2>
+    <p>If what the apps do with data changes, we will update this page before the change ships and change the date at the top. Questions or requests: <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>.</p>
+
   </div>
+</div>
 </section>
+
 </div>
 </main>
 
 <footer>
   <div class="wrap">
     <div class="foot">
-      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">✻</span>Session Watch</a>
+      <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
       <nav class="foot-links" aria-label="Footer">
-        <a href="download.html">Download</a><a href="pricing.html">Pricing</a><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/rashid2003/claude-watch" rel="noopener">GitHub</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+        <a href="download.html">Download</a><a href="docs.html">Docs</a><a href="articles/">Guides</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
       </nav>
     </div>
-    <p class="legal">© 2026 Lajward · Session Watch is an independent tool, not affiliated with or endorsed by Anthropic, OpenAI, Google or Anysphere. Claude is a trademark of Anthropic, PBC.</p>
+    <p class="legal" id="notice">© 2026 Lajward. Session Watch is an independent product and is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC; Codex is a trademark of OpenAI; Gemini is a trademark of Google LLC. All other marks belong to their owners. Your use of any agent stays under its provider's terms and your plan's limits; Session Watch does not raise or bypass any limit. Apple, iPhone and Mac are trademarks of Apple Inc., registered in the U.S. and other countries.</p>
   </div>
 </footer>
 
