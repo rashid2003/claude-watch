@@ -3,18 +3,20 @@
 Static site: no build step, no framework, no npm.
 
 ```
-index.html      hero (copy left; the real overview window right, with the cap-reset card over its
-                corner) + the six feature sections (copy beside shot, alternating) + pricing teaser + faq
-pricing.html    free / pro / team-later, the comparison table, checkout
-download.html   requirements, permissions and why, install steps, checksum, phones
-docs.html       install, permissions, accounts, retry, moving, health, pairing, config, cli, troubleshooting
+index.html      hero (copy left; the real Chats window right, with the permission prompt its needs-you chat is
+                waiting on over its corner) + follow, prompts, new chats + several Macs, privacy, the Mac app,
+                Buddy, works with, faq, download
+download.html   the Mac DMG (0.9.0), the iPhone app (coming to the App Store), install steps, requirements, checksum
+docs.html       getting started, pairing, relay or Tailscale, the iPhone app, terminal sessions, desktop app,
+                permissions, several Macs, troubleshooting, uninstall
+support.html    contact, security reporting, subscriptions, faq
+privacy.html    what is read, stored and sent (accurate to Mac 0.9.0 / iPhone 1.0)
+terms.html      Mac licence, iPhone under Apple's standard EULA, subscriptions via Apple, acceptable use, trademarks
 changelog.html  released Mac versions
-support.html    where to write, what to include, what to expect
-terms.html      terms + the 14-day refund policy
-privacy.html    what is read, what is stored, what is never sent
-thanks.html     post-checkout (noindex)
-assets/         site.css · landing.js · billing.js · buddy.js (+ buddy/ sprite sheets) · companion.js · companion-core.js · ui.js · og.png · og.svg · icon.svg
-                (terminal.js: the old hero animation, no longer loaded by any page)
+404.html        root-relative paths (/assets/...), since the host serves it at any URL
+articles/       guides (added separately)
+assets/         site.css · landing.js · buddy.js (+ buddy/ sprite sheets) · companion.js · companion-core.js · ui.js
+                · icon-64.png / icon-180.png / icon-512.png (the real app icon) · shots/ · og.png · og.svg
 ```
 
 ## Deploy (Cloudflare Pages)
@@ -23,50 +25,29 @@ assets/         site.css · landing.js · billing.js · buddy.js (+ buddy/ sprit
 npx wrangler pages deploy website --project-name sessionwatch
 ```
 
-Then add the custom domain `sessionwatch.lajward.co` to the Pages project (the `lajward.co` zone is
-already on Cloudflare). **Not deployed yet** — that needs rashid's Cloudflare login.
+The site's domain is `https://swatch.lajward.dev/` (canonical links and `og:url` on every page). **Not deployed yet**.
 
-## Wiring
+## Before launch
 
-- **Billing API**: `assets/billing.js` talks to `https://billing.sessionwatch.lajward.co` (the worker
-  in `../billing/`). Override with `window.SW_CONFIG = { BILLING_API: "..." }` before the script tag.
-- Prices on `index.html` and `pricing.html` come from `GET /v1/plans` at runtime. The constants in
-  `billing.js` are only the fallback shown before that answers; they are $6 / $48 / $119 and must
-  stay in step with `billing/src/plans.ts` and the Stripe prices.
-- Plan ids are unchanged: `pro_monthly`, `pro_yearly`, `lifetime`.
-- The billing worker's `SITE_ORIGIN` must be this site's origin — checkout returns to `/thanks` and
-  `/pricing` (Pages serves `thanks.html` at `/thanks`).
-
-## Placeholders to fill before launch
-
-| Where | What | Status |
-|---|---|---|
-| `download.html` (`id="dmg-link"`) | **The Mac download is dead.** It still points at `github.com/rashid2003/claude-watch/releases/latest`, which has no release on it. Publish `SessionWatch-<version>.dmg` and swap this href for the real URL. The page is otherwise ready: version string, size, requirements and install steps are all in place. | **blocker** |
-| `download.html` (`#checksum`) | The SHA-256 is sixty-four zeros and is labelled `placeholder` in the page. Replace it with `shasum -a 256` of the published DMG and drop the badge. | **blocker** |
-| `terms.html` (`#law`) | Governing law is marked `to be confirmed` because it depends on which entity takes payment (STATUS Q2). Must be settled before any money is taken. | **blocker** |
-| `download.html` (`id="testflight-link"`) | No public TestFlight link exists; the button says "how to get a build" and points at the repo README. The page states plainly that the iphone app is internal-only. | honest today |
-| Homebrew cask | Shown as "coming soon". | fine |
-| `hello@lajward.dev` | Used on every page. Confirm the mailbox exists and is read before launch — `support.html` promises a reply in two business days. | check |
-| Version numbers | `0.4.7` is written into `download.html` (twice, plus the checksum command) and `changelog.html`. There is no templating; grep for the version when releasing. | manual |
-| `og:url` / canonical domain | Every page uses `https://sessionwatch.lajward.co/...`. If the site launches on `sessionwatch.app`, grep for `sessionwatch.lajward.co` in `*.html` and in `assets/og.svg`. | manual |
+| Where | What |
+|---|---|
+| `download.html` (`#dmg-link`) | Upload the notarized 0.9.0 DMG to `/downloads/SessionWatch.dmg`, and check the SHA-256 on the page against it. |
+| `download.html` (`#iphone`) | `TODO(go-live)`: App Store URL and Apple's official badge, once the app is live. No badge before that. |
+| `terms.html` (`#law`) | Governing law and venue: to be confirmed. |
+| Pro | The site says Pro is an in-app subscription in the iPhone app, priced in the App Store. Make sure that is true at launch; never put a price on the site. |
+| Version numbers | `0.9.0` is in `download.html` and `changelog.html`; there is no templating. |
 
 ## Copy rules
 
-- **Do not claim anything the product does not do.** `docs/product/02-product-spec.md` is the
-  inventory; items marked 🧪 are on a test branch and must not appear on the site. Nothing in the
-  current copy advertises a 🧪 feature.
-- **Do not say we are the only ones who auto-resume.** Claude Code ships
-  `autoContinueAtUsageLimit`, on by default since v2.1.234. The site says what it does, then where
-  it stops (open session only, nothing beyond 24 h, keypress after sleep, no background/`-p` runs,
-  gives up after twice, one account) — see the comparison table in `index.html#limits` and
-  `docs/product/04-competitive-landscape.md`.
-- **Multi-account is framed as "a personal subscription plus work orgs", never as a way to get more
-  usage.** No arithmetic about combining caps anywhere, and chat moves are described as putting a
-  chat in the account it belongs in. This matches the marketing assets and keeps the site on the
-  safe side of STATUS Q6, which is still open.
-- The iphone app is **internal TestFlight only**. Nothing may call it an open beta.
-- Licensing is **not enforced in any build yet**. The site sells Pro and advertises the 14-day
-  trial, both of which depend on [W2](../docs/workstreams/W2-licensing.md) shipping first.
+The rules are in `docs/superpowers/specs/2026-12-07-launch-site.md`: what the product actually does (claim
+nothing else), the compliance rules and the voice. In short:
+- The story is following and steering your coding-agent sessions from your iPhone. Usage figures are one modest
+  line ("as your plan reports it"). Nothing about every account, cap resets, retry queues, moving chats or prices.
+- Claude Code and the Claude desktop app are supported; Codex, Gemini CLI and Linux servers are "planned", never
+  implied to work.
+- Every footer carries the independence and trademark notice.
+- `scripts/site-check.sh` enforces the banned phrases, the notice, canonical links and that no pricing or billing
+  is left.
 
 ## Regenerating the OG image
 
@@ -84,11 +65,10 @@ chrome --headless --hide-scrollbars --force-device-scale-factor=1 \
 Product-page look (spec: `docs/superpowers/specs/2026-12-05-landing-design-b.md`, mockup next to it):
 dark plum/graphite with clay glows, SF Pro / system sans for text and the system monospace font
 for code, white pill buttons, clay `#D97757` accent. No web fonts or CDNs: nothing is loaded from
-another host except the billing API.
+another host. The brand mark is the real app icon (`assets/icon-*.png`, from the iPhone app's AppIcon).
 
-The copy is agent-first: Claude Code and the Claude desktop app are supported today; Codex, Gemini CLI and
-Cursor appear only as "coming soon" (hero agent row) and "on the roadmap" (FAQ). `scripts/site-check.sh`
-enforces that.
+The copy leads with the iPhone: follow, answer, start chats. Claude Code and the Claude desktop app are
+supported today; Codex and Gemini CLI appear only as "planned". `scripts/site-check.sh` enforces that.
 
 **Buddy** (`assets/buddy.js`) is the app's own art: `scripts/render-buddy/render.sh` renders
 `BuddyView` (`Sources/WatchProtocol/BuddyArt.swift`) with SwiftUI into one lossless WebP strip per character

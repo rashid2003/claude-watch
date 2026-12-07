@@ -3,6 +3,16 @@
 Date: 2026-12-05 · Branch: `feat/website-design-b` (from `feat/website-launch-copy`)
 Mockup: `.superpowers/brainstorm/69716-1796421976/content/landing-b.html` (chosen over A and C)
 
+> **Superseded in part (2026-12-07)** by `2026-12-07-launch-site.md`. The visual system, real-assets rule,
+> split sections and Buddy below still hold. What changed: positioning (remote control from iPhone, no
+> "every account" / cap-reset story, no Cursor; Codex and Gemini CLI are "planned"); the hero shows
+> `mac-chats` with a **prompt card** (`#prompt-card`) instead of the reset card; the feature sections are
+> follow (`#follow`), prompts (`#prompts`), new chats + several Macs (`#start`), privacy, the Mac app (`#mac`),
+> Buddy, works with (`#works`), faq, download (`#get`); `pricing.html`, `thanks.html`, `billing.js` and
+> `terminal.js` are gone; the companion's notes point at `#prompts`, `#follow` and `#mac` and pause on the
+> FAQ and `#get`. Struck-through items below are the old plan.
+
+
 ## Goal
 
 Rebuild the Session Watch site in the "Mac product page" look (mockup B), across all nine pages.
@@ -11,11 +21,11 @@ not exist yet.
 
 ## Positioning
 
-- **Hero headline:** "Every coding agent. Every account. Back the moment the cap resets."
+- ~~**Hero headline:** "Every coding agent. Every account. Back the moment the cap resets."~~
 - **Hero subline:** one short line on what it does; the agent row says what works today.
 - **Agent row** directly under the hero CTAs:
   - `✓ Claude Code + desktop app` (live)
-  - `Codex` · `Gemini CLI` · `Cursor`, each tagged `coming soon`
+  - ~~`Codex` · `Gemini CLI` · `Cursor`, each tagged `coming soon`~~
 - **Body copy** stays agent-neutral ("chat", "run", "agent", "account") except where a fact is
   Claude-specific. Those places say "Claude" explicitly:
   - the 5-hour and weekly caps
@@ -53,8 +63,8 @@ Taken from mockup B:
 - Feature sections are split, not centred: copy (kicker, h2, intro, left-aligned, ~40%) beside the
   shot (~60%), alternating sides, the shot running ~72px into the page margin from 1240px; the
   feature grid sits under the pair, left-aligned. Stacked (copy first) under 1000px.
-  - Limits (copy left): `mac-overview-light` (`#forecast`), its caption explains the retry queue (`#resume`).
-  - Many accounts (shot left): `mac-chats` with `mac-allchats` in front.
+  - ~~Limits (copy left): `mac-overview-light` (`#forecast`), its caption explains the retry queue (`#resume`).~~
+  - ~~Many accounts (shot left): `mac-chats` with `mac-allchats` in front.~~
   - This Mac (`#mac`, copy left): `mac-health`.
   - iPhone (`#phone`): heading and copy left-aligned, then `ios-chats`, `ios-prompt`, `ios-mac`
     centred (only the middle one under 760px). The comparison (`#fair`) heading is left-aligned too.
@@ -66,7 +76,7 @@ Taken from mockup B:
   - Right: `mac-overview-dark`, framed by its own corners and a plain shadow, running just off the
     right edge of the screen (only its frame and right margin are cut), with `buddy-pet` standing
     on its lower edge.
-  - Over the shot's lower-left corner, the **reset card** (`#reset-card`): Acme, the account the
+  - ~~Over the shot's lower-left corner, the **reset card** (`#reset-card`)~~ (replaced by the prompt card, see the note at the top): Acme, the account the
     shot shows limited, with its clock ticking 3:59:55 → 4:00:00, its pill going from
     "limited · 4:00am" to "reset", then its three stopped chats (the same names as in the shot:
     Refactor the billing worker, Migrate the D1 schema, Fix flaky invoice tests) flipping from
@@ -90,7 +100,7 @@ Taken from mockup B:
 | `pricing.html`, `download.html`, `docs.html`, `changelog.html`, `support.html`, `privacy.html`, `terms.html`, `thanks.html` | Content unchanged except for Claude-only phrasing that is not Claude-specific. Nav, footer, buttons, cards and type move to the new classes. |
 
 Behaviour to keep as it is:
-- `assets/billing.js`, with its checkout, discount code and `SW_CONFIG` override, and the element IDs it targets.
+- ~~`assets/billing.js`, with its checkout, discount code and `SW_CONFIG` override, and the element IDs it targets.~~
 - `assets/buddy.js`, the art taken from the app; the landing's Buddy section uses it rather than the mockup's redrawn SVG.
 - `og.png` / `og.svg`, regenerated only if the headline text in them changes.
 
@@ -122,7 +132,7 @@ site recreates it.
   | celebrating | `refactor billing worker` · `Finished, verified` | verification |
 
 - A bubble shows for 6 s, then the buddy goes back to working.
-- Bubbles pause while pricing or the FAQ is on screen, and while the companion is seated.
+- ~~Bubbles pause while pricing or the FAQ is on screen, and while the companion is seated.~~
 - **Click the buddy:** shows the next notification now.
 - **Click a bubble:** smooth-scrolls to its section; the buddy celebrates.
 - **Drag:** horizontal only, along the bottom; where it is dropped becomes its home for the visit.
@@ -183,7 +193,7 @@ Two columns (one under 960px, the stage on top):
    - no "Codex/Gemini/Cursor" outside the agent row and FAQ
    - every one of them sits next to "coming soon" or "roadmap"
 3. Account names only from the example set (personal/Personal, acme/Acme, labs/Labs, Side project).
-4. `billing.js` targets still exist (`grep` the IDs it queries).
+4. ~~`billing.js` targets still exist (`grep` the IDs it queries).~~
 5. Every link in the nav and footer resolves to an existing file.
 6. Buddy, checked in a real browser (Claude in Chrome or manual):
    - the companion appears, wanders, and shows a bubble within 20 s
