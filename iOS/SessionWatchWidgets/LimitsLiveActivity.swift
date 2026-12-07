@@ -22,24 +22,28 @@ struct LimitsLiveActivity: Widget {
             let offline = context.isStale || l.disconnected
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 5) {
-                        Text("✻").foregroundStyle(WTheme.clay)
-                        Text("limits").fontWeight(.semibold)
+                    let buddy = WidgetShare.Buddy.load()
+                    if buddy.show {
+                        StillBuddy(style: buddy.character, mood: LiveMood(l, offline: offline).mood)
+                            .frame(width: 44, height: 44)
+                            .dimmed(offline)
+                    } else {
+                        Text("✻").font(WTheme.mono(20)).foregroundStyle(WTheme.clay).padding(.leading, 6)
                     }
-                    .font(WTheme.mono(13))
-                    .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     StatusTags(limits: l, offline: offline).font(WTheme.mono(12, .semibold)).padding(.trailing, 4)
                 }
+                DynamicIslandExpandedRegion(.center) {
+                    LiveHeader(limits: l, macName: context.attributes.macName, offline: offline, trailing: false)
+                }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 6) {
-                        if let asks = l.asks, !asks.isEmpty, !offline {
-                            AskList(asks: asks, total: max(l.prompts, asks.count), limit: 1)
+                        if !offline, let ask = l.asks?.first {
+                            AskActions(ask: ask, height: 36)
                         } else {
-                            ForEach(l.accounts.prefix(3)) { AccountLine(account: $0, compact: true).dimmed(offline) }
+                            AccountsBlock(accounts: l.accounts, hidden: l.hidden, tight: true).dimmed(offline)
                         }
-                        if offline { OfflineNote(lastSeen: l.updatedDate, reason: l.offline) }
                     }
                     .padding(.horizontal, 4)
                     .padding(.top, 2)
@@ -87,36 +91,200 @@ struct LimitsLiveActivity: Widget {
     }
 }
 
-/// The Lock Screen card: a header line, then one line per account.
+/// The Lock Screen card: the buddy and what it's feeling on the left, the accounts beside it, and under both the
+/// buttons that answer the first chat waiting. iOS gives it 160 pt at most, so the accounts get denser as there
+/// are more of them (`AccountsBlock`).
 struct LockScreenLimits: View {
     let limits: LiveLimits
     let macName: String
     var offline = false
+    var buddy = WidgetShare.Buddy.load()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Text("✻").foregroundStyle(WTheme.clay)
-                Text("session-watch").fontWeight(.semibold)
-                Text(macName).foregroundStyle(WTheme.dim).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                StatusTags(limits: limits, offline: offline)
-            }
-            .font(WTheme.mono(12))
-            if let asks = limits.asks, !asks.isEmpty {
-                // What needs you comes first; the limits come back once it's answered (160 pt is all there is).
-                AskList(asks: asks, total: max(limits.prompts, asks.count), limit: offline ? 1 : 2, offline: offline)
-            } else {
-                ForEach(limits.accounts) { AccountLine(account: $0, compact: limits.accounts.count > 2).dimmed(offline) }
-                if limits.hidden > 0 {
-                    Text("+\(limits.hidden) more").font(WTheme.mono(10)).foregroundStyle(WTheme.dim)
+        let ask = offline ? nil : limits.asks?.first
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                if buddy.show {
+                    StillBuddy(style: buddy.character, mood: LiveMood(limits, offline: offline).mood)
+                        .frame(width: 56, height: 56)
+                        .dimmed(offline)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    LiveHeader(limits: limits, macName: macName, offline: offline)
+                    AccountsBlock(accounts: limits.accounts, hidden: limits.hidden, tight: ask != nil).dimmed(offline)
                 }
             }
-            if offline { OfflineNote(lastSeen: limits.updatedDate, reason: limits.offline) }
+            if let ask { AskActions(ask: ask) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+    }
+}
+
+/// The buddy standing still: a Live Activity can't animate, so it's one frame of the mood's pose.
+struct StillBuddy: View {
+    let style: BuddyStyle
+    let mood: BuddyMood
+    var body: some View {
+        BuddyView(style: style, mood: mood, t: 0.3).accessibilityHidden(true)
+    }
+}
+
+/// What the buddy feels about the state: the same moods and words as the app's chats-tab banner.
+struct LiveMood {
+    let mood: BuddyMood
+    let headline: String
+
+    init(_ l: LiveLimits, offline: Bool) {
+        let waiting = max(l.prompts, l.asks?.count ?? 0)
+        let usable = l.accounts.filter { $0.state != .offline }
+        if offline {
+            let why = switch l.offline {
+            case LiveLimits.Offline.sleep: "your mac is asleep"
+            case LiveLimits.Offline.quit: "mac app quit"
+            default: "can't see your mac"
+            }
+            (mood, headline) = (.sleeping, why)
+        } else if waiting > 0 {
+            (mood, headline) = (.needsYou, waiting > 1 ? "\(waiting) chats need you!" : "a chat needs you!")
+        } else if !usable.isEmpty, usable.allSatisfy({ $0.state == .limited }) {
+            (mood, headline) = (.error, usable.count > 1 ? "all accounts limited" : "limited")
+        } else if l.working > 0 {
+            (mood, headline) = (.busy, l.working > 1 ? "\(l.working) chats working" : "working on it")
+        } else {
+            (mood, headline) = (.sleeping, "all quiet")
+        }
+    }
+}
+
+/// The buddy's headline in its mood color, and one line under it: the chat waiting, when the limit lifts, or
+/// which Mac this is.
+struct LiveHeader: View {
+    let limits: LiveLimits
+    let macName: String
+    var offline = false
+    /// "2 working" on the right while a chat waits (the Dynamic Island has its own tags there).
+    var trailing = true
+
+    var body: some View {
+        let m = LiveMood(limits, offline: offline)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(m.headline)
+                    .font(WTheme.mono(14, .bold))
+                    .foregroundStyle(offline ? WTheme.dim : BuddyPalette.accent(m.mood))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                if trailing, m.mood == .needsYou, limits.working > 0 {
+                    Text("\(limits.working) working").font(WTheme.mono(11)).foregroundStyle(WTheme.yellow).fixedSize()
+                }
+            }
+            Group {
+                if offline {
+                    let today = Calendar.current.isDateInToday(limits.updatedDate)
+                    HStack(spacing: 0) {
+                        Text("last seen ")
+                        Text(limits.updatedDate, format: today ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute())
+                    }
+                } else if m.mood == .needsYou, let ask = limits.asks?.first {
+                    Text("\(ask.title) · \(ask.summary)")
+                } else if m.mood == .error, let back = limits.accounts.compactMap(\.limitedUntilDate).filter({ $0 > Date() }).min() {
+                    HStack(spacing: 0) {
+                        Text("back in ")
+                        Text(timerInterval: Date()...back, countsDown: true, showsHours: true).monospacedDigit()
+                    }
+                } else {
+                    Text(macName)
+                }
+            }
+            .font(WTheme.mono(10))
+            .foregroundStyle(WTheme.dim)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The accounts, as dense as the room needs: two full lines each for one or two, one line each up to four, then
+/// a two-column grid. `tight` (buttons below) allows half the height.
+struct AccountsBlock: View {
+    let accounts: [LiveLimits.Account]
+    var hidden = 0
+    var tight = false
+
+    var body: some View {
+        let maxShown = tight ? 4 : 8
+        let shown = Array(accounts.prefix(maxShown))
+        let more = hidden + accounts.count - shown.count
+        VStack(alignment: .leading, spacing: 4) {
+            if !tight && shown.count <= 2 {
+                ForEach(shown) { AccountLine(account: $0, compact: true) }
+            } else if shown.count <= (tight ? 2 : 4) {
+                ForEach(shown) { AccountRow(account: $0) }
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                    ForEach(Array(stride(from: 0, to: shown.count, by: 2)), id: \.self) { i in
+                        GridRow {
+                            AccountTile(account: shown[i])
+                            if i + 1 < shown.count { AccountTile(account: shown[i + 1]) } else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+                        }
+                    }
+                }
+            }
+            if more > 0 {
+                Text("+\(more) more").font(WTheme.mono(9)).foregroundStyle(WTheme.dim)
+            }
+        }
+    }
+}
+
+/// One account on one line: state dot, name, 5-hour meter and percent, and when it resets (or comes back).
+struct AccountRow: View {
+    let account: LiveLimits.Account
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(WTheme.color(account.state)).frame(width: 6, height: 6)
+            Text(account.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Spacer(minLength: 2)
+            if account.state == .limited {
+                Text("limited").foregroundStyle(WTheme.red)
+                Countdown(date: account.limitedUntilDate).frame(maxWidth: 52, alignment: .trailing)
+            } else {
+                Meter(percent: account.five, height: 4).frame(width: 40)
+                Text(WTheme.percent(account.five)).frame(minWidth: 30, alignment: .trailing)
+                Countdown(date: account.fiveResetsDate, prefix: "↺")
+                    .foregroundStyle(WTheme.dim)
+                    .frame(maxWidth: 58, alignment: .trailing)
+            }
+        }
+        .font(WTheme.mono(11))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One account in the grid: state dot, name, a short meter and the 5-hour percent.
+struct AccountTile: View {
+    let account: LiveLimits.Account
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(WTheme.color(account.state)).frame(width: 5, height: 5)
+            Text(account.name).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 2)
+            if account.state == .limited {
+                Text("lim").foregroundStyle(WTheme.red)
+            } else {
+                Meter(percent: account.five, height: 3).frame(width: 22)
+                Text(WTheme.percent(account.five)).frame(minWidth: 26, alignment: .trailing)
+            }
+        }
+        .font(WTheme.mono(10))
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -200,33 +368,6 @@ struct AccountLine: View {
     }
 }
 
-/// "Mac offline · last seen 6:12", from when the Mac took its last snapshot (with the weekday if not today).
-/// "Mac asleep" or "Mac app quit" when the Mac said so in its last push.
-struct OfflineNote: View {
-    let lastSeen: Date
-    var reason: String?
-    var body: some View {
-        let today = Calendar.current.isDateInToday(lastSeen)
-        HStack(spacing: 0) {
-            Text(title).foregroundStyle(WTheme.red)
-            Text(" · last seen ")
-            Text(lastSeen, format: today ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute())
-        }
-        .font(WTheme.mono(10))
-        .foregroundStyle(WTheme.dim)
-        .lineLimit(1)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var title: String {
-        switch reason {
-        case LiveLimits.Offline.sleep: "Mac asleep"
-        case LiveLimits.Offline.quit: "Mac app quit"
-        default: "Mac offline"
-        }
-    }
-}
-
 extension View {
     /// Greys out numbers that may be out of date.
     func dimmed(_ on: Bool) -> some View { saturation(on ? 0 : 1).opacity(on ? 0.45 : 1) }
@@ -237,7 +378,9 @@ extension View {
     LimitsLiveActivity()
 } contentStates: {
     LiveLimits.sample
+    LiveLimits.sampleMany
     LiveLimits.sampleAsks
+    LiveLimits.sampleChoice
     LiveLimits.sampleOffline
     LiveLimits.sampleAsleep
 }
@@ -245,6 +388,22 @@ extension View {
 private extension LiveLimits {
     static var sampleOffline: LiveLimits { var l = sample; l.connected = false; return l }
     static var sampleAsleep: LiveLimits { sample.goingOffline(LiveLimits.Offline.sleep) }
+    static var sampleMany: LiveLimits {
+        var l = sample
+        let names = ["lajward.dev", "hamagan.com", "personal", "work", "client-a", "client-b", "side", "lab"]
+        l.accounts = names.enumerated().map { i, n in
+            var a = sample.accounts[i % sample.accounts.count]
+            a.id = n; a.name = n; a.five = (i * 23) % 100
+            return a
+        }
+        return l
+    }
+    static var sampleChoice: LiveLimits {
+        var l = sampleAsks
+        l.asks = Array(l.asks!.dropFirst())
+        l.prompts = 2
+        return l
+    }
     static var sampleAsks: LiveLimits {
         var l = sample
         l.prompts = 3

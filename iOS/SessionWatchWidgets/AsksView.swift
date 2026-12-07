@@ -3,106 +3,78 @@ import SwiftUI
 import WatchProtocol
 import WidgetKit
 
-/// The chats waiting on you, each with the buttons that answer it right here (`AnswerPromptIntent`, no app
-/// opening): Allow / Deny, Approve / Keep planning, a question's options. What can't be answered with one tap
-/// (view-only prompts, multi-select or typed questions) gets Open, which opens that chat in the app.
+/// The buttons that answer the first chat waiting, right on the Lock Screen (`AnswerPromptIntent`, no app opening):
+/// Deny / Allow, Keep planning / Approve, or a question's options. What can't be answered with one tap (view-only
+/// prompts, multi-select or typed questions) gets one Open button, which opens that chat in the app.
 ///
-/// A Live Activity is at most 160 pt tall, so it shows `limit` of them and counts the rest.
-struct AskList: View {
-    let asks: [LiveAsk]
-    /// Every prompt waiting (the state lists only the first few).
-    let total: Int
-    var limit = 2
-    var offline = false
-
-    var body: some View {
-        let shown = Array(asks.prefix(limit))
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(shown) { AskRow(ask: $0, offline: offline) }
-            if total > shown.count {
-                Text("+\(total - shown.count) more waiting · open the app")
-                    .font(WTheme.mono(10))
-                    .foregroundStyle(WTheme.dim)
-            }
-        }
-    }
-}
-
-struct AskRow: View {
+/// Full-width and 40 pt tall, in the app's button look (`ClayButtonStyle`, `OutlineButtonStyle`): a Live Activity is
+/// at most 160 pt tall, so they're a little under the app's 44.
+struct AskActions: View {
     let ask: LiveAsk
-    var offline = false
+    var height: CGFloat = 40
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Text("◆").foregroundStyle(WTheme.clay)
-                Text(ask.title).fontWeight(.semibold).lineLimit(1)
-                Text(ask.account).foregroundStyle(WTheme.dim).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .font(WTheme.mono(11))
-            if ask.kind == .choice, !offline, let options = ask.options, !options.isEmpty {
-                Text(ask.summary).font(WTheme.mono(10)).foregroundStyle(WTheme.dim).lineLimit(1)
-                HStack(spacing: 5) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { i, label in
-                        AskButton(label: label, style: i == 0 ? .primary : .secondary, ask: ask, answer: .option(i))
-                    }
+        HStack(spacing: 8) {
+            switch ask.kind {
+            case .permission:
+                AskButton(label: "deny", style: .destructive, height: height, ask: ask, answer: .deny)
+                    .frame(maxWidth: 110)
+                AskButton(label: "allow", style: .primary, height: height, ask: ask, answer: .allow)
+            case .plan:
+                AskButton(label: "keep planning", style: .destructive, height: height, ask: ask, answer: .deny)
+                AskButton(label: "approve", style: .primary, height: height, ask: ask, answer: .allow)
+            case .choice:
+                ForEach(Array((ask.options ?? []).prefix(3).enumerated()), id: \.offset) { i, label in
+                    AskButton(label: label, style: i == 0 ? .primary : .secondary, height: height, ask: ask, answer: .option(i))
                 }
-            } else {
-                HStack(spacing: 6) {
-                    Text(ask.summary).font(WTheme.mono(10)).foregroundStyle(WTheme.dim).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if offline {
-                        Text("Mac offline").font(WTheme.mono(10)).foregroundStyle(WTheme.dim)
-                    } else {
-                        buttons.fixedSize()
-                    }
+            case .open:
+                Link(destination: AppLink.chat(ask.chat)) {
+                    LAButtonLabel(text: "open in app ›", style: .secondary, height: height)
                 }
             }
         }
         .accessibilityElement(children: .contain)
     }
-
-    @ViewBuilder private var buttons: some View {
-        switch ask.kind {
-        case .permission:
-            AskButton(label: "deny", style: .destructive, ask: ask, answer: .deny)
-            AskButton(label: "allow", style: .primary, ask: ask, answer: .allow)
-        case .plan:
-            AskButton(label: "keep planning", style: .destructive, ask: ask, answer: .deny)
-            AskButton(label: "approve", style: .primary, ask: ask, answer: .allow)
-        case .choice, .open:
-            Link(destination: AppLink.chat(ask.chat)) { AskButton.Label(text: "open ›", style: .secondary) }
-        }
-    }
 }
 
-/// One small capsule that answers the prompt from the Lock Screen.
+/// One button that answers the prompt from the Lock Screen.
 struct AskButton: View {
-    enum Style { case primary, secondary, destructive }
-
     let label: String
-    let style: Style
+    let style: LAButtonLabel.Style
+    var height: CGFloat = 40
     let ask: LiveAsk
     let answer: QuickAnswer
 
     var body: some View {
-        Button(intent: AnswerPromptIntent(ask, answer)) { Label(text: label, style: style) }
+        Button(intent: AnswerPromptIntent(ask, answer)) { LAButtonLabel(text: label, style: style, height: height) }
             .buttonStyle(.plain)
     }
+}
 
-    struct Label: View {
-        let text: String
-        let style: Style
-        var body: some View {
-            Text(text)
-                .font(WTheme.mono(11, .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .padding(.horizontal, 9)
-                .frame(minHeight: 24)
-                .foregroundStyle(style == .primary ? WTheme.graphite : style == .destructive ? WTheme.red : .white)
-                .background(Capsule().fill(style == .primary ? WTheme.clay : Color.white.opacity(0.14)))
-        }
+/// The app's buttons, drawn for the extension: clay fill for the answer you'd usually give, an outline for the
+/// others, red text on an outline for deny.
+struct LAButtonLabel: View {
+    enum Style { case primary, secondary, destructive }
+
+    let text: String
+    let style: Style
+    var height: CGFloat = 40
+
+    var body: some View {
+        Text(text)
+            .font(WTheme.mono(14, style == .primary ? .bold : .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            .foregroundStyle(style == .destructive ? WTheme.red : .white)
+            .background(RoundedRectangle(cornerRadius: 6).fill(style == .primary ? WTheme.clay : Color.white.opacity(0.06)))
+            .overlay {
+                if style != .primary {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder((style == .destructive ? WTheme.red : Color.white).opacity(0.35))
+                }
+            }
+            .contentShape(Rectangle())
     }
 }

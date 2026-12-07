@@ -63,6 +63,7 @@ final class LiveActivities {
     func start() {
         guard !started else { return }
         started = true
+        WidgetShare.Buddy.sync()
         observeForeground()
         Task {
             for await token in LimitsActivity.pushToStartTokenUpdates {
