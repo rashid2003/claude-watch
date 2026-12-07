@@ -1,0 +1,38 @@
+# Session Watch
+
+> Session Watch for iPhone and Mac lets you follow and steer the Claude Code sessions running on your Mac from your iPhone: read a session as it streams, reply, stop it, answer permission prompts and questions, approve plans and start new chats. The Mac app runs in the menu bar and reads your sessions locally; the phone reaches it through an end-to-end encrypted relay or directly over Tailscale.
+
+Session Watch is made by Lajward, an independent developer. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC. Session Watch uses the Claude Code you installed, signed in to your own account; your plan's terms and limits apply as usual, and Session Watch does not raise or bypass any limit.
+
+## Facts
+
+- Platforms: a Mac app (macOS 14 or newer, Apple silicon and Intel; free, signed and notarized download, not in the Mac App Store) and an iPhone app (iOS 18 or newer; coming to the App Store). No Windows or Android app.
+- What it does on the iPhone: live chat stream, reply or queue a reply, stop a turn, answer permission prompts (allow, always, deny), questions and plans; start a new chat in a Claude desktop app window, as a background run or in a new terminal; several Macs from one phone; home and lock screen widgets; a Live Activity with Allow and Deny; actionable notifications; Face ID lock.
+- What it does on the Mac: finds Claude Code sessions in ~/.claude, CLAUDE_CONFIG_DIR and ~/.claude-* folders, and Code sessions in the Claude desktop app; shows usage per account as the plan reports it; shows system health (memory, CPU, disk) with actions to quit apps or close idle windows; Buddy, an optional animated companion.
+- Terminal sessions: replies and answers are typed into tmux, iTerm2 or Terminal. Desktop app sessions are answered by pressing the window's button through Accessibility.
+- Privacy: no Session Watch account, no analytics or tracking. Chats travel end-to-end encrypted (X25519 key agreement, ChaCha20-Poly1305), with the Mac's key pinned at pairing through a QR code and a 6-digit code. The relay forwards ciphertext only, and the Mac opens no ports to the internet. Notifications go through Apple's push service with a short summary and are not end-to-end encrypted.
+- Pricing: the Mac app is free. Session Watch Pro is an in-app subscription in the iPhone app, billed by Apple; prices are shown in the App Store only.
+- Agents: Claude Code (in the terminal and in the Claude desktop app) is supported today. Codex and Gemini CLI are planned, with no date. Linux servers are planned.
+- Contact: hello@lajward.dev
+
+## Pages
+
+- [Home](https://swatch.lajward.dev/): what Session Watch does, with screenshots of the Mac and iPhone apps, and a short FAQ.
+- [Download](https://swatch.lajward.dev/download): the Mac app (version 0.9.0), the iPhone app's status, install steps and requirements.
+- [Docs](https://swatch.lajward.dev/docs): getting started, pairing, relay or Tailscale, terminal sessions, the Claude desktop app, macOS permissions, several Macs, troubleshooting and uninstalling.
+- [Support](https://swatch.lajward.dev/support): contact, security reporting and the full FAQ.
+- [Privacy](https://swatch.lajward.dev/privacy): what the apps, the relay and the website read, store and send.
+
+## Guides
+
+- [How to check on Claude Code from your iPhone](https://swatch.lajward.dev/articles/check-claude-code-from-iphone): set up the Mac app, pair your iPhone and follow your sessions.
+- [Approve Claude Code permission prompts from your phone](https://swatch.lajward.dev/articles/approve-permission-prompts-from-phone): answer prompts, questions and plans from the notification, the Live Activity or the chat.
+- [Run Claude Code on a Mac mini and follow it from anywhere](https://swatch.lajward.dev/articles/claude-code-mac-mini): keep a Mac mini signed in and awake, and start and follow chats on it from your phone.
+- [How Session Watch keeps your code private](https://swatch.lajward.dev/articles/end-to-end-encrypted-relay): pairing, the end-to-end encryption and what the relay can and can't see.
+- [Reading your Claude Code usage](https://swatch.lajward.dev/articles/claude-code-usage-limits): what the 5-hour and weekly numbers mean and where to read them, with links to Anthropic's help pages.
+
+## Optional
+
+- [Changelog](https://swatch.lajward.dev/changelog): what changed in each Mac version.
+- [Terms](https://swatch.lajward.dev/terms): licence, App Store subscriptions, acceptable use and trademarks.
+- [All guides](https://swatch.lajward.dev/articles/): the list of guides.
