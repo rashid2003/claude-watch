@@ -9,29 +9,30 @@ CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 fail=0
 bad() { echo "FAIL: $*"; fail=1; }
 ok() { echo "ok:   $*"; }
+HTML=(website/*.html website/articles/*.html)
 
 # 1. Nothing is loaded from another host (links and og:image are fine).
-if grep -nE '<(script|img|iframe|source)[^>]+src="https?://|<link[^>]+href="https?://[^"]*"[^>]*rel="(stylesheet|preconnect)"|<link[^>]+rel="(stylesheet|preconnect)"[^>]+href="https?://' website/*.html; then
+if grep -nE '<(script|img|iframe|source)[^>]+src="https?://|<link[^>]+href="https?://[^"]*"[^>]*rel="(stylesheet|preconnect)"|<link[^>]+rel="(stylesheet|preconnect)"[^>]+href="https?://' "${HTML[@]}"; then
   bad "external load in html"; else ok "no external loads in html"; fi
 if grep -nE '@import|url\(["'"'"']?https?:' website/assets/*.css; then bad "external load in css"; else ok "no external loads in css"; fi
 
 # 2. Future agents are only ever named as planned, or in the trademark notice. Cursor is gone.
-if grep -nE 'Codex|Gemini' website/*.html | grep -viE 'planned|trademark'; then
+if grep -nE 'Codex|Gemini' "${HTML[@]}" | grep -viE 'planned|trademark'; then
   bad "Codex or Gemini named without 'planned' (or outside the trademark notice)"; else ok "future agents always marked planned"; fi
-if grep -n 'Cursor' website/*.html; then bad "Cursor is named"; else ok "no Cursor"; fi
+if grep -n 'Cursor' "${HTML[@]}"; then bad "Cursor is named"; else ok "no Cursor"; fi
 
 # 3. Only the known addresses appear.
-extra=$(grep -ohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' website/*.html | sort -u | grep -vE '^(hello@lajward\.dev|you@example\.com)$' || true)
+extra=$(grep -ohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' "${HTML[@]}" | sort -u | grep -vE '^(hello@lajward\.dev|you@example\.com)$' || true)
 [ -z "$extra" ] && ok "only known email addresses" || bad "unexpected addresses: $extra"
 
 # 4. No pricing page, checkout or prices: Pro is an App Store subscription and the site shows no price.
 for f in pricing.html thanks.html assets/billing.js assets/terminal.js; do [ -e "website/$f" ] && bad "website/$f should be gone"; done
-if grep -nE 'pricing\.html|thanks\.html|billing\.js|terminal\.js|data-price=|data-checkout=|[Ss]tripe|billing\.sessionwatch|\$[0-9]' website/*.html website/assets/*.js; then
+if grep -nE 'pricing\.html|thanks\.html|billing\.js|terminal\.js|data-price=|data-checkout=|[Ss]tripe|billing\.sessionwatch|\$[0-9]' "${HTML[@]}" website/assets/*.js; then
   bad "pricing, billing or a price is still referenced"; else ok "no pricing, billing or prices"; fi
 
 # 4e. Compliance (docs/superpowers/specs/2026-12-07-launch-site.md): phrases the site must never use, in
 #     the text of any page, and the independence/trademark notice in every footer.
-for f in website/*.html; do
+for f in "${HTML[@]}"; do
   txt=$(sed -e 's/<[^>]*>/ /g' "$f")
   hits=$(echo "$txt" | grep -noiE 'every account|cap resets?|back the moment|unlimited|remote desktop|rotate accounts|official|partner|beat (the |your )?limits?|avoid (the |your )?limits?|24/7|while you sleep|unattended|share with your team|sign in with (Claude|ChatGPT|Google)|supercharge|seamless|revolutionary|magic' || true)
   [ -z "$hits" ] || bad "$f uses a banned phrase: $(echo $hits | head -c 200)"
@@ -69,30 +70,34 @@ ok "hero checked"
 
 # 4c. App visuals are the real screenshots: every one used exists as PNG + WebP, sits in a <picture>
 #     with a WebP source, and has width, height and alt text.
-for n in $(grep -ohE 'assets/shots/[a-z0-9-]+\.(png|webp)' website/*.html | sed 's/.*\///; s/\.[a-z]*$//' | sort -u); do
+for n in $(grep -ohE 'assets/shots/[a-z0-9-]+\.(png|webp)' "${HTML[@]}" | sed 's/.*\///; s/\.[a-z]*$//' | sort -u); do
   [ -f "website/assets/shots/$n.png" ] && [ -f "website/assets/shots/$n.webp" ] || bad "shot $n is missing its PNG or WebP"
 done
-imgs=$(grep -ohE '<img [^>]*assets/shots/[^>]*>' website/*.html)
+imgs=$(grep -ohE '<img [^>]*assets/shots/[^>]*>' "${HTML[@]}")
 [ -n "$imgs" ] || bad "no screenshots on the site"
 while IFS= read -r t; do
   [ -z "$t" ] && continue
   echo "$t" | grep -qE ' width="[0-9]+"' && echo "$t" | grep -qE ' height="[0-9]+"' && echo "$t" | grep -qE ' alt="[^"]{12,}"' \
     || bad "screenshot without width/height/alt: ${t:0:90}"
 done <<<"$imgs"
-pics=$(grep -oE '<picture[^>]*><source type="image/webp" srcset="assets/shots/[a-z0-9-]+\.webp"><img src="assets/shots/[a-z0-9-]+\.png"' website/*.html | wc -l | tr -d ' ')
+pics=$(grep -ohE '<picture[^>]*><source type="image/webp" srcset="(\.\./)?assets/shots/[a-z0-9-]+\.webp"><img src="(\.\./)?assets/shots/[a-z0-9-]+\.png"' "${HTML[@]}" | wc -l | tr -d ' ')
 [ "$pics" -eq "$(echo "$imgs" | wc -l | tr -d ' ')" ] || bad "a screenshot is not in a <picture> with a WebP source ($pics of $(echo "$imgs" | wc -l | tr -d ' '))"
 ok "screenshots checked"
 
-# 5. Every local link resolves (file, and #anchor where given).
-for f in website/*.html; do
+# 5. Every local link resolves (file, and #anchor where given), relative to the page's folder.
+for f in "${HTML[@]}"; do
   for href in $(grep -oE 'href="[^"#:]*\.html(#[a-z0-9-]+)?"|href="#[a-z0-9-]+"' "$f" | sed 's/href="//;s/"$//'); do
     file="${href%%#*}"; anchor=""; [[ "$href" == *"#"* ]] && anchor="${href#*#}"
-    target="$f"; [ -n "$file" ] && target="website/$file"
+    target="$f"; [ -n "$file" ] && target="$(dirname "$f")/$file"
     [ -f "$target" ] || { bad "$f → $href (no file)"; continue; }
     [ -z "$anchor" ] || grep -q "id=\"$anchor\"" "$target" || bad "$f → $href (no #$anchor)"
   done
 done
 ok "links checked"
+
+# 5b. SEO: titles, descriptions, canonical and og tags, JSON-LD (parses; FAQPage matches the visible FAQ),
+#     sitemap.xml, robots.txt, llms.txt, and every local link in the guides.
+node scripts/site-seo.mjs >"$OUT/seo.txt" 2>&1 && ok "seo (see $OUT/seo.txt)" || { grep FAIL "$OUT/seo.txt"; bad "seo checks (see $OUT/seo.txt)"; }
 
 # 6. Unit tests.
 node --test Tests/website/*.test.js >"$OUT/unit.txt" 2>&1 && ok "unit tests" || bad "unit tests (see $OUT/unit.txt)"
@@ -108,8 +113,8 @@ if [ ! -x "$CHROME" ]; then
 fi
 flags=(--headless=new --disable-gpu --hide-scrollbars --force-prefers-reduced-motion
        --allow-file-access-from-files --user-data-dir="$OUT/chrome")
-pages=()
-for f in website/*.html; do pages+=("$(basename "$f" .html)"); done
+pages=()   # paths under website/ without .html, e.g. index, articles/index
+for f in "${HTML[@]}"; do r="${f#website/}"; pages+=("${r%.html}"); done
 # Where each page is loaded from. 404.html uses root paths (/assets/...) because the host serves it at
 # any URL; a copy with those pointed at website/ stands in for it here.
 sed -E "s#(href|src)=\"/#\\1=\"file://$PWD/website/#g" website/404.html >"$OUT/404.html"
@@ -156,13 +161,14 @@ shot() { # shot <out.png> <width> <height> <url>
 
 while read -r _ n w sw sh; do
   [ "$sw" -le "$w" ] && ok "$n at $w: no horizontal overflow" || bad "$n at $w: content is ${sw}px wide"
+  p="$n"; n="${n//\//-}"   # the screenshot's name: articles/index -> articles-index
   h=$(( sh > 16000 ? 16000 : sh ))
   [ "$sh" -le 16000 ] || echo "note: $n at $w is ${sh}px tall; the screenshot stops at 16000px"
   if [ "$w" = 1440 ]; then
-    shot "$OUT/$n-1440.png" 1440 "$h" "file://$(page_path "$n")" || bad "screenshot $n-1440"
+    shot "$OUT/$n-1440.png" 1440 "$h" "file://$(page_path "$p")" || bad "screenshot $n-1440"
   else
     printf '<!doctype html><html><body style="margin:0;background:#000"><iframe src="file://%s" style="width:375px;height:%spx;border:0;display:block;margin-left:63px"></iframe></body></html>\n' \
-      "$(page_path "$n")" "$h" >"$OUT/frame-$n.html"
+      "$(page_path "$p")" "$h" >"$OUT/frame-$n.html"
     shot "$OUT/$n-375.png" 501 "$h" "file://$OUT/frame-$n.html" || bad "screenshot $n-375"
     sips -c "$h" 375 "$OUT/$n-375.png" >/dev/null 2>&1 || bad "crop $n-375"
   fi
