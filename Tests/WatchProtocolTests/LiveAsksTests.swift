@@ -128,6 +128,29 @@ final class LiveAsksTests: XCTestCase {
         XCTAssertEqual(l.asks?.allSatisfy { $0.kind == .choice }, true)
     }
 
+    func testEightAccountsFitWhenNothingIsWaiting() throws {
+        let accounts = (0..<10).map { account("acct-\($0)", name: "someone@some-long-domain-name-\($0).example.com (An Organisation)") }
+        let l = LiveLimits(Snapshot(at: now, accounts: accounts, queue: [], engineOwner: true, scanning: false, prompts: []))
+        XCTAssertEqual(l.accounts.count, LiveLimits.maxAccounts)
+        XCTAssertEqual(l.hidden, 10 - LiveLimits.maxAccounts)
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(l).count, LiveLimits.maxStateBytes)
+    }
+
+    func testFittingDropsExtraAccountsBeforeAsks() throws {
+        let wide = String(repeating: "پ", count: 300)
+        let accounts = (0..<8).map { account("acct-\($0)-" + UUID().uuidString, name: "someone@\(wide.prefix(90))-\($0).com (\(wide.prefix(60)))") }
+        let ps = (0..<3).map { i -> PendingPrompt in
+            var p = prompt("chat-\(i)/toolu_01ABCDEFGHIJKLMNOPQRSTUV", chat: "local_\(UUID().uuidString)", title: wide)
+            p.profileId = accounts[0].id
+            return p
+        }
+        let l = LiveLimits(Snapshot(at: now, accounts: accounts, queue: [], engineOwner: true, scanning: false, prompts: ps))
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(l).count, LiveLimits.maxStateBytes)
+        XCTAssertEqual(l.accounts.count, LiveLimits.fitAccounts)
+        XCTAssertEqual(l.hidden, 8 - LiveLimits.fitAccounts)
+        XCTAssertEqual(l.asks?.count, 3, "every prompt stays answerable")
+    }
+
     // MARK: Push categories
 
     func testPushCategories() {

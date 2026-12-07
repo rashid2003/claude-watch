@@ -6,7 +6,10 @@ import Foundation
 /// Live Activity payload at 4 KB) and uses plain numbers for times (seconds since 1970) so the iPhone decodes
 /// the pushed JSON the same way it decodes its own.
 public struct LiveLimits: Codable, Hashable, Sendable {
-    public static let maxAccounts = 4
+    /// The Lock Screen shows up to eight in a two-column grid; `fitted()` cuts back to `fitAccounts` when a push would be too big.
+    public static let maxAccounts = 8
+    /// What every push keeps room for, before it gives up any of the prompts waiting.
+    public static let fitAccounts = 4
 
     public struct Account: Codable, Hashable, Sendable, Identifiable {
         public var id: String
@@ -103,18 +106,21 @@ public struct LiveLimits: Codable, Hashable, Sendable {
         }
         // Keep `ProfileOrder` (running and recently active first); when there are too many, keep the ones that matter.
         var kept = rows
-        if rows.count > Self.maxAccounts {
-            let rank: (Account) -> Int = { a in
-                (a.state == .limited ? 1000 : 0) + (a.state == .working ? 500 : 0) + (a.state == .offline ? -500 : 0) + a.pressure
-            }
-            let keep = Set(rows.sorted { rank($0) > rank($1) }.prefix(Self.maxAccounts).map(\.id))
-            kept = rows.filter { keep.contains($0.id) }
-        }
+        if rows.count > Self.maxAccounts { kept = Self.keeping(Self.maxAccounts, of: rows) }
         let asks = LiveAsk.list(snap)
         self.init(accounts: kept, hidden: rows.count - kept.count, prompts: snap.prompts.count,
                   working: snap.sessions.filter(working).count, updated: snap.at.timeIntervalSince1970.rounded(),
                   asks: asks.isEmpty ? nil : asks)
         self = fitted()
+    }
+
+    /// The `count` accounts that matter most (limited, then working, then the busiest), in their original order.
+    static func keeping(_ count: Int, of rows: [Account]) -> [Account] {
+        let rank: (Account) -> Int = { a in
+            (a.state == .limited ? 1000 : 0) + (a.state == .working ? 500 : 0) + (a.state == .offline ? -500 : 0) + a.pressure
+        }
+        let keep = Set(rows.sorted { rank($0) > rank($1) }.prefix(count).map(\.id))
+        return rows.filter { keep.contains($0.id) }
     }
 
     /// "rashid@lajward.dev (Hamagan)" → ("lajward.dev", "Hamagan"): the user part is the same on every account.

@@ -89,16 +89,23 @@ extension LiveLimits {
     public static let maxStateBytes = 3200
 
     /// The same content, trimmed to fit `maxBytes` of JSON: first the long question texts go (the phone can
-    /// look them up), then asks from the end.
+    /// look them up), then accounts past `fitAccounts` (a prompt you can answer beats a fifth meter), then asks
+    /// from the end.
     public func fitted(maxBytes: Int = maxStateBytes) -> LiveLimits {
         var l = self
         func size() -> Int { (try? JSONEncoder().encode(l).count) ?? .max }
-        guard var asks = l.asks, size() > maxBytes else { return l }
-        for i in asks.indices.reversed() where asks[i].question != nil && size() > maxBytes {
-            asks[i].question = nil
-            l.asks = asks
+        if var asks = l.asks {
+            for i in asks.indices.reversed() where asks[i].question != nil && size() > maxBytes {
+                asks[i].question = nil
+                l.asks = asks
+            }
         }
-        while size() > maxBytes, !asks.isEmpty {
+        if size() > maxBytes, l.accounts.count > Self.fitAccounts {
+            let kept = Self.keeping(Self.fitAccounts, of: l.accounts)
+            l.hidden += l.accounts.count - kept.count
+            l.accounts = kept
+        }
+        while size() > maxBytes, var asks = l.asks, !asks.isEmpty {
             asks.removeLast()
             l.asks = asks.isEmpty ? nil : asks
         }
