@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Session Watch: follow and steer your Claude Code sessions from your iPhone</title>
-<meta name="description" content="Session Watch for iPhone and Mac streams the Claude Code sessions on your Mac to your phone. Read along, reply, answer permission prompts, approve plans and start new chats from anywhere, end-to-end encrypted.">
+<title>Session Watch: follow and steer Claude Code from your iPhone</title>
+<meta name="description" content="Session Watch for iPhone and Mac streams your Claude Code sessions to your phone. Read along, reply, answer prompts, approve plans and start new chats.">
 <link rel="canonical" href="https://swatch.lajward.dev/">
 <meta property="og:title" content="Session Watch: your coding-agent sessions, on your iPhone">
 <meta property="og:description" content="Follow the Claude Code sessions on your Mac from your iPhone. Reply, answer prompts, approve plans and start new chats, end-to-end encrypted.">
@@ -29,6 +29,120 @@ document.documentElement.classList.add("js");
   l.rel = "preload"; l.as = "image"; l.href = "assets/buddy/" + c + "-busy.webp";
   document.head.appendChild(l);
 })();
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "@id": "https://swatch.lajward.dev/#org",
+  "name": "Lajward",
+  "url": "https://swatch.lajward.dev/",
+  "email": "hello@lajward.dev",
+  "logo": "https://swatch.lajward.dev/assets/icon-512.png"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "@id": "https://swatch.lajward.dev/#site",
+  "name": "Session Watch",
+  "url": "https://swatch.lajward.dev/",
+  "inLanguage": "en",
+  "publisher": {
+    "@id": "https://swatch.lajward.dev/#org"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "@id": "https://swatch.lajward.dev/#app",
+  "name": "Session Watch",
+  "description": "Follow and steer the Claude Code sessions on your Mac from your iPhone: read them as they stream, reply, answer permission prompts, approve plans and start new chats, end-to-end encrypted.",
+  "url": "https://swatch.lajward.dev/",
+  "image": "https://swatch.lajward.dev/assets/icon-512.png",
+  "screenshot": "https://swatch.lajward.dev/assets/shots/mac-chats.png",
+  "operatingSystem": "macOS 14, iOS 18",
+  "applicationCategory": "DeveloperApplication",
+  "softwareVersion": "0.9.0",
+  "publisher": {
+    "@id": "https://swatch.lajward.dev/#org"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What does Session Watch do?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It lets you follow and steer the Claude Code sessions on your Mac from your iPhone. You can read a session as it streams, reply, stop it, answer permission prompts and questions, approve plans and start new chats. The Mac app runs in the menu bar and does the work on your Mac."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which agents does it work with?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Claude Code today, both in the terminal and as Code sessions in the Claude desktop app. Support for Codex and Gemini CLI is planned, with no date yet."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does my code go through your servers?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Only as encrypted messages the relay cannot read. The keys are made on your devices and pinned when you pair, so the relay forwards ciphertext. If you'd rather not use the relay at all, connect directly over Tailscale. Notifications are the exception: they go through Apple's push service and carry a short summary, such as the chat title and the command waiting for you. Privacy in full."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does my Mac have to stay on?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Your sessions run on your Mac, so it needs to be on and online for the phone to reach them. While a chat is working, Session Watch keeps the Mac from going to sleep on its own. A Mac mini at home works well for this."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need an account?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. There is no Session Watch account; you pair your phone with a QR code and a 6-digit code. Claude Code stays signed in to your own account on your Mac, and Session Watch never sees or stores your password."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How much does it cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The Mac app is free to download. Session Watch Pro is an in-app subscription in the iPhone app, billed by Apple; the price is shown in the App Store."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why isn't the Mac app in the Mac App Store?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Because the App Store sandbox would stop it from doing its job. It needs to read Claude Code's files in your home folder and use Accessibility to answer prompts in desktop app windows, which sandboxed apps can't do. It ships as a signed, notarized download instead."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is Session Watch made by Anthropic?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Session Watch is an independent product, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC."
+      }
+    }
+  ]
+}
 </script>
 </head>
 <body>
