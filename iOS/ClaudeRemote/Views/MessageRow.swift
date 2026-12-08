@@ -1,9 +1,13 @@
 import SwiftUI
+import UIKit
 import WatchProtocol
 
 /// One transcript line, terminal style: "> you", plain assistant text, "● tool ✓", red errors.
 struct MessageRow: View {
     let message: ChatMessage
+    /// A reply that just arrived: typed out instead of shown at once. `typed` fires when it is all shown.
+    var typing = false
+    var typed: () -> Void = {}
 
     var body: some View {
         switch message.kind {
@@ -30,11 +34,18 @@ struct MessageRow: View {
     }
 
     private var assistant: some View {
-        Text(Self.markdown(message.text))
-            .font(Theme.mono)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
+        Group {
+            if typing {
+                TypedReply(text: message.text, done: typed)
+            } else {
+                MarkdownView(text: message.text)
+            }
+        }
+        .font(Theme.mono)
+        .padding(.horizontal, 8)
+        .contextMenu {
+            Button { UIPasteboard.general.string = message.text } label: { Label("Copy reply", systemImage: "doc.on.doc") }
+        }
     }
 
     private var tool: some View {
@@ -83,17 +94,37 @@ struct MessageRow: View {
         .padding(.horizontal, 8)
     }
 
-    @MainActor private static var cache: [String: AttributedString] = [:]
-
     /// Inline markdown (bold, code, links) with line breaks kept; plain text if it doesn't parse.
-    @MainActor static func markdown(_ text: String) -> AttributedString {
-        if let hit = cache[text] { return hit }
-        let parsed = (try? AttributedString(markdown: text,
-                                            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-        if cache.count > 500 { cache.removeAll() }
-        cache[text] = parsed
-        return parsed
+    @MainActor static func markdown(_ text: String) -> AttributedString { Markdown.inline(text) }
+}
+
+/// A reply typed out over a second or so, with a block cursor, then shown in full. Long replies type
+/// faster, so none takes longer than about 1.8 s; the text may still grow while it types.
+struct TypedReply: View {
+    let text: String
+    let done: () -> Void
+    @State private var shown = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let finished = shown >= text.count
+        Group {
+            if finished {
+                MarkdownView(text: text)
+            } else {
+                MarkdownView(text: String(text.prefix(shown)) + "\u{00A0}▍", cache: false)
+            }
+        }
+        .task(id: text) {
+            if reduceMotion { shown = text.count; done(); return }
+            let step = max(3, text.count / 54)   // ~54 frames of 33 ms
+            while shown < text.count {
+                try? await Task.sleep(for: .milliseconds(33))
+                if Task.isCancelled { return }
+                shown = min(text.count, shown + step)
+            }
+            done()
+        }
     }
 }
 
@@ -301,4 +332,27 @@ struct LocalReplyRow: View {
         .padding()
     }
     .screenBackground()
+}
+
+/// The live "✻ writing···" line at the end of a chat while Claude works on its reply.
+struct WritingIndicator: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            BusyGlyph(color: Theme.clay)
+            TimelineView(.periodic(from: .now, by: 0.4)) { ctx in
+                let dots = Int(ctx.date.timeIntervalSinceReferenceDate / 0.4) % 4
+                Text(text + String(repeating: "·", count: dots))
+                    .foregroundStyle(Theme.clay.opacity(0.85))
+                    .contentTransition(.identity)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(Theme.monoSmall)
+        .padding(.horizontal, 8)
+        .padding(.top, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Claude is \(text)")
+    }
 }

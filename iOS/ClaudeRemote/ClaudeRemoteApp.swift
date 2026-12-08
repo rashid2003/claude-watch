@@ -43,7 +43,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// Demo knobs, for screenshots of every state (launch arguments such as `-demoState offline` land in
     /// UserDefaults): `demoState` offline | reconnecting | waiting | empty | busy, `demoToast` ok | error,
-    /// `demoOpen` chat:<id> | account:<id>, `demoTab` accounts | mac, `demoLock` 1, `demoMacs` 2, `demoLive` 1 | busy.
+    /// `demoOpen` chat:<id> | account:<id>, `demoTab` accounts | mac, `demoLock` 1, `demoMacs` 2, `demoLive` 1 | busy,
+    /// `demoReply` <seconds> (a reply arrives that long after launch), `demoLong` <messages> (the open chat's
+    /// transcript is that long, with very long replies: for scrolling and speed).
     static func demo(_ key: String) -> String? {
         isDemo ? UserDefaults.standard.string(forKey: key) : nil
     }
@@ -68,6 +70,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if demo("demoLive") != nil {   // shows the Live Activity with the fixtures, for screenshots
             store.live.start()
             store.live.update(demo("demoLive") == "busy" ? Fixtures.busySnapshot : Fixtures.snapshot, macName: "MacBook Pro")
+        }
+        if let after = demo("demoReply").flatMap(Double.init) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(after))
+                store.demoAppend(ChatMessage(id: "demo-reply", kind: .assistant, at: Date(), text: Fixtures.markdownReply))
+            }
         }
         if let open = demo("demoOpen") {
             if open.hasPrefix("chat:") { store.deepLink = .chat(String(open.dropFirst(5))) }

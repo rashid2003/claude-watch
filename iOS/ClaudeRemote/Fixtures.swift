@@ -160,7 +160,31 @@ enum Fixtures {
         ChatMessage(id: "m5", kind: .tool, at: now.addingTimeInterval(-560), text: "Searched relayhost",
                     toolName: "Grep", toolOK: nil),
         ChatMessage(id: "m6", kind: .error, at: now.addingTimeInterval(-550), text: "API Error: overloaded"),
+        ChatMessage(id: "m7", kind: .assistant, at: now.addingTimeInterval(-540), text: markdownReply),
     ]
+
+    static let markdownReply = """
+    ## Found it
+
+    Mail bounces because **SPF** doesn't list the relay. Two fixes:
+
+    1. Add the relay to the `TXT` record
+    2. Re-check with `dig` once DNS updates
+    - [x] MX records point at the mail host
+    - [ ] SPF includes the relay
+
+    ```sh
+    $ dig +short TXT lajward.dev
+    "v=spf1 include:relay.example.net -all" # after the fix
+    ```
+
+    > DNS can take up to an hour to update.
+
+    | record | now | needed |
+    |---|---|---|
+    | MX | ok | ok |
+    | SPF | missing relay | `include:relay` |
+    """
 
     static let folders: [FolderSuggestion] = [
         FolderSuggestion(cwd: "/Users/rashid/Development/claude-watch", lastUsedAt: now.addingTimeInterval(-300), trusted: true),

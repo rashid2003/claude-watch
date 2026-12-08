@@ -755,6 +755,13 @@ final class RemoteStore {
         }
     }
 
+    /// Demo only (`-demoReply <seconds>`): a reply arriving while the chat is open, to see it typed out.
+    func demoAppend(_ m: ChatMessage) {
+        guard isPreview else { return }
+        messages.append(m)
+        messageIndex[m.id] = messages.count - 1
+    }
+
     private func rebuildIndex() {
         messageIndex = Dictionary(messages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { _, b in b })
     }
