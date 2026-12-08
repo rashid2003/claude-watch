@@ -154,6 +154,9 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             case .done: c.title = "Moved “\(m.title)”"; c.body = "Now in \(m.to.label)."
             default: c.title = "Couldn't move “\(m.title)”"; c.body = m.note ?? m.status.rawValue
             }
+        case .edited(let e):
+            c.title = e.status == .done ? "\(e.action.done) “\(e.title)”" : "Couldn't \(e.action.label) “\(e.title)”"
+            c.body = e.outcome
         }
         c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))

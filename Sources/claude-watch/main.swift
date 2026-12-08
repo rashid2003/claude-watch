@@ -244,6 +244,8 @@ func describe(_ e: WatchEvent) -> (String, String) {
     case .moved(let m):
         return m.status == .done ? ("Moved “\(m.title)”", "Now in \(m.to.label).")
                                  : ("Couldn't move “\(m.title)”", m.note ?? m.status.rawValue)
+    case .edited(let e):
+        return (e.status == .done ? "\(e.action.done) “\(e.title)”" : "Couldn't \(e.action.label) “\(e.title)”", e.outcome)
     }
 }
 

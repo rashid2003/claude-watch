@@ -60,6 +60,10 @@ public enum Paths {
     public static var uploads: URL { support.appendingPathComponent("uploads") }
     /// Commands run from the phone in a terminal window: what ran, its output and exit status (`CommandRuns`).
     public static var commandRuns: URL { support.appendingPathComponent("commands") }
+    /// Renames / archives / deletes of desktop chats waiting for their window to close, and recent finished ones.
+    public static var chatEdits: URL { support.appendingPathComponent("chat-edits.json") }
+    /// Desktop chats deleted from the phone with their window closed: record + transcripts, one folder each.
+    public static var deletedChats: URL { support.appendingPathComponent("deleted-chats") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
     /// The secret `claude-watch hook-event` sends to the bridge's `/v1/hook` (0600).

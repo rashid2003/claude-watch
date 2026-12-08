@@ -52,6 +52,21 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// Between willSleep and didWake: the relay stays off (it said "away") until the Mac is back.
     private var asleep = false
     private let work = DispatchQueue(label: "claude-watch.remote-actions")
+    /// Rename / archive / delete / end from the phone, each chat its own agent's way.
+    private lazy var chats: ChatManager = {
+        let monitor = monitor
+        return ChatManager(
+            edits: monitor.edits,
+            profiles: { monitor.desktopProfiles },
+            isRunning: { ClaudeProcesses.pid(for: $0, in: ClaudeProcesses.list()) != nil },
+            transcripts: { info in
+                let ids = (info.cliSessionId.map { [$0] } ?? []) + info.priorCliSessionIds
+                return monitor.sync { m in ids.flatMap { m.transcriptURLs(cliSessionId: $0) } }
+            },
+            window: { action, title, chat, profile, verify in
+                DesktopActions.manageInWindow(action, title: title, session: chat, profile: profile, verify: verify)
+            })
+    }()
     /// CLI dirs and whether the `claude` CLI is found: looked up off the snapshot path, at most once a minute.
     private var cliInfo: (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)?
     private var cliInfoLoading = false
@@ -610,6 +625,21 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             }
         case .openOnMac(let id):
             guard session(id) != nil else { return (404, "That chat isn't listed on the Mac any more") }
+        case .manageChat(let id, let action, _):
+            if CommandRuns.isId(id) {
+                guard CommandRuns.state(id) != nil else { return (404, "That terminal session isn't on the Mac any more") }
+                break
+            }
+            // Unarchiving acts on a chat the list doesn't show; the manager finds it by id.
+            guard let s = session(id) else {
+                return action == .unarchive ? nil : (404, "That chat isn't listed on the Mac any more")
+            }
+            if let why = ChatActions.unsupportedReason(action, s.info) { return (409, "Can't \(action.label) this chat: \(why)") }
+            if action == .archive || action == .delete, s.activity == .working || s.activity == .waiting || runner.isRunning(sessionId: id) {
+                return (409, "Claude is busy in this chat. Stop it first, or try again when it's done")
+            }
+        case .restartEdit(let id), .cancelEdit(let id):
+            guard monitor.edits.pending.contains(where: { $0.id == id }) else { return (404, "That change isn't waiting any more") }
         default: break
         }
         return nil
@@ -895,6 +925,26 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             monitor.refreshNow()
             DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in self?.monitor.refreshNow() }
             return result(r.map { _ in "Opened a terminal session. It's in your chats" })
+
+        case .manageChat(let id, let action, let title):
+            let o = chats.perform(action, chatId: id, chat: session(id)?.info, title: title)
+            monitor.refreshNow()
+            return (o.ok ? .done : .failed, o.message)
+
+        case .restartEdit(let id):
+            guard let e = monitor.edits.pending.first(where: { $0.id == id }) else { return (.failed, "That change isn't waiting any more") }
+            let (stuck, finished, waiting) = monitor.restartAndRunEdits(only: [id])
+            if !stuck.isEmpty {
+                return (.failed, "Couldn't quit \(stuck.map(\.name).joined(separator: ", ")) (a dialog may be open in it). "
+                        + "The change still waits: it's done when that window closes")
+            }
+            if let f = finished.first(where: { $0.id == id }) { return (f.status == .done ? .done : .failed, f.outcome) }
+            if !waiting.isEmpty { return (.failed, "\(e.profileName) restarted but the change is still waiting. Try again") }
+            return (.done, "Restarted \(e.profileName)")
+
+        case .cancelEdit(let id):
+            guard let e = monitor.cancelEdit(id) else { return (.failed, "That change isn't waiting any more") }
+            return (.done, "Cancelled: “\(e.title)” stays as it is")
         }
     }
 
@@ -1132,6 +1182,12 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             note = PushNote(category: PushCategory.account, title: "\(p.name) nearing its \(k == .weekly ? "weekly" : "5-hour") limit",
                             body: "At this pace it hits the cap in ~\(Fmt.duration(at.timeIntervalSinceNow)).",
                             collapseId: "acct-" + p.id, userInfo: ["profileId": p.id])
+        case .edited(let e) where e.status == .failed:
+            // A queued change that ran on its own (its window closed) and failed: the phone isn't watching for it.
+            push(PushNote(category: PushCategory.chat, title: "Couldn't \(e.action.label) “\(e.title)”", body: e.note ?? "unknown error",
+                          threadId: e.sessionId, collapseId: "edit-" + e.id, userInfo: ["chatId": e.sessionId, "profileId": e.profileId]),
+                 .failed)
+            note = nil
         default: note = nil
         }
         if let note { push(note, .account) }

@@ -13,7 +13,7 @@ enum Fixtures {
                         activity: SessionStatus.Activity, last: TranscriptTail.Last = .assistantDone,
                         tasks: [TaskItem] = [], limit: RateLimitHit? = nil, work: LiveWork? = nil) -> SessionStatus {
         let at = now.addingTimeInterval(-minutesAgo * 60)
-        return SessionStatus(
+        var s = SessionStatus(
             info: SessionInfo(id: id, cliSessionId: "cli-\(id)", priorCliSessionIds: [], profileId: profile,
                               accountUuid: "acct-\(profile)", title: title, cwd: cwd, model: "claude-opus",
                               permissionMode: "default", lastActivityAt: at, isArchived: false, desktopError: nil,
@@ -21,6 +21,8 @@ enum Fixtures {
             activity: activity,
             tail: TranscriptTail(last: last, lastAt: at, lastRateLimit: limit, lastSuccessAt: at),
             tasks: tasks, tokens5h: 120_000, tokens7d: 2_400_000, work: work)
+        s.info.actions = ChatActions.supported(s.info).map(\.rawValue)   // swipe left shows what it supports
+        return s
     }
 
     /// A busy chat as the open-chat panel sees it: a command running, subagents and background tasks.

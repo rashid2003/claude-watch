@@ -842,6 +842,13 @@ final class RemoteStore {
         Task { await simulate(c) }
     }
 
+    /// Renames / archives / deletes / ends a chat (`ChatAction`), or restarts / cancels its waiting change, and says
+    /// what the Mac did: done, or queued until its window closes (and why). Failures toast on their own.
+    func manage(_ c: RemoteCommand) async {
+        guard let j = await perform(c), j.status == .done else { return }
+        toast = Toast(message: j.reason ?? c.label, isError: false)
+    }
+
     /// Writes what waits in the outbox for this Mac: over the socket (live), or as REST posts (older Macs).
     private func flush(_ m: MacLink) {
         guard m.canSend, let client = m.client else { return }

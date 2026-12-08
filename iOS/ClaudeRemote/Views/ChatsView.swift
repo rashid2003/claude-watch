@@ -6,6 +6,9 @@ struct ChatsView: View {
     @Environment(RemoteStore.self) private var store
     @State private var search = ""
     @SceneStorage("chats.account") private var accountFilter: String?   // account id; nil = all
+    /// The row slid open (one at a time), and the rename / confirm waiting on the user.
+    @State private var openSwipe: String?
+    @State private var manageRequest: ChatManageRequest?
     var scrollToTop = 0
 
     private struct Groups {
@@ -65,6 +68,7 @@ struct ChatsView: View {
         .remoteHeader()
         .searchable(text: $search, prompt: "search chats")
         .refreshable { store.reconnect() }
+        .chatManageDialogs($manageRequest)
         .onChange(of: store.snapshot?.accounts.map(\.id)) { _, ids in
             // The chosen account went away (signed out, merged): fall back to all.
             if let f = accountFilter, let ids, !ids.contains(f) { accountFilter = nil }
@@ -83,13 +87,18 @@ struct ChatsView: View {
                 Circle().fill(color).frame(width: 6, height: 6)
             }
             ForEach(rows) { s in
-                NavigationLink(value: ChatRoute(id: s.id)) { SessionRowView(session: s, showAccount: accountFilter == nil) }
-                    .buttonStyle(.row)
-                    .foregroundStyle(.primary)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                    // The lazy stack keys rows by id across sections; a chat moving from working to recent
-                    // could otherwise keep showing its old row.
-                    .id("\(title)/\(s.id)")
+                let items = ChatManageItems(session: store.session(s.id) ?? s, store: store) { manageRequest = $0 }
+                SwipeRow(id: s.id, open: $openSwipe, leading: items.leading, trailing: items.trailing) {
+                    NavigationLink(value: ChatRoute(id: s.id)) { SessionRowView(session: s, showAccount: accountFilter == nil) }
+                        .buttonStyle(.row)
+                        .foregroundStyle(.primary)
+                        .background(Theme.background)
+                }
+                .contextMenu { items.menuItems }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                // The lazy stack keys rows by id across sections; a chat moving from working to recent
+                // could otherwise keep showing its old row.
+                .id("\(title)/\(s.id)")
             }
         }
     }

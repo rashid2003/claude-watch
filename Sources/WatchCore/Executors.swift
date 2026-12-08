@@ -338,6 +338,16 @@ public enum UIRetry {
         }
     }
 
+    /// ⌘ + key (e.g. 0: ⌘A).
+    static func keyWithCommand(_ code: CGKeyCode, pid: Int32) {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down)
+            e?.flags = .maskCommand
+            e?.postToPid(pid)
+        }
+    }
+
     static func key(_ code: CGKeyCode, pid: Int32) {
         let src = CGEventSource(stateID: .hidSystemState)
         CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true)?.postToPid(pid)
