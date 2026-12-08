@@ -17,6 +17,8 @@ public enum DeliveryFallback: String, Codable, Sendable, CaseIterable {
     case startInBackground
     /// Bring the chat up on the Mac's screen, for when someone can get to the Mac.
     case openOnMac
+    /// End the `claude` running in the Mac's terminal (a hard stop; the chat stays and can be continued later).
+    case endInTerminal
 
     /// The phone's button label (house style: lowercase).
     public var label: String {
@@ -25,6 +27,7 @@ public enum DeliveryFallback: String, Codable, Sendable, CaseIterable {
         case .takeOver: "continue in background"
         case .startInBackground: "start in background"
         case .openOnMac: "open on mac"
+        case .endInTerminal: "end claude in the terminal"
         }
     }
 
@@ -38,6 +41,9 @@ public enum DeliveryFallback: String, Codable, Sendable, CaseIterable {
                 + "the Mac locked. Resume it in a terminal later with claude --resume."
         case .startInBackground: "Starts the chat as a background run on the Mac. No Claude window is needed."
         case .openOnMac: "Opens the chat on the Mac's screen, for when someone is at the Mac."
+        case .endInTerminal:
+            "Ends the claude running in the Mac's terminal: whatever it was doing stops. Nothing is lost; continue the chat "
+                + "later from the phone (it runs in the background) or with claude --resume."
         }
     }
 }
@@ -69,6 +75,10 @@ public enum DeliveryIssue: String, Codable, Sendable, CaseIterable {
     case notConfirmed
     /// A stop for a terminal chat whose keys couldn't be pressed.
     case stopFailed
+    /// The prompt the phone answered is gone, and the chat waits on a different one now.
+    case promptChanged
+    /// "Always" was asked for a terminal prompt the hook doesn't hold: the terminal's own dialog can't be told it.
+    case alwaysNeedsHook
 
     public var reason: String {
         switch self {
@@ -96,6 +106,10 @@ public enum DeliveryIssue: String, Codable, Sendable, CaseIterable {
             "The Mac took the answer but hasn't confirmed the question closed."
         case .stopFailed:
             "Couldn't press Esc in this chat's terminal."
+        case .promptChanged:
+            "That prompt is gone, and the chat is waiting on a different one now. This answer wasn't used."
+        case .alwaysNeedsHook:
+            "“Always” can't be given to this terminal prompt: the prompt hook isn't holding it."
         }
     }
 
@@ -125,7 +139,11 @@ public enum DeliveryIssue: String, Codable, Sendable, CaseIterable {
         case .notConfirmed:
             "It may still go through: watch the chat. If the question stays, try again or continue in background."
         case .stopFailed:
-            "Try again, or continue in background with a message telling Claude to stop."
+            "Try again, or end claude in the terminal (a hard stop; the chat stays and can be continued)."
+        case .promptChanged:
+            "Answer the prompt that is showing now."
+        case .alwaysNeedsHook:
+            "Allow once instead. For “always” from the phone, keep the prompt hook on (Session Watch → Settings on the Mac)."
         }
     }
 
@@ -134,13 +152,15 @@ public enum DeliveryIssue: String, Codable, Sendable, CaseIterable {
         let list: [DeliveryFallback]
         switch self {
         case .macLocked, .noAccessibility, .terminalClosed: list = [.takeOver, .retry]
-        case .terminalNotFront, .keyIgnored, .notConfirmed, .stopFailed: list = [.retry, .takeOver]
+        case .terminalNotFront, .keyIgnored, .notConfirmed: list = [.retry, .takeOver]
+        case .stopFailed: list = [.retry, .endInTerminal]
         case .promptNotOnScreen: list = [.takeOver]
         case .desktopStillOpen, .desktopUnreachable: list = [.retry, .openOnMac]
         case .newChatNoMessageBox: list = [.startInBackground, .retry]
-        case .alreadyAnswered: list = []
+        case .alreadyAnswered, .promptChanged: list = []
+        case .alwaysNeedsHook: list = [.takeOver]
         }
-        return terminal ? list : list.filter { $0 != .takeOver }
+        return terminal ? list : list.filter { $0 != .takeOver && $0 != .endInTerminal }
     }
 
     /// Not a failure: the phone shows it as done.
@@ -193,4 +213,12 @@ public enum TakeOverMessage {
         }
         return lead + " " + body
     }
+}
+
+/// `POST /v1/chats/{id}/take-over`: end the `claude` in the chat's terminal and, with `text`, continue the chat as a
+/// background run from that message (no text: only end it, a hard stop).
+public struct TakeOverBody: Codable, Sendable {
+    public var requestId: String
+    public var text: String?
+    public init(requestId: String = UUID().uuidString, text: String? = nil) { self.requestId = requestId; self.text = text }
 }

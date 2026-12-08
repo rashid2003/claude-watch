@@ -35,8 +35,11 @@ public struct TerminalInjector: Sendable {
     public static func pressedThroughSystemEvents(_ message: String) -> Bool { message.hasSuffix("in \(terminalApp.name)") }
 
     /// The live registry entry of the `claude` process holding this chat open.
-    static func entry(for session: SessionInfo, in dataDir: URL,
-                             isAlive: (RegistryEntry) -> Bool = TerminalSessionIndex.processAlive) -> RegistryEntry? {
+    public static func entry(for session: SessionInfo, in dataDir: URL) -> RegistryEntry? {
+        entry(for: session, in: dataDir, isAlive: TerminalSessionIndex.processAlive)
+    }
+
+    static func entry(for session: SessionInfo, in dataDir: URL, isAlive: (RegistryEntry) -> Bool) -> RegistryEntry? {
         let dir = dataDir.appendingPathComponent("sessions")
         let ids = Set([session.cliSessionId, session.id].compactMap { $0 })
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])

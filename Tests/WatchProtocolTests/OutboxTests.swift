@@ -114,11 +114,13 @@ final class OutboxTests: XCTestCase {
         o.add(cmd, effect: eff, online: true, now: t0)
         o.markSent("c1", now: t0)
         o.apply(ack: LiveAck(cid: "c1", job: "j", st: .running), now: t0)
-        o.tick(now: t0 + 9, state: st)
+        o.tick(now: t0 + 10, state: st)                // the Mac's own check (up to ~15 s) still runs: no verdict yet
         XCTAssertEqual(o["c1"]?.state, .accepted)
-        o.tick(now: t0 + 60)                        // without state: no prompt check, accepted never times out
+        o.tick(now: t0 + 44, state: st)
         XCTAssertEqual(o["c1"]?.state, .accepted)
-        o.tick(now: t0 + 10, state: st)
+        o.tick(now: t0 + 600)                       // without state: no prompt check, accepted never times out
+        XCTAssertEqual(o["c1"]?.state, .accepted)
+        o.tick(now: t0 + 45, state: st)
         XCTAssertEqual(o["c1"]?.state, .failed)
         XCTAssertEqual(o["c1"]?.reason, Outbox.reasonStillOpen)
         // Retry with the same cid.

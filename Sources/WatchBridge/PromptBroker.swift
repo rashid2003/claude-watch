@@ -32,7 +32,7 @@ public final class PromptBroker: @unchecked Sendable {
     private var tombstones: [Tombstone] = []
     /// How long a tombstone lasts. Tool use ids are unique, so a long life only costs memory; it covers a tool
     /// that runs a while after it was allowed (its `tool_result` lands only when it finishes).
-    public static let tombstoneLife: TimeInterval = 600
+    public static let tombstoneLife: TimeInterval = 3600
     /// Chat title and profile for a desktop session id.
     public var describe: ((String) -> (title: String, profileId: String)?)?
     /// What to do with a terminal hook request (see `HookHold`). Unset: the hook is told to defer at once.
@@ -71,6 +71,11 @@ public final class PromptBroker: @unchecked Sendable {
     }
 
     public var prompts: [PendingPrompt] { lock.withLock { pending.values.map(\.prompt).sorted { $0.at < $1.at } } }
+
+    /// The tool call a prompt held now or earlier was for (nil: unknown, or the request named none). Kept after the
+    /// prompt is gone, so an answer that arrives for a handed-back hook prompt finds the transcript's copy.
+    public func toolUseId(promptId: String) -> String? { lock.withLock { pending[promptId]?.toolUseId ?? heldToolUse[promptId] } }
+    private var heldToolUse: [String: String] = [:]
 
     /// An answered prompt: its chat, its tool call (when known) and when it was answered.
     public struct Tombstone: Sendable, Equatable {
@@ -245,6 +250,10 @@ public final class PromptBroker: @unchecked Sendable {
                                    viewOnlyReason: answerable ? nil : ViewOnlyReason.unreadQuestion)
         lock.withLock {
             pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId)
+            if let toolUseId {
+                if heldToolUse.count > 512 { heldToolUse.removeAll() }
+                heldToolUse[prompt.id] = toolUseId
+            }
             if hook { log(chatId: sessionId, toolUseId: toolUseId, .held) }
         }
         onChange?(prompts)

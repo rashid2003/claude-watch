@@ -33,6 +33,9 @@ public enum BridgeCommand: Sendable {
     case cancelScheduledContinue(chatId: String)
     /// Bring the chat up where it runs on the Mac: its terminal (a new one if none is open) or its Claude window.
     case openOnMac(chatId: String)
+    /// End the `claude` in the chat's terminal and continue it as a background run with `text` (nil: only end it).
+    /// The fallback when keys can't reach the terminal (locked or sleeping Mac, no Accessibility, closed window).
+    case takeOver(chatId: String, text: String?)
     /// Open a new terminal window in `cwd` and type `command` (only when the Mac's Settings allow it).
     case runCommand(cwd: String, command: String)
 
@@ -61,6 +64,7 @@ public enum BridgeCommand: Sendable {
         case .scheduleContinue: "schedule-continue"
         case .cancelScheduledContinue: "schedule-cancel"
         case .openOnMac: "open"
+        case .takeOver: "take-over"
         case .runCommand: "run-command"
         }
     }
@@ -70,7 +74,8 @@ public enum BridgeCommand: Sendable {
         // A line typed into a terminal session (`CommandRuns` ids) is a command run on the Mac: kept like `runCommand`.
         case .reply(let c, let text) where c.hasPrefix("cmd-"): c + " $ " + String(text.prefix(500))
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
-        case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c): c
+        case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c),
+             .takeOver(let c, _): c
         case .newChat(let p, _, _, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
@@ -852,6 +857,7 @@ public final class BridgeServer: @unchecked Sendable {
         case ("chats", 3, "schedule-continue"): cmd = req.decode(ScheduleContinueBody.self).map { .scheduleContinue(chatId: p[1], at: $0.at) }
         case ("chats", 3, "schedule-cancel"): cmd = .cancelScheduledContinue(chatId: p[1])
         case ("chats", 3, "open"): cmd = .openOnMac(chatId: p[1])
+        case ("chats", 3, "take-over"): cmd = req.decode(TakeOverBody.self).map { .takeOver(chatId: p[1], text: $0.text) }
         case ("replies", 3, "cancel"): cmd = .cancelReply(id: p[1])
         case ("replies", 3, "send-now"): cmd = .sendNow(id: p[1])
         case ("queue", 3, "retry"): cmd = .retry(itemId: p[1])
