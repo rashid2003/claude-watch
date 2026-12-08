@@ -288,6 +288,12 @@ public enum DesktopActions {
         return t == word || ["chat", "session", "conversation"].contains { t == word + " " + $0 }
     }
 
+    /// A row's menu button: "More", "More options", "Open menu", "…".
+    static func isMoreButton(_ title: String) -> Bool {
+        let t = title.lowercased().trimmingCharacters(in: .whitespaces)
+        return t.contains("more") || t.contains("option") || t.contains("menu") || t == "…" || t == "..."
+    }
+
     /// A sidebar entry's text is the chat's title (whitespace and a trailing time or badge aside).
     static func rowMatches(_ texts: [String], title: String) -> Bool {
         let want = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -349,13 +355,15 @@ public enum DesktopActions {
             return nil
         }
         if AXUIElementPerformAction(row, kAXShowMenuAction as CFString) == .success, let item = find() { return item }
-        let parent = UIRetry.attr(row, kAXParentAttribute).map { $0 as! AXUIElement }
-        let more = ([row] + (parent.map { [$0] } ?? [])).flatMap { buttons(in: $0) }.first { b in
-            let t = b.title.lowercased()
-            return t.contains("more") || t.contains("option") || t.contains("menu") || t == "…" || t == "..."
+        // The row's own "more" button; else its parent's, only when the parent holds exactly one (a parent that is
+        // the whole sidebar holds every row's: pressing the first could act on another chat).
+        func moreButtons(_ el: AXUIElement) -> [Button] { buttons(in: el).filter { isMoreButton($0.title) } }
+        var more = moreButtons(row)
+        if more.isEmpty, let parent = UIRetry.attr(row, kAXParentAttribute).map({ $0 as! AXUIElement }) {
+            more = moreButtons(parent)
         }
-        if let more, AXUIElementPerformAction(more.el, kAXPressAction as CFString) == .success { return find() }
-        return nil
+        guard more.count == 1, AXUIElementPerformAction(more[0].el, kAXPressAction as CFString) == .success else { return nil }
+        return find()
     }
 
     /// Menu items on screen under `root` (a native context menu hangs off the app, a web one off the window).
