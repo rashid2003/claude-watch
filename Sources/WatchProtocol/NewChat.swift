@@ -40,11 +40,15 @@ public struct NewChatSupport: Codable, Hashable, Sendable {
     /// The Mac takes attachments (`POST /v1/uploads`, `NewChatBody.attachments`) up to this many bytes a file. Nil
     /// from older Macs: phones show no attach button then.
     public var attachmentMaxBytes: Int?
+    /// The Mac also takes attachments on replies to existing chats (`ReplyBody.attachments`), same limits. Nil from
+    /// older Macs: phones show the attach button only on the new-chat sheet then.
+    public var replyAttachments: Bool?
 
     public init(cliFound: Bool, cliDirs: [CLIDir], terminalApp: TerminalApp = .terminal, runCommandAllowed: Bool = false,
-                attachmentMaxBytes: Int? = nil) {
+                attachmentMaxBytes: Int? = nil, replyAttachments: Bool? = nil) {
         self.cliFound = cliFound; self.cliDirs = cliDirs; self.terminalApp = terminalApp
         self.runCommandAllowed = runCommandAllowed; self.attachmentMaxBytes = attachmentMaxBytes
+        self.replyAttachments = replyAttachments
     }
 }
 

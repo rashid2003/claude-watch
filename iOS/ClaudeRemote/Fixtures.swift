@@ -120,7 +120,8 @@ enum Fixtures {
             CLIDir(id: "terminal", name: "Terminal", accountUuid: "acct-default", email: "me@example.com"),
             CLIDir(id: "terminal:claude-1", name: "Terminal (claude-1)", accountUuid: "acct-account-1", email: "work@example.com"),
             CLIDir(id: "terminal:claude-3", name: "Terminal (claude-3)"),
-        ], terminalApp: .iterm2, runCommandAllowed: true, attachmentMaxBytes: NewChatAttachments.maxBytes))
+        ], terminalApp: .iterm2, runCommandAllowed: true, attachmentMaxBytes: NewChatAttachments.maxBytes,
+           replyAttachments: true))
 
     /// Accounts but no chats, prompts, retries or moves: for the empty states.
     static var emptySnapshot: Snapshot {

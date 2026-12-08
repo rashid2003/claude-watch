@@ -403,6 +403,48 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(f2, [])
     }
 
+    func testReplyListsItsAttachmentsUnderTheText() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("uploads-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let token = try await pair()
+        func reply(_ text: String, _ ids: [String]?) async throws -> (Int, String) {
+            let (s, d) = try await request("POST", "/v1/chats/local_1/reply", token: token, body: ReplyBody(text: text, attachments: ids))
+            return (s, (try? WireCoder.decoder.decode(WireError.self, from: d))?.error ?? "")
+        }
+        func sent() -> String? {
+            guard case .reply(let c, let t)? = handler.commands.last, c == "local_1" else { return nil }
+            return t
+        }
+        // A Mac without uploads refuses them rather than send the text alone.
+        let (off, why) = try await reply("look", ["0123456789abcdef01234567"])
+        XCTAssertEqual(off, 400)
+        XCTAssertTrue(why.contains("can't take attachments"), why)
+
+        let store = UploadStore(root: root)
+        server.uploads = store
+        let a = try store.save(Data("a".utf8), filename: "shot.jpg")
+        let (ok, _) = try await reply("What's wrong here?", [a.id])
+        XCTAssertEqual(ok, 202)
+        XCTAssertEqual(sent(), "What's wrong here?\n\n\(NewChatAttachments.heading)\n- \(a.url.path)")
+
+        // Files alone are a message; nothing at all is not.
+        let (only, _) = try await reply("  ", [a.id])
+        XCTAssertEqual(only, 202)
+        XCTAssertEqual(sent(), "\(NewChatAttachments.heading)\n- \(a.url.path)")
+        let count = handler.commands.count
+        let (empty, _) = try await reply(" ", [])
+        XCTAssertEqual(empty, 400)
+        let (gone, goneWhy) = try await reply("hi", ["0123456789abcdef01234567"])
+        XCTAssertEqual(gone, 400)
+        XCTAssertTrue(goneWhy.contains("no longer on the Mac"), goneWhy)
+        XCTAssertEqual(handler.commands.count, count)
+
+        // Older phones: the text as sent.
+        let (plain, _) = try await reply("hi", nil)
+        XCTAssertEqual(plain, 202)
+        XCTAssertEqual(sent(), "hi")
+    }
+
     func testSystemRoutesAndCommands() async throws {
         let token = try await pair()
         let (none, _) = try await request("GET", "/v1/system", token: token)

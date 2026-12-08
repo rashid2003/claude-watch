@@ -57,10 +57,12 @@ struct RemoteCommand: Sendable {
 
     private static func raw(_ s: String) -> String { MacScope.raw(s) }
 
-    static func reply(chatId: String, text: String) -> RemoteCommand {
-        let b = ReplyBody(text: text)
+    /// `attachments`: upload ids (`RemoteStore.upload`) of files sent with the message; `shown` is what the bubble
+    /// and "edit" use (the text with the files' names), `text` when nil.
+    static func reply(chatId: String, text: String, attachments: [String] = [], shown: String? = nil) -> RemoteCommand {
+        let b = ReplyBody(text: text, attachments: attachments.isEmpty ? nil : attachments)
         return .init("/v1/chats/\(seg(chatId))/reply", b, requestId: b.requestId, key: Keys.reply(chatId), label: "Reply", ids: [chatId],
-                     effect: .reply(chatId: raw(chatId), text: text))
+                     effect: .reply(chatId: raw(chatId), text: shown ?? text))
     }
 
     static func cancelReply(id: String) -> RemoteCommand {

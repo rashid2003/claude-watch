@@ -329,7 +329,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         let cfg = monitor.config
         return NewChatSupport(cliFound: info.cliFound, cliDirs: info.dirs,
                               terminalApp: cfg.terminalApp ?? (info.iterm ? .iterm2 : .terminal),
-                              runCommandAllowed: cfg.remoteRunCommand, attachmentMaxBytes: server.uploads?.maxBytes)
+                              runCommandAllowed: cfg.remoteRunCommand, attachmentMaxBytes: server.uploads?.maxBytes,
+                              replyAttachments: server.uploads == nil ? nil : true)
     }
 
     @discardableResult

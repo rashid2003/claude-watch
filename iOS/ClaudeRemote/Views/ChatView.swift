@@ -15,6 +15,9 @@ struct ChatView: View {
     @State private var postedDraft = ""
     @State private var programmatic: String?
     @State private var draftSave: Task<Void, Never>?
+    /// Photos and files to send with the next reply (only offered when the chat's Mac takes them on replies).
+    @State private var attachments: [PickedAttachment] = []
+    @State private var uploading = false
     @State private var tasksExpanded = false
     @State private var atBottom = true
     @State private var moveTarget: ChatLocation?
@@ -439,11 +442,16 @@ struct ChatView: View {
                 Button {
                     send(draft)
                 } label: {
-                    Text("↵").font(Theme.monoTitle).frame(width: 18)
+                    if uploading { ProgressView().controlSize(.small).frame(width: 18) }
+                    else { Text("↵").font(Theme.monoTitle).frame(width: 18) }
                 }
                 .buttonStyle(.clay)
-                .disabled(!canCompose || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canCompose || uploading || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty))
                 .accessibilityLabel("Send")
+            }
+            // Files are read by Claude; a running command only takes typed input.
+            if !isCommand, let max = store.replyAttachmentLimit(chatId: chatId) {
+                AttachmentPicker(items: $attachments, maxBytes: max).disabled(uploading)
             }
             if let p = prefilled, draft == p, let at = prefilledAt {
                 Text("from Mac · " + Fmt.relativeAgo(at)).font(Theme.monoTiny).foregroundStyle(.secondary).transition(.opacity)
@@ -517,6 +525,19 @@ struct ChatView: View {
     /// doesn't go through stays as a red bubble with retry and edit, and one typed offline waits for the Mac.
     private func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !attachments.isEmpty, !isCommand, text == draft {   // not on "continue" from the limit card
+            // Uploads first (the Mac must be online); on failure the toast says why and the composer stays as is.
+            let files = attachments
+            uploading = true
+            Task {
+                defer { uploading = false }
+                guard await store.reply(chatId: chatId, text: t, attachments: files) else { return }
+                Haptics.send()
+                if draft == text { draft = "" }   // unless it was edited while the files went up
+                attachments = []
+            }
+            return
+        }
         guard !t.isEmpty else { return }
         Haptics.send()
         if text == draft { draft = "" } else { postedDraft = "" }   // the Mac drops its copy on any reply

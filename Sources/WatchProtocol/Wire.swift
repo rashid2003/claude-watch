@@ -243,7 +243,13 @@ public struct PlainCommand: Codable, Sendable {
 public struct ReplyBody: Codable, Sendable {
     public var requestId: String
     public var text: String
-    public init(requestId: String = UUID().uuidString, text: String) { self.requestId = requestId; self.text = text }
+    /// Upload ids (`POST /v1/uploads`) of files sent with the message: the Mac lists their paths under `text`
+    /// (`NewChatAttachments.prompt`), which may then be empty. Phones send it only to Macs whose `NewChatSupport`
+    /// has `replyAttachments`; older Macs would drop it.
+    public var attachments: [String]?
+    public init(requestId: String = UUID().uuidString, text: String, attachments: [String]? = nil) {
+        self.requestId = requestId; self.text = text; self.attachments = attachments
+    }
 }
 
 public struct PromptAnswerBody: Codable, Sendable {
