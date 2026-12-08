@@ -116,7 +116,9 @@ public enum ChatEditor {
             var seen = Set<String>()
             for t in transcripts where fm.fileExists(atPath: t.path) && seen.insert(t.standardizedFileURL.path).inserted {
                 let project = t.deletingLastPathComponent()
-                let into = backup.appendingPathComponent("transcripts/\(project.deletingLastPathComponent().lastPathComponent)/\(project.lastPathComponent)")
+                // transcripts/<config dir>/<project>/: copies from several config dirs (~/.claude, ~/.claude-3) stay apart.
+                let configDir = project.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+                let into = backup.appendingPathComponent("transcripts/\(configDir)/\(project.lastPathComponent)")
                 try move(t, into.appendingPathComponent(t.lastPathComponent))
                 let side = project.appendingPathComponent(t.deletingPathExtension().lastPathComponent)   // subagents, tool output
                 var isDir: ObjCBool = false
