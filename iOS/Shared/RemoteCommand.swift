@@ -195,6 +195,27 @@ struct RemoteCommand: Sendable {
         return .init("/v1/system/auto", b, requestId: b.requestId, key: Keys.autoAct, label: "Auto-act")
     }
 
+    /// Rename / archive / unarchive / delete a chat, or end / remove a terminal session, as its agent supports
+    /// (`SessionInfo.chatActions`).
+    static func manageChat(chatId: String, action: ChatAction, title: String? = nil) -> RemoteCommand {
+        let b = ManageChatBody(action: action, title: title)
+        return .init("/v1/chats/\(seg(chatId))/manage", b, requestId: b.requestId, key: Keys.manage(chatId),
+                     label: action.label.capitalized, ids: [chatId])
+    }
+
+    /// Restarts the Claude window a chat's waiting change (`ChatEditNote`) is for, so it runs now.
+    static func restartEdit(id: String, chatId: String) -> RemoteCommand {
+        let b = PlainCommand()
+        return .init("/v1/edits/\(seg(id))/restart", b, requestId: b.requestId, key: Keys.manage(chatId),
+                     label: "Restart window", ids: [chatId])
+    }
+
+    static func cancelEdit(id: String, chatId: String) -> RemoteCommand {
+        let b = PlainCommand()
+        return .init("/v1/edits/\(seg(id))/cancel", b, requestId: b.requestId, key: Keys.manage(chatId),
+                     label: "Cancel change", ids: [chatId])
+    }
+
     static func restartMoves() -> RemoteCommand {
         let b = PlainCommand()
         return .init("/v1/moves/restart", b, requestId: b.requestId, key: Keys.restart, label: "Restart windows")
@@ -213,6 +234,7 @@ enum Keys {
     static func account(_ hideKey: String) -> String { "account:" + hideKey }
     static func moveChat(_ session: String) -> String { "movechat:" + session }
     static func move(_ id: String) -> String { "move:" + id }
+    static func manage(_ chat: String) -> String { "manage:" + chat }
     static let newChat = "newchat"
     static let runCommand = "runcommand"
     static let restart = "restart"

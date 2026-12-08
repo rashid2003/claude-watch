@@ -55,6 +55,12 @@ struct SessionRowView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .padding(.leading, 14)
+            if let note = session.info.pendingEdit {   // a rename / archive / delete waiting for its window to close
+                Text("⧗ " + note.text)
+                    .foregroundStyle(Theme.yellow)
+                    .lineLimit(1)
+                    .padding(.leading, 14)
+            }
             if let d = detail(prompt: prompt) {
                 Text(d.0)
                     .foregroundStyle(d.1)

@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var tasksExpanded = false
     @State private var atBottom = true
     @State private var moveTarget: ChatLocation?
+    @State private var manageRequest: ChatManageRequest?
     @State private var openToolGroups = Set<String>()
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
@@ -144,6 +145,10 @@ struct ChatView: View {
 
     private var menu: some View {
         Menu {
+            if let s = session {
+                // Open on mac, and what this chat's agent supports (rename, archive, delete, end the session).
+                ChatManageItems(session: s, store: store) { manageRequest = $0 }.menuItems
+            }
             if let s = session, let snap = store.snapshot {
                 let destinations = snap.moveDestinations(for: s)
                 Menu {
@@ -177,6 +182,7 @@ struct ChatView: View {
             Image(systemName: "ellipsis.circle")
         }
         .accessibilityLabel("More")
+        .chatManageDialogs($manageRequest)
     }
 
     private var moveBinding: Binding<Bool> {
