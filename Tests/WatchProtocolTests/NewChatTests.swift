@@ -169,4 +169,50 @@ final class NewChatTests: XCTestCase {
         let run = try WireCoder.decoder.decode(RunCommandBody.self, from: WireCoder.encoder.encode(RunCommandBody(cwd: "/tmp", command: "ls")))
         XCTAssertEqual(run.command, "ls")
     }
+
+    // MARK: Attachments
+
+    func testAttachmentsStayOptionalBothWays() throws {
+        // An older phone's body has no `attachments`; a newer one round-trips them.
+        let old = try WireCoder.decoder.decode(NewChatBody.self, from: Data(#"{"requestId":"r","profileId":"p","cwd":"/tmp","prompt":"hi"}"#.utf8))
+        XCTAssertNil(old.attachments)
+        let body = NewChatBody(profileId: "p", cwd: "/tmp", prompt: "hi", attachments: ["a1", "b2"])
+        let data = try WireCoder.encoder.encode(body)
+        XCTAssertEqual(try WireCoder.decoder.decode(NewChatBody.self, from: data).attachments, ["a1", "b2"])
+        // An older Mac decodes the newer body with the fields it knows (a decoder without `attachments`).
+        struct OldBody: Decodable { var requestId: String; var profileId: String; var cwd: String; var prompt: String }
+        XCTAssertEqual(try WireCoder.decoder.decode(OldBody.self, from: data).prompt, "hi")
+        // No attachments: the key is left out, so the body is what older phones sent.
+        let plain = try JSONSerialization.jsonObject(with: WireCoder.encoder.encode(NewChatBody(profileId: "p", cwd: "/tmp", prompt: "hi"))) as! [String: Any]
+        XCTAssertNil(plain["attachments"])
+
+        // Support: older Macs send no `attachmentMaxBytes`, newer ones do.
+        let oldSupport = try WireCoder.decoder.decode(NewChatSupport.self, from: Data(
+            #"{"cliFound":true,"cliDirs":[],"terminalApp":"terminal","runCommandAllowed":false}"#.utf8))
+        XCTAssertNil(oldSupport.attachmentMaxBytes)
+        let support = NewChatSupport(cliFound: true, cliDirs: [], attachmentMaxBytes: NewChatAttachments.maxBytes)
+        XCTAssertEqual(try WireCoder.decoder.decode(NewChatSupport.self, from: WireCoder.encoder.encode(support)).attachmentMaxBytes,
+                       20 * 1024 * 1024)
+
+        let up = UploadResponse(id: "abc", name: "a.png", size: 3)
+        XCTAssertEqual(try WireCoder.decoder.decode(UploadResponse.self, from: WireCoder.encoder.encode(up)), up)
+    }
+
+    func testAttachmentPromptKeepsTheTextAndListsThePaths() {
+        let files = ["/Users/me/Library/Application Support/claude-watch/uploads/ab/shot.jpg", "/u/cd/notes.pdf"]
+        XCTAssertEqual(NewChatAttachments.prompt("Fix this bug", files: files), """
+            Fix this bug
+
+            Attached files (read them from these paths):
+            - /Users/me/Library/Application Support/claude-watch/uploads/ab/shot.jpg
+            - /u/cd/notes.pdf
+            """)
+        // No files: the text as written, whitespace and all.
+        XCTAssertEqual(NewChatAttachments.prompt("  hi\n", files: []), "  hi\n")
+        // Trailing blank lines don't pile up; an empty prompt is just the list.
+        XCTAssertEqual(NewChatAttachments.prompt("look\n\n ", files: ["/a"]), "look\n\n\(NewChatAttachments.heading)\n- /a")
+        XCTAssertEqual(NewChatAttachments.prompt("   ", files: ["/a"]), "\(NewChatAttachments.heading)\n- /a")
+        // Leading text and inner lines are kept.
+        XCTAssertEqual(NewChatAttachments.prompt("  a\n\nb", files: ["/a"]), "  a\n\nb\n\n\(NewChatAttachments.heading)\n- /a")
+    }
 }

@@ -74,10 +74,12 @@ public enum TerminalLaunch {
     }
 
     /// `cd '<cwd>' && CLAUDE_CONFIG_DIR='<dir>' '<claude>' -- '<prompt>'`: an interactive chat that starts on the
-    /// prompt (none: an empty chat). `--` keeps a prompt that starts with "-" from reading as a flag.
-    public static func newChat(binary: String, cwd: String, configDir: String?, prompt: String?) -> String {
+    /// prompt (none: an empty chat). `--` keeps a prompt that starts with "-" from reading as a flag. `addDirs`
+    /// (`--add-dir`): folders outside `cwd` the chat may read without asking (attachments).
+    public static func newChat(binary: String, cwd: String, configDir: String?, prompt: String?, addDirs: [String] = []) -> String {
         let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return claude(binary: binary, args: p.isEmpty ? [] : ["--", quote(p)], cwd: cwd, configDir: configDir)
+        let dirs = addDirs.isEmpty ? [] : ["--add-dir"] + addDirs.map(quote)
+        return claude(binary: binary, args: dirs + (p.isEmpty ? [] : ["--", quote(p)]), cwd: cwd, configDir: configDir)
     }
 
     /// `cd '<cwd>' && <command>`: the command as typed, run in the folder.

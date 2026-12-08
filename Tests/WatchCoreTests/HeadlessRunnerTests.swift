@@ -174,6 +174,21 @@ final class HeadlessRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: argsFile.path), "nothing ran")
     }
 
+    func testNewChatWithAttachmentsMayReadTheirFolders() throws {
+        let r = runner(token: "desktop-token")
+        let up = "/Users/me/Library/Application Support/claude-watch/uploads/ab"
+        guard case .success(let sid) = r.start(prompt: "look", cwd: dir.path, profile: profile, addDirs: [up]) else { return XCTFail("start") }
+        defer { r.stop(sessionId: sid) }
+        waitForFile(URL(fileURLWithPath: argsFile.path + ".headless"))
+        let args = try String(contentsOf: argsFile, encoding: .utf8).split(separator: "\n").map(String.init)
+        XCTAssertEqual(Array(args.prefix(2)), ["-p", "look"])
+        XCTAssertEqual(Array(args.suffix(2)), ["--add-dir", up], "last: --add-dir takes a list")
+        XCTAssertTrue(args.contains("--permission-prompt-tool"))
+        XCTAssertFalse(HeadlessRunner.newChatArguments(prompt: "x", sid: "s", promptTool: nil).contains("--add-dir"))
+        XCTAssertEqual(HeadlessRunner.newChatArguments(prompt: "x", sid: "s", promptTool: nil, addDirs: ["/a", "/b"]),
+                       ["-p", "x", "--session-id", "s", "--output-format", "json", "--add-dir", "/a", "/b"])
+    }
+
     func testBypassModeSkipsPromptTool() {
         let args = HeadlessRunner.arguments(cli: "c", text: "t", permissionMode: "bypassPermissions", promptTool: ["x"])
         XCTAssertFalse(args.contains("--permission-prompt-tool"))

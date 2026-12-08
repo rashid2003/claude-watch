@@ -22,6 +22,10 @@ import Foundation
 /// - 5: live sync: `GET /v1/live` (one socket per Mac: `seq` deltas of entities, `snap`/`resume`, commands over the
 ///   socket with `ack`, prompt tombstones; `LiveSync.swift`). `/v1/stream` and REST stay as in 4, so phones use
 ///   `/v1/live` only with Macs at 5 or later (`live`) and fall back to them otherwise.
+///
+/// Additions without a bump (gated on a field instead):
+/// - Attachments on new chats: `POST /v1/uploads`, `NewChatBody.attachments` and `NewChatSupport.attachmentMaxBytes`.
+///   Phones offer them only when the Mac's `newChat` carries `attachmentMaxBytes`; older Macs ignore `attachments`.
 public enum WireProtocol {
     public static let current = 5
     /// The first version whose Macs serve `/v1/live`.

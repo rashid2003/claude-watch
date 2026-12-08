@@ -52,6 +52,8 @@ actor RemoteClient {
     private let session: URLSession
     /// For `/v1/live` sockets: they stay open for the whole foreground session (the handshake has its own timeout).
     private let liveSession: URLSession
+    /// For uploads: up to 20 MB through the relay takes longer than the 12 s other requests get.
+    private let uploadSession = RemoteClient.makeSession(timeout: 60, resource: 600)
 
     init(credentials: Credentials) {
         self.credentials = credentials
@@ -63,10 +65,10 @@ actor RemoteClient {
         self.liveSession = URLSession(configuration: cfg)
     }
 
-    static func makeSession(timeout: TimeInterval = 12) -> URLSession {
+    static func makeSession(timeout: TimeInterval = 12, resource: TimeInterval = 60) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
-        cfg.timeoutIntervalForResource = 60
+        cfg.timeoutIntervalForResource = resource
         cfg.waitsForConnectivity = false
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
@@ -180,6 +182,32 @@ actor RemoteClient {
         let seg = chatId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? chatId
         let _: Empty = try await send("POST", "/v1/chats/\(seg)/draft", body: try WireCoder.encoder.encode(DraftBody(text: text)))
     }
+
+    /// Sends one file for a new chat (`POST /v1/uploads`, the raw bytes); its id goes in `NewChatBody.attachments`.
+    /// Only to Macs whose `NewChatSupport` has `attachmentMaxBytes`.
+    func upload(_ data: Data, filename: String, contentType: String) async throws -> UploadResponse {
+        let base = try await resolveBase()
+        var req = URLRequest(url: base.appending(path: "v1/uploads"))
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // Headers are ASCII: the name goes percent-encoded, the Mac decodes it.
+        req.setValue(filename.addingPercentEncoding(withAllowedCharacters: Self.headerSafe) ?? "file",
+                     forHTTPHeaderField: NewChatAttachments.Header.filename)
+        req.identify()
+        do {
+            let (body, resp) = try await uploadSession.upload(for: req, from: data)
+            return try Self.decode(body, resp)
+        } catch let e as RemoteError {
+            throw e
+        } catch {
+            self.base = nil
+            self.path = nil
+            throw RemoteError.unreachable(error.localizedDescription)
+        }
+    }
+
+    private static let headerSafe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     // MARK: Stream
 

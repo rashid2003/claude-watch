@@ -53,8 +53,9 @@ public final class HeadlessRunner: @unchecked Sendable {
 
     /// Starts a new chat in `cwd` as a background run: `claude -p <prompt> --session-id <new id>`, with the
     /// account's token (desktop account) or the config dir of `profile` (terminal profile). Returns the new
-    /// session id; the chat shows up in the Mac's list once the CLI writes its transcript.
-    public func start(prompt: String, cwd: String, profile: Profile) -> Result<String, RetryError> {
+    /// session id; the chat shows up in the Mac's list once the CLI writes its transcript. `addDirs`: folders outside
+    /// `cwd` the chat may read without asking (attachments).
+    public func start(prompt: String, cwd: String, profile: Profile, addDirs: [String] = []) -> Result<String, RetryError> {
         guard FileManager.default.fileExists(atPath: cwd) else {
             return .failure(RetryError(message: "No such folder on the Mac: \(cwd)", permanent: true))
         }
@@ -67,13 +68,7 @@ public final class HeadlessRunner: @unchecked Sendable {
             return .failure(RetryError(message: "claude CLI not found", permanent: true))
         }
         let sid = UUID().uuidString.lowercased()
-        var args = ["-p", prompt, "--session-id", sid, "--output-format", "json"]
-        if let tool = promptTool(sid), let cmd = tool.first {
-            let cfg: [String: Any] = ["mcpServers": ["claudewatch": ["command": cmd, "args": Array(tool.dropFirst())]]]
-            if let data = try? JSONSerialization.data(withJSONObject: cfg, options: [.sortedKeys]) {
-                args += ["--mcp-config", String(decoding: data, as: UTF8.self), "--permission-prompt-tool", Self.promptToolName]
-            }
-        }
+        let args = Self.newChatArguments(prompt: prompt, sid: sid, promptTool: promptTool(sid), addDirs: addDirs)
         let env = Self.environment(base: ProcessInfo.processInfo.environment, terminalProfile: profile.isTerminal ? profile : nil,
                                    token: tok)
         switch launch(bin, args, cwd: cwd, env: env, sid: sid) {
@@ -123,6 +118,19 @@ public final class HeadlessRunner: @unchecked Sendable {
         }
         env[Self.headlessEnv] = "1"
         return env
+    }
+
+    /// A new chat's run: `-p <prompt> --session-id <sid>`, the prompt tool, and `--add-dir` last (it takes a list).
+    static func newChatArguments(prompt: String, sid: String, promptTool: [String]?, addDirs: [String] = []) -> [String] {
+        var args = ["-p", prompt, "--session-id", sid, "--output-format", "json"]
+        if let tool = promptTool, let cmd = tool.first {
+            let cfg: [String: Any] = ["mcpServers": ["claudewatch": ["command": cmd, "args": Array(tool.dropFirst())]]]
+            if let data = try? JSONSerialization.data(withJSONObject: cfg, options: [.sortedKeys]) {
+                args += ["--mcp-config", String(decoding: data, as: UTF8.self), "--permission-prompt-tool", promptToolName]
+            }
+        }
+        if !addDirs.isEmpty { args += ["--add-dir"] + addDirs }
+        return args
     }
 
     static func arguments(cli: String, text: String, permissionMode: String?, promptTool: [String]?) -> [String] {

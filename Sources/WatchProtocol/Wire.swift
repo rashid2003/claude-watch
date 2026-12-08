@@ -275,11 +275,22 @@ public struct NewChatBody: Codable, Sendable {
     /// Terminal target: open a new terminal window on the Mac running `claude` (the prompt may be empty) instead of
     /// a background run. Phones send it only to Macs that list `Snapshot.newChat`; older Macs ignore it.
     public var openWindow: Bool?
+    /// Upload ids (`POST /v1/uploads`) of files to start the chat with: the Mac lists their paths under the prompt
+    /// (`NewChatAttachments`). Phones send it only to Macs whose `NewChatSupport` has `attachmentMaxBytes`.
+    public var attachments: [String]?
     public init(requestId: String = UUID().uuidString, profileId: String, cwd: String, prompt: String, trust: Bool? = nil,
-                target: NewChatTarget? = nil, openWindow: Bool? = nil) {
+                target: NewChatTarget? = nil, openWindow: Bool? = nil, attachments: [String]? = nil) {
         self.requestId = requestId; self.profileId = profileId; self.cwd = cwd; self.prompt = prompt; self.trust = trust
-        self.target = target; self.openWindow = openWindow
+        self.target = target; self.openWindow = openWindow; self.attachments = attachments
     }
+}
+
+/// `POST /v1/uploads` answer (201): the id to name in `NewChatBody.attachments`, and the name and size the Mac kept.
+public struct UploadResponse: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var size: Int
+    public init(id: String, name: String, size: Int) { self.id = id; self.name = name; self.size = size }
 }
 
 public struct ModeBody: Codable, Sendable {

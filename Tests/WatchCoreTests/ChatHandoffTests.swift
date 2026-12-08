@@ -59,6 +59,12 @@ final class ChatHandoffTests: XCTestCase {
                        #"cd '/p' && CLAUDE_CONFIG_DIR='/h/.claude-1' '/bin/claude' -- '-fix '\''it'\'''"#)
         XCTAssertEqual(TerminalLaunch.newChat(binary: "claude", cwd: "/p", configDir: nil, prompt: "  "), "cd '/p' && 'claude'")
         XCTAssertEqual(TerminalLaunch.newChat(binary: "claude", cwd: "", configDir: nil, prompt: nil), "'claude'")
+        // Attachments: their folders may be read without asking; `--` still ends the options before the prompt.
+        XCTAssertEqual(TerminalLaunch.newChat(binary: "claude", cwd: "/p", configDir: nil, prompt: "look",
+                                              addDirs: ["/u/Application Support/up/ab", "/u/x"]),
+                       "cd '/p' && 'claude' --add-dir '/u/Application Support/up/ab' '/u/x' -- 'look'")
+        XCTAssertEqual(TerminalLaunch.newChat(binary: "claude", cwd: "", configDir: nil, prompt: nil, addDirs: ["/a"]),
+                       "'claude' --add-dir '/a'")
         XCTAssertEqual(TerminalLaunch.inFolder("/a b", " make test\n"), "cd '/a b' && make test")
         XCTAssertEqual(TerminalLaunch.inFolder("", "ls"), "ls")
     }

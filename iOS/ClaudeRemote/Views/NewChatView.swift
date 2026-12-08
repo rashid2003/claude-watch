@@ -22,6 +22,8 @@ struct NewChatView: View {
     @State private var loadingFolders = false
     @State private var checked: (path: String, result: FolderCheck?)?
     @State private var starting = false
+    /// Photos and files to upload with the prompt (only offered when the account's Mac takes them).
+    @State private var attachments: [PickedAttachment] = []
     @FocusState private var focus: Field?
     /// The prompt field's height, so the page can follow it as it grows under the keyboard.
     @State private var promptHeight: CGFloat = 0
@@ -344,6 +346,9 @@ struct NewChatView: View {
             .contentShape(Rectangle())
             .onTapGesture { focus = .prompt }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { promptHeight = $0 }
+        if let max = store.attachmentLimit(profileId: choice?.id) {
+            AttachmentPicker(items: $attachments, maxBytes: max).padding(.top, 8)
+        }
     }
 
     // MARK: Pre-flight
@@ -425,11 +430,13 @@ struct NewChatView: View {
             guard await lock.confirm(reason) else { return }
             starting = true
             defer { starting = false }
+            guard let ids = await store.upload(attachments, profileId: c.id) else { return }   // failures show as a toast
             guard let job = await store.perform(.newChat(profileId: c.id, cwd: path, prompt: text, trust: trust, target: target,
-                                                         openWindow: window)),
+                                                         openWindow: window, attachments: ids)),
                   job.status == .done else { return }   // failures show as a toast on this sheet
             Haptics.send()
             prompt = ""
+            attachments = []
             let id = window && text.isEmpty ? nil : await newChat(after: before, in: profiles, folder: path)
             dismiss()
             store.toast = Toast(message: job.reason ?? "Started", isError: false)
