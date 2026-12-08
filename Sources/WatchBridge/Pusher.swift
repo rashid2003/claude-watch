@@ -25,14 +25,16 @@ public struct APNsKey: Codable, Sendable, Equatable {
         return try? JSONDecoder().decode(APNsKey.self, from: d)
     }
 
+    /// `access`: who may read the item without a prompt (the CLI writes it, the app reads it at launch).
     @discardableResult
-    public func save() -> Bool {
+    public func save(access: SecAccess? = nil) -> Bool {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
                                    kSecAttrAccount as String: "key"]
         SecItemDelete(base as CFDictionary)
         var add = base
         add[kSecValueData as String] = try? JSONEncoder().encode(self)
         add[kSecAttrLabel as String] = "claude-watch APNs key \(keyId)"
+        if let access { add[kSecAttrAccess as String] = access }
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 

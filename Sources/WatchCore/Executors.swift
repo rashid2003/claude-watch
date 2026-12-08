@@ -5,37 +5,135 @@ import Security
 
 // MARK: - Keychain (per-profile OAuth token for CLI-mode retries)
 
+/// What one Keychain read gave.
+public enum KeychainRead: Equatable, Sendable {
+    case found(Data)
+    case notFound
+    /// The user clicked Deny (or macOS refused without asking).
+    case denied(OSStatus)
+    case failed(OSStatus)
+
+    public init(status: OSStatus, data: CFTypeRef?) {
+        switch status {
+        case errSecSuccess: self = (data as? Data).map(KeychainRead.found) ?? .failed(status)
+        case errSecItemNotFound: self = .notFound
+        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed: self = .denied(status)
+        default: self = .failed(status)
+        }
+    }
+}
+
+/// Remembers, for this process, each item read that ended with the user's answer: a value is kept (no second
+/// read, so no second prompt) and so is a Deny (Session Watch doesn't ask again until the item is written anew
+/// or `forget` is called). A missing item is read again next time: that read never prompts.
+final class KeychainMemo: @unchecked Sendable {
+    private var answers: [String: KeychainRead] = [:]
+    private let lock = NSLock()
+
+    func read(_ key: String, _ read: () -> KeychainRead) -> KeychainRead {
+        if let a = lock.withLock({ answers[key] }) { return a }
+        let r = read()
+        switch r {
+        case .found, .denied: lock.withLock { answers[key] = r }
+        case .notFound, .failed: break
+        }
+        return r
+    }
+
+    func forget(_ key: String) { lock.withLock { answers[key] = nil } }
+    func answer(_ key: String) -> KeychainRead? { lock.withLock { answers[key] } }
+}
+
 public enum TokenStore {
     static let service = "claude-watch"
+    static let memo = KeychainMemo()
 
+    /// The stored token. Read from the Keychain at most once per process (a Deny is remembered too), so the
+    /// password prompt, if macOS shows one, comes once and only when a token is actually needed.
     public static func get(_ profileId: String) -> String? {
         if Paths.isSideBySide { return nil }   // the installed app's keychain items would prompt for access
+        guard case .found(let d) = memo.read(profileId, { readItem(profileId) }) else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    /// Whether a token is stored, from the item's attributes only: reading attributes never asks for the
+    /// password, so status lines and warnings use this instead of `get`.
+    public static func has(_ profileId: String) -> Bool {
+        if Paths.isSideBySide { return false }
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: profileId,
+                                kSecReturnAttributes as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: CFTypeRef?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
+    }
+
+    /// True after the user denied access to this profile's token in this process.
+    public static func wasDenied(_ profileId: String) -> Bool {
+        if case .denied = memo.answer(profileId) { return true }
+        return false
+    }
+
+    static func readItem(_ profileId: String) -> KeychainRead {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                 kSecAttrService as String: service,
                                 kSecAttrAccount as String: profileId,
                                 kSecReturnData as String: true,
                                 kSecMatchLimit as String: kSecMatchLimitOne]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return KeychainRead(status: status, data: out)
     }
 
     @discardableResult
     public static func set(_ token: String, for profileId: String) -> Bool {
+        memo.forget(profileId)
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: service,
                                    kSecAttrAccount as String: profileId]
         SecItemDelete(base as CFDictionary)
         var add = base
+        let label = "claude-watch token (\(profileId))"
         add[kSecValueData as String] = Data(token.utf8)
-        add[kSecAttrLabel as String] = "claude-watch token (\(profileId))"
+        add[kSecAttrLabel as String] = label
+        if let access = KeychainSharing.access(label: label) { add[kSecAttrAccess as String] = access }
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     public static func remove(_ profileId: String) {
+        memo.forget(profileId)
         SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                        kSecAttrService as String: service,
                        kSecAttrAccount as String: profileId] as CFDictionary)
+    }
+}
+
+/// An access list for the items Session Watch writes, so the menu-bar app and the `claude-watch` CLI read each
+/// other's items without a password prompt (by default only the binary that wrote an item may read it quietly).
+public enum KeychainSharing {
+    /// The binaries that read what the other one writes: the installed app, its bundled CLI and a CLI copy in
+    /// `~/.local/bin` (install.sh).
+    public static var readers: [String] {
+        ["/Applications/Session Watch.app/Contents/MacOS/ClaudeWatch",
+         "/Applications/Session Watch.app/Contents/MacOS/claude-watch",
+         Paths.home.appendingPathComponent("Applications/ClaudeWatch.app/Contents/MacOS/ClaudeWatch").path,
+         Paths.home.appendingPathComponent(".local/bin/claude-watch").path]
+    }
+
+    /// The caller plus every reader found on disk. For signed code macOS stores each entry's designated
+    /// requirement (team id + identifier), so access survives app updates.
+    public static func access(label: String) -> SecAccess? {
+        var apps: [SecTrustedApplication] = []
+        var me: SecTrustedApplication?
+        if SecTrustedApplicationCreateFromPath(nil, &me) == errSecSuccess, let me { apps.append(me) }
+        for path in readers where FileManager.default.isExecutableFile(atPath: path) {
+            var app: SecTrustedApplication?
+            if SecTrustedApplicationCreateFromPath(path, &app) == errSecSuccess, let app { apps.append(app) }
+        }
+        var access: SecAccess?
+        guard SecAccessCreate(label as CFString, apps as CFArray, &access) == errSecSuccess else { return nil }
+        return access
     }
 }
 

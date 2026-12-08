@@ -462,9 +462,14 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         if let r = owner.lastRefused { w.append(r) }
         let profiles = lock.withLock { latest }?.profiles ?? []
-        let noToken = profiles.filter { TokenStore.get($0.id) == nil }.map(\.name)
+        let noToken = profiles.filter { !$0.isTerminal && !TokenStore.has($0.id) }.map(\.name)
         if !noToken.isEmpty {
             w.append("No CLI token for \(noToken.joined(separator: ", ")): replies there are typed into the desktop window instead.")
+        }
+        let denied = profiles.filter { TokenStore.wasDenied($0.id) }.map(\.name)
+        if !denied.isEmpty {
+            w.append("Keychain access to the CLI token for \(denied.joined(separator: ", ")) was denied, so Session Watch "
+                     + "won't ask again until it restarts; replies there are typed into the desktop window instead.")
         }
         if Self.cliPath() == nil { w.append("claude-watch CLI not found, so background replies can't ask you about tools.") }
         return BridgeStatus(macName: server.macName, version: Self.version, warnings: w, pushConfigured: pusher.isConfigured,
@@ -673,7 +678,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if s.activity == .waiting { return (.failed, TerminalInjector.waitingMessage) }
             return result(TerminalInjector().send(text, session: s.info, dataDir: p.dataDir))
         }
-        if !s.info.isTerminalChat, TokenStore.get(p.id) == nil {
+        if !s.info.isTerminalChat, !TokenStore.has(p.id) || TokenStore.get(p.id) == nil {
             return result(UIRetry.type(message: text, session: s.info, profile: p).map { _ in "Typed into the \(p.name) window" })
         }
         return result(runner.reply(text, session: s.info, profile: p, activity: s.activity)
