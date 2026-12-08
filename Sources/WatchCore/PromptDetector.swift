@@ -29,8 +29,12 @@ public enum PromptDetector {
     static let quiet: TimeInterval = 4
 
     /// The oldest unanswered tool call of the current turn, from the last 256 KB of the transcript.
-    public static func openToolUse(url: URL) -> OpenToolUse? {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+    public static func openToolUse(url: URL) -> OpenToolUse? { openToolUses(url: url).first }
+
+    /// Every unanswered tool call of the current turn, oldest first, from the last 256 KB of the transcript.
+    /// `sidechain` reads a sub-agent's own transcript (every line of it is a sidechain one).
+    public static func openToolUses(url: URL, sidechain: Bool = false) -> [OpenToolUse] {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? h.close() }
         let size = (try? h.seekToEnd()) ?? 0
         let window: UInt64 = 256 * 1024
@@ -49,7 +53,7 @@ public enum PromptDetector {
             }
             guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
                   let type = obj["type"] as? String, type == "user" || type == "assistant",
-                  obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true else { continue }
+                  sidechain || obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true else { continue }
             let msg = obj["message"] as? [String: Any] ?? [:]
             let at = (obj["timestamp"] as? String).flatMap(TranscriptScanner.parseISO) ?? Date()
             if obj["isApiErrorMessage"] as? Bool == true { open.removeAll(); continue }
@@ -69,8 +73,32 @@ public enum PromptDetector {
                 }
             }
         }
-        return open.first
+        return open
     }
+
+    /// The call among a chat's open ones (`opens`, from `openToolUses`) that waits on you: the chat's own oldest
+    /// one, or one a foreground sub-agent made. A chat running a sub-agent sits on its Agent call, which never
+    /// waits on you itself; the sub-agent's permission prompts and questions are calls in its own transcript
+    /// (`Subagents`), with that transcript's quiet spells. Agents whose prompts Claude Code answers itself
+    /// (non-interactive: background and scripted ones) are left out.
+    public static func waiting(_ opens: [OpenToolUse], transcript: URL, transcriptMtime: Date, childStarts: [Date],
+                               now: Date) -> WaitingTool? {
+        if let own = opens.first(where: { !isAgent($0.name) }),
+           isWaiting(own, transcriptMtime: transcriptMtime, childStarts: childStarts, now: now) {
+            return WaitingTool(tool: own, agent: nil)
+        }
+        let calls = Set(opens.filter { isAgent($0.name) }.map(\.id))
+        guard !calls.isEmpty else { return nil }
+        for meta in Subagents.list(transcript: transcript) where !meta.nonInteractive && !meta.finished {
+            guard let use = meta.toolUseId, calls.contains(use), let mtime = meta.mtime,
+                  let sub = openToolUses(url: meta.transcript, sidechain: true).first(where: { !isAgent($0.name) }),
+                  isWaiting(sub, transcriptMtime: mtime, childStarts: childStarts, now: now) else { continue }
+            return WaitingTool(tool: sub, agent: meta)
+        }
+        return nil
+    }
+
+    static func isAgent(_ tool: String) -> Bool { tool == "Agent" || tool == "Task" }
 
     /// Whether an unanswered tool call is waiting on the user rather than still running.
     /// `childStarts` are the start times of the chat's CLI process's children.

@@ -122,6 +122,8 @@ struct ChatParser {
     var work = WorkTracker()
     /// False skips live-work bookkeeping (older history only needs messages).
     var trackWork = true
+    /// True reads a sub-agent's own transcript, whose every line is a sidechain one.
+    var sidechain = false
     /// Lines before this offset are already in `work` (seeded from the scanner's tracker): they aren't fed
     /// to it again, as `WorkTracker` isn't idempotent (a replayed Agent call would show twice).
     var workFrom: UInt64 = 0
@@ -150,7 +152,7 @@ struct ChatParser {
         guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let type = obj["type"] as? String, type == "user" || type == "assistant" else { return [] }
         if feedsWork { work.consume(obj) }
-        if obj["isSidechain"] as? Bool == true || obj["isMeta"] as? Bool == true { return [] }
+        if (obj["isSidechain"] as? Bool == true && !sidechain) || obj["isMeta"] as? Bool == true { return [] }
         let uuid = obj["uuid"] as? String ?? UUID().uuidString
         let at = (obj["timestamp"] as? String).flatMap(TranscriptScanner.parseISO) ?? Date()
         let msg = obj["message"] as? [String: Any] ?? [:]
