@@ -33,6 +33,12 @@ final class FakeHandler: BridgeHandler {
         let initial = (0..<250).map { ChatMessage(id: "m\($0)", kind: .assistant, at: Date(), text: "\($0)") }
         return (source, initial)
     }
+    func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
+        guard chatId == "local_1" else { return .failure(PageRefusal(404, "No such chat")) }
+        guard agent == "toolu_A1" else { return .failure(PageRefusal(404, "This sub-agent has no transcript on the Mac yet")) }
+        return .success(MessagesPage(messages: [ChatMessage(id: "s", kind: .user, at: Date(), text: "sub-agent prompt \(cursor ?? "newest")")],
+                                     before: nil, cursor: cursor == nil ? "3" : nil))
+    }
     func folders(profileId: String) -> [FolderSuggestion] { [FolderSuggestion(cwd: "/tmp", lastUsedAt: Date())] }
     func usage(profileId: String) -> [UsageSample] { [] }
     var health: SystemHealth?
@@ -105,6 +111,23 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(status, 401)
         let (s2, _) = try await request("GET", "/v1/snapshot", token: "nope")
         XCTAssertEqual(s2, 401)
+    }
+
+    func testSubagentMessages() async throws {
+        let token = try await pair()
+        let (s, data) = try await request("GET", "/v1/chats/local_1/agents/toolu_A1/messages?limit=10&cursor=", token: token)
+        XCTAssertEqual(s, 200)
+        let page = try WireCoder.decoder.decode(MessagesPage.self, from: data)
+        XCTAssertEqual(page.messages.first?.text, "sub-agent prompt newest")
+        XCTAssertEqual(page.cursor, "3")
+        let (_, older) = try await request("GET", "/v1/chats/local_1/agents/toolu_A1/messages?cursor=3", token: token)
+        XCTAssertEqual(try WireCoder.decoder.decode(MessagesPage.self, from: older).messages.first?.text, "sub-agent prompt 3")
+        // Unknown sub-agent: a 404 with a sentence the phone shows.
+        let (missing, body) = try await request("GET", "/v1/chats/local_1/agents/nope/messages", token: token)
+        XCTAssertEqual(missing, 404)
+        XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("no transcript on the Mac"))
+        let (unauth, _) = try await request("GET", "/v1/chats/local_1/agents/toolu_A1/messages")
+        XCTAssertEqual(unauth, 401)
     }
 
     func testPairingThenReads() async throws {

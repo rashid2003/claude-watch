@@ -84,7 +84,27 @@ public enum PromptHook {
         // Questions and plans are answered by echoing their input back; "always" adds Claude's own suggestions.
         if tool == "AskUserQuestion" || tool == "ExitPlanMode" { r["input"] = toolInput }
         if let s = input["permission_suggestions"] as? [Any], !s.isEmpty { r["suggestions"] = s }
+        if let agent = agentLabel(input: input) { r["agent"] = agent }
         return r
+    }
+
+    /// Who asks when the hook fires inside a sub-agent (Claude Code then sends `agent_id` and `agent_type`):
+    /// "Explore: Map the parser", its description read from the sub-agent's meta file next to the transcript.
+    /// Nil for the chat's own prompts (no `agent_id`; a `--agent` session sends `agent_type` alone).
+    static func agentLabel(input: [String: Any]) -> String? {
+        guard let id = (input["agent_id"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) else { return nil }
+        var description: String?
+        if let path = input["transcript_path"] as? String, !path.isEmpty {
+            let url = URL(fileURLWithPath: path)
+            // The chat's transcript, or the sub-agent's own one (`…/subagents/agent-<id>.jsonl`).
+            let dir = url.deletingLastPathComponent().lastPathComponent == "subagents"
+                ? url.deletingLastPathComponent() : Subagents.dir(transcript: url)
+            if let data = FileManager.default.contents(atPath: dir.appendingPathComponent("agent-\(id).meta.json").path),
+               let meta = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                description = meta["description"] as? String
+            }
+        }
+        return Subagents.label(description: description, type: input["agent_type"] as? String)
     }
 
     /// Handles one hook invocation: returns what to print (nil: nothing).

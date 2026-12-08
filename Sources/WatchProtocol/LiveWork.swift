@@ -38,6 +38,12 @@ public struct LiveWork: Codable, Hashable, Sendable {
         return b.isEmpty ? nil : b
     }
 
+    /// "2 agents running", nil when none is.
+    public var agentsLine: String? {
+        let a = activeAgents.count
+        return a == 0 ? nil : a == 1 ? "1 agent running" : "\(a) agents running"
+    }
+
     /// "2 agents · 1 shell · Bash: swift test", nil when nothing runs.
     public var line: String? {
         var parts: [String] = []
@@ -74,12 +80,23 @@ public struct AgentRun: Codable, Hashable, Sendable, Identifiable {
     public var steps: Int
     public var startedAt: Date
     public var endedAt: Date?
+    /// The sub-agent's own id (its transcript `agent-<id>.jsonl`), once the Mac knows it. Nil from older Macs.
+    public var agentId: String? = nil
+    /// Tokens it has used so far (its latest request's context plus output, as Claude Code counts them).
+    public var tokens: Int? = nil
 
     public init(id: String, description: String, type: String? = nil, status: LiveWork.Status = .running,
-                background: Bool = false, step: String? = nil, steps: Int = 0, startedAt: Date, endedAt: Date? = nil) {
+                background: Bool = false, step: String? = nil, steps: Int = 0, startedAt: Date, endedAt: Date? = nil,
+                agentId: String? = nil, tokens: Int? = nil) {
         self.id = id; self.description = description; self.type = type; self.status = status
         self.background = background; self.step = step; self.steps = steps
-        self.startedAt = startedAt; self.endedAt = endedAt
+        self.startedAt = startedAt; self.endedAt = endedAt; self.agentId = agentId; self.tokens = tokens
+    }
+
+    /// "Explore · Map the parser", what the phone calls it.
+    public var title: String {
+        guard let t = type, !t.isEmpty, t != "general-purpose" else { return description }
+        return t + " · " + description
     }
 }
 
