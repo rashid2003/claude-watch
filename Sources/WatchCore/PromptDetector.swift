@@ -90,7 +90,8 @@ public enum PromptDetector {
         let calls = Set(opens.filter { isAgent($0.name) }.map(\.id))
         guard !calls.isEmpty else { return nil }
         for meta in Subagents.list(transcript: transcript) where !meta.nonInteractive && !meta.finished {
-            guard let use = meta.toolUseId, calls.contains(use), let mtime = meta.mtime,
+            // (A sub-agent still writing isn't read: its transcript moves with every step.)
+            guard let use = meta.toolUseId, calls.contains(use), let mtime = meta.mtime, now.timeIntervalSince(mtime) >= quiet,
                   let sub = openToolUses(url: meta.transcript, sidechain: true).first(where: { !isAgent($0.name) }),
                   isWaiting(sub, transcriptMtime: mtime, childStarts: childStarts, now: now) else { continue }
             return WaitingTool(tool: sub, agent: meta)
