@@ -71,7 +71,7 @@ final class PromptBrokerTests: XCTestCase {
         XCTAssertEqual(H.decide(paired: false, reachable: false, terminalChat: true), .release, "nothing paired: defer at once")
         XCTAssertEqual(H.decide(paired: false, reachable: false, terminalChat: nil), .release)
         XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: true), .hold)
-        XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: true), .grace, "paired, out of reach for now")
+        XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: true), .hold, "paired, out of reach for now: the push reaches it, and only a held request takes its answer without keys")
         XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: nil), .grace, "chat not listed yet")
         XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: nil), .grace)
         XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: false), .release, "desktop chats ask in their window")

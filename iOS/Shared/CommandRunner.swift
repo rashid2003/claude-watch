@@ -35,10 +35,18 @@ enum CommandRunner {
         guard let creds = Keychain.load(key: mac) else { return notPaired(mac) }
         do {
             let snap = try await RemoteClient(credentials: creds).snapshot()
-            let raw = MacScope.raw(promptId)
-            guard let p = snap.prompts.first(where: { $0.id == raw }) else { return nil }   // answered already
-            guard let body = answer.body(for: p) else { return "Answer this one in the app." }
-            return await run(.answer(chatId: chatId, promptId: promptId, decision: body.decision, answers: body.answers))
+            // The push may name another copy of the same question (the transcript's, or the prompt hook's): the Mac
+            // answers the copy that is open now, so only a chat with nothing pending means "answered already".
+            let p: PendingPrompt
+            switch PromptMatch.resolve(promptId: MacScope.raw(promptId), chatId: MacScope.raw(chatId), prompts: snap.prompts,
+                                       toolUse: { PromptMatch.transcriptToolUse($0.id, chatId: $0.chatId) }, answeredToolUse: nil) {
+            case .found(let found): p = found
+            case .alreadyAnswered: return nil
+            case .changed: return DeliveryIssue.promptChanged.fullText
+            }
+            guard let body = answer.body(for: p) else { return "This one needs the app: open the chat to answer it." }
+            let id = p.id == MacScope.raw(promptId) ? promptId : MacScope.scope(p.id, MacScope.mac(promptId))
+            return await run(.answer(chatId: chatId, promptId: id, decision: body.decision, answers: body.answers))
         } catch {
             return error.localizedDescription
         }
@@ -60,6 +68,16 @@ enum CommandRunner {
             // Losing the Mac while re-reading a job it already took isn't a failure.
             return reached.value || error is CancellationError ? nil : error.localizedDescription
         }
+    }
+
+    /// The title and body of a "didn't go through" notification: the Mac's explained issue (what, why, what now) when
+    /// it sent one; a Mac that took the command but couldn't do it isn't "didn't reach your Mac".
+    static func failureText(_ label: String, _ why: String) -> (title: String, body: String) {
+        if let issue = DeliveryIssue(reason: why) {
+            let more = issue.fallbacks(terminal: true).isEmpty ? "" : " Open the chat for other ways to do it."
+            return ("\(label) didn't go through", issue.fullText + more)
+        }
+        return ("\(label) didn't reach your Mac", why + " Open the chat to answer there.")
     }
 
     private static func notPaired(_ mac: String?) -> String {

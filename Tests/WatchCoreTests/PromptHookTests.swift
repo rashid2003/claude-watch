@@ -86,7 +86,7 @@ final class PromptHookTests: XCTestCase {
 
     func testCommandQuotesPaths() {
         XCTAssertEqual(cmd, "'/Applications/Session Watch.app/Contents/MacOS/claude-watch' prompt-hook --socket "
-                       + "'/Users/me/Library/Application Support/claude-watch/bridge.sock'")
+                       + "'/Users/me/Library/Application Support/claude-watch/bridge.sock' --wait 14400")
         XCTAssertEqual(PromptHookInstaller.quote("it's"), #"'it'\''s'"#)
     }
 

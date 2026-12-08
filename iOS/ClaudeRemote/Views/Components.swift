@@ -259,6 +259,7 @@ private struct ToastModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             if let t = store.toast {
+                VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(t.isError ? "✗" : "✓").foregroundStyle(t.isError ? Theme.red : Theme.green).fixedSize()
                     Text(t.message)
@@ -275,6 +276,10 @@ private struct ToastModifier: ViewModifier {
                     .padding(.vertical, -8)   // the bigger tap area shouldn't make the toast taller
                     .accessibilityLabel("Dismiss")
                 }
+                if let o = t.offer {
+                    FallbackButtons(offer: o) { store.toast = nil }
+                }
+                }
                 .font(Theme.monoSmall)
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Theme.background))
@@ -284,6 +289,8 @@ private struct ToastModifier: ViewModifier {
                 .padding(.top, 4)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task(id: t.id) {
+                    // One with other ways to do it stays until it's used or closed: reading it takes longer.
+                    guard t.offer == nil else { return }
                     try? await Task.sleep(for: .seconds(t.isError ? 8 : 3))
                     if store.toast?.id == t.id { store.toast = nil }
                 }
@@ -296,4 +303,28 @@ private struct ToastModifier: ViewModifier {
 
 extension View {
     func toast() -> some View { modifier(ToastModifier()) }
+}
+
+/// A failure's other ways as buttons: lowercase labels, each explained underneath (`DeliveryFallback`).
+struct FallbackButtons: View {
+    @Environment(RemoteStore.self) private var store
+    let offer: FallbackOffer
+    var used: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(offer.fallbacks, id: \.self) { f in
+                VStack(alignment: .leading, spacing: 2) {
+                    Button(f.label) {
+                        store.runFallback(f, chatId: offer.chatId, text: offer.text, cid: offer.cid, offer: offer)
+                        used()
+                    }
+                    .buttonStyle(.outline)
+                    .fixedSize()
+                    Text(f.explanation.lowercased()).font(Theme.monoTiny).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
 }

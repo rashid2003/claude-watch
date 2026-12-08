@@ -4,7 +4,8 @@ import Foundation
 // (`OutboxEffect`) drawn over the Mac's state at once, and moves through
 //
 //   local ──write──▶ sent ──ack──▶ accepted ──(d frame with its cid in `c`, or its job done)──▶ done
-//     │               │              └──(job failed / refused ack / prompt still open 10 s after the ack)──▶ failed
+//     │               │              └──(job failed / refused ack / prompt still open 45 s after the ack)──▶ failed
+//     │               │                 (a refusal that says it was already answered counts as done)
 //     │               └──(socket lost)──▶ local (replies: queued-offline)
 //     └──(30 s without an ack)──▶ failed ──retry (same cid)──▶ local / queued-offline
 //   queued-offline ──(connected)──▶ sent            (replies only; they never expire)
@@ -84,12 +85,14 @@ public struct Outbox: Codable, Hashable, Sendable {
 
     /// A command written but not acked within this long fails ("the Mac didn't confirm").
     public static let ackTimeout: TimeInterval = 30
-    /// An accepted answer whose prompt is still in the Mac's state this long after the ack fails.
-    public static let answerTimeout: TimeInterval = 10
+    /// An accepted answer whose prompt is still in the Mac's state this long after the ack, with no result from the Mac,
+    /// fails. Only a backstop: the Mac reports each answer's own result (it waits up to ~15 s for a pressed key or button
+    /// to close the prompt), and a phone that gave up first said "still open" about answers that went through.
+    public static let answerTimeout: TimeInterval = 45
 
     public static let reasonNoAck = "The Mac didn't confirm."
     public static let reasonUnreachable = "Couldn't reach the Mac."
-    public static let reasonStillOpen = "The question is still open on the Mac."
+    public static let reasonStillOpen = DeliveryIssue.notConfirmed.reason
     public static let reasonRefused = "The Mac refused it."
 
     public init() {}
@@ -143,7 +146,7 @@ public struct Outbox: Codable, Hashable, Sendable {
         guard let i = index(ack.cid) else { return }
         if let j = ack.job { entries[i].job = j }
         switch ack.st {
-        case .failed, .blocked: fail(i, ack.reason ?? Self.reasonRefused, now: now)
+        case .failed, .blocked: refused(i, ack.reason, now: now)
         case .done: move(i, to: .done, now: now)
         case .accepted, .running: accept(i, now: now)
         }
@@ -155,7 +158,7 @@ public struct Outbox: Codable, Hashable, Sendable {
         entries[i].job = job.id
         switch job.status {
         case .done: move(i, to: .done, now: now)
-        case .failed, .blocked: fail(i, job.reason ?? Self.reasonRefused, now: now)
+        case .failed, .blocked: refused(i, job.reason, now: now)
         case .accepted, .running: accept(i, now: now)
         }
     }
@@ -279,6 +282,12 @@ public struct Outbox: Codable, Hashable, Sendable {
     private mutating func accept(_ i: Int, now: Date) {
         if entries[i].state == .failed { entries[i].reason = nil }   // a late ack: the Mac did get it
         move(i, to: .accepted, now: now)
+    }
+
+    /// The Mac said no. "Already answered" isn't a failure: the prompt is closed, which is what the tap was for.
+    private mutating func refused(_ i: Int, _ reason: String?, now: Date) {
+        if DeliveryIssue(reason: reason)?.isBenign == true { move(i, to: .done, now: now) }
+        else { fail(i, reason ?? Self.reasonRefused, now: now) }
     }
 
     private mutating func fail(_ i: Int, _ reason: String, now: Date) {

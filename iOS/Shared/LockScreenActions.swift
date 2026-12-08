@@ -57,8 +57,8 @@ struct AnswerPromptIntent: LiveActivityIntent {
         let device = owner?.attributes.deviceId
         let chat = CommandRunner.scoped(chatId, device: device), prompt = CommandRunner.scoped(promptId, device: device)
         if let failure = await CommandRunner.answer(chatId: chat, promptId: prompt, quick, ask: ask) {
-            await CommandRunner.postFailure(title: "Your answer didn't reach your Mac",
-                                            body: failure + " Open the chat to answer there.", chatId: chat)
+            let text = CommandRunner.failureText("Your answer", failure)
+            await CommandRunner.postFailure(title: text.title, body: text.body, chatId: chat)
             return .result()
         }
         for a in activities {

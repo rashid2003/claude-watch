@@ -114,8 +114,8 @@ enum Notifications {
 
     private static func postFailure(_ label: String, _ why: String, chatId: String?) async {
         ConnectionLog.shared.add("push: \(label.lowercased()) didn't reach the Mac", detail: why, kind: .fail)
-        await CommandRunner.postFailure(title: "\(label) didn't reach your Mac", body: why + " Open the chat to answer there.",
-                                        chatId: chatId)
+        let text = CommandRunner.failureText(label, why)
+        await CommandRunner.postFailure(title: text.title, body: text.body, chatId: chatId)
     }
 
     /// Takes these prompts' notifications off the Lock Screen (the Mac says they were answered elsewhere).

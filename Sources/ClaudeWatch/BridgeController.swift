@@ -570,15 +570,24 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .reply(let id, _):
             guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
             if s.info.openInTerminal == true, s.activity == .waiting { return (409, TerminalInjector.waitingMessage) }
-        case .answer(_, let pid, _, _):
-            guard let p = snapshot()?.prompts.first(where: { $0.id == pid }) else { return (409, "That prompt is no longer pending") }
-            if !p.isAnswerable { return (409, p.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal) }
+        case .answer(let cid, let pid, _, _):
+            switch matchPrompt(chatId: cid, promptId: pid) {
+            case .alreadyAnswered: break   // run says so as done: the prompt is closed, which is what the tap was for
+            case .changed: return (409, DeliveryIssue.promptChanged.reason)
+            case .found(let p):
+                if !p.isAnswerable { return (409, p.viewOnlyReason ?? (p.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal)) }
+            }
         case .sendNow(let rid):
             guard replies.all.contains(where: { $0.id == rid }) else { return (404, "That message was already sent") }
         case .stop(let id):
             guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
             if s.info.isCommand == true { if s.info.openInTerminal != true { return (409, "That command has finished") } }
-            else if s.info.isTerminalChat, !runner.isRunning(sessionId: id) { return (409, "Stop this chat in the terminal on the Mac") }
+            else if s.info.isTerminalChat, !runner.isRunning(sessionId: id), s.info.openInTerminal != true {
+                return (409, "This chat isn't running anywhere: nothing to stop")
+            }
+        case .takeOver(let id, _):
+            guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
+            if case .refuse(let why) = takeOverPlan(s, text: "x") { return (409, why) }
         case .move(let id, _):
             if session(id)?.info.isTerminalChat == true { return (409, "Terminal chats can't be moved to another window") }
         case .newChat(let p, let cwd, let prompt, let trust, let target, let window, _):
@@ -673,7 +682,58 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     static let answerInTerminal = "Answer this in the terminal on the Mac"
-    static let answerConfirmTimeout: TimeInterval = 10
+    /// How long a pressed key or button gets to close its prompt before the terminal's screen is checked. The 10 s
+    /// this used to be failed answers that closed a moment later (remote log 12-09 01:28: "still showing" at 01:28:24,
+    /// the same prompt answered at 01:28:24).
+    static let answerConfirmTimeout: TimeInterval = 15
+
+    /// The prompt an answer is for, as listed now (see `PromptMatch`).
+    private func matchPrompt(chatId: String, promptId: String) -> PromptMatch {
+        PromptMatch.resolve(promptId: promptId, chatId: chatId, prompts: snapshot()?.prompts ?? [],
+                            toolUse: { [broker] p in broker.toolUseId(promptId: p.id) ?? PromptMatch.transcriptToolUse(p.id, chatId: p.chatId) },
+                            answeredToolUse: broker.toolUseId(promptId: promptId))
+    }
+
+    /// What a take-over of this chat would do.
+    private func takeOverPlan(_ s: SessionStatus, text: String?) -> TakeOverPlan {
+        let pid = profile(s.info.profileId).flatMap { p in
+            s.info.openInTerminal == true ? TerminalInjector.entry(for: s.info, in: p.dataDir)?.pid : nil
+        }
+        return TakeOverPlan.decide(isTerminalChat: s.info.isTerminalChat, runningInBackground: runner.isRunning(sessionId: s.id),
+                                   terminalPid: pid, text: text)
+    }
+
+    /// Ends the `claude` in the chat's terminal (its prompts go with it), then carries the chat on as a background run
+    /// with `text`. Works with the Mac locked or asleep: no keys, no windows.
+    private func takeOver(_ id: String, text: String?) -> (JobStatus, String?) {
+        guard let s = session(id), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
+        let plan = takeOverPlan(s, text: text)
+        guard case .endThenRun(let pid, let body) = plan else {
+            if case .refuse(let why) = plan { return (.failed, why) }
+            return (.failed, "Can't take this chat over")
+        }
+        if let pid {
+            kill(pid, SIGTERM)
+            var gone = false
+            for _ in 0..<40 { if kill(pid, 0) != 0 { gone = true; break }; Thread.sleep(forTimeInterval: 0.1) }
+            if !gone { kill(pid, SIGKILL); Thread.sleep(forTimeInterval: 0.5) }
+            if kill(pid, 0) == 0 { return (.failed, "claude in the Mac's terminal didn't end (pid \(pid)). Try again") }
+            // Its prompts went with it: their transcript copies stay hidden.
+            broker.tombstone(chatId: s.id, toolUseId: nil)
+            for hp in broker.prompts where hp.chatId == s.id { broker.release(id: hp.id) }
+        }
+        guard let body else { monitor.refreshNow(); return (.done, "Ended claude in the terminal. The chat is kept") }
+        var info = s.info
+        info.openInTerminal = false
+        switch runner.reply(body, session: info, profile: p, activity: .idle) {
+        case .success:
+            lock.withLock { touched[id] = Date() }
+            monitor.refreshNow()
+            return (.done, pid == nil ? "Continuing in the background" : "Ended claude in the terminal; continuing in the background")
+        case .failure(let e):
+            return (.failed, (pid == nil ? "" : "Ended claude in the terminal, but ") + "couldn't start the background run: " + e.message)
+        }
+    }
 
     /// Waits until a Monitor snapshot taken after now no longer has the prompt (true), or `timeout` passes.
     /// Event-driven: wakes on each new snapshot instead of sleeping in fixed steps.
@@ -773,49 +833,78 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             republish()
             return (.done, nil)
 
-        case .answer(let chatId, let promptId, let decision, let answers):
-            guard let prompt = snapshot()?.prompts.first(where: { $0.id == promptId }) else { return (.failed, "Prompt no longer pending") }
+        case .answer(let chatId, let asked, let decision, let answers):
+            let prompt: PendingPrompt
+            switch matchPrompt(chatId: chatId, promptId: asked) {
+            case .found(let p): prompt = p
+            case .alreadyAnswered: return (.done, DeliveryIssue.alreadyAnswered.reason)
+            case .changed: return (.failed, DeliveryIssue.promptChanged.reason)
+            }
+            let promptId = prompt.id
             if prompt.source == .headless {
                 switch broker.answer(id: promptId, decision: decision, answers: answers) {
                 case .success: return (.done, nil)
+                case .failure(.gone): return (.done, DeliveryIssue.alreadyAnswered.reason)
                 case .failure(let e): return (.failed, e.message)
                 }
             }
             guard prompt.isAnswerable else {
-                return (.failed, prompt.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal)
+                return (.failed, prompt.viewOnlyReason ?? (prompt.kind == .question ? "Answer this question on the Mac" : Self.answerInTerminal))
             }
             guard let s = session(chatId), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
             if prompt.kind == .question, !prompt.isPlan, decision != .deny, answers?.isEmpty != false {
                 return (.failed, "Pick an answer first")
             }
             let r: Result<String, RetryError>
-            if s.info.isTerminalChat {
-                // A live terminal: press the key you would press there.
-                guard s.info.openInTerminal == true,
-                      let key = TerminalInjector.key(for: decision, prompt: prompt, answers: answers) else {
-                    return (.failed, decision == .allowAlways
-                            ? "“Always” works in a terminal once the prompt hook is on (Session Watch → Settings)"
-                            : Self.answerInTerminal)
-                }
-                r = TerminalInjector().press(key, session: s.info, dataDir: p.dataDir)
-            } else if prompt.kind == .question, !prompt.isPlan, decision != .deny, let answers, let qs = prompt.questions {
-                r = DesktopActions.answerQuestions(answers, questions: qs, session: s.info, profile: p)
-            } else {
-                r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
+            switch AnswerRoute.decide(prompt: prompt, terminal: s.info.isTerminalChat, openInTerminal: s.info.openInTerminal == true,
+                                      decision: decision, answers: answers) {
+            case .broker: return (.failed, "Prompt no longer pending")   // headless: handled above
+            case .refuse(let why): return (.failed, why)
+            case .terminalKey(let key): r = TerminalInjector().press(key, session: s.info, dataDir: p.dataDir)
+            case .desktopQuestion: r = DesktopActions.answerQuestions(answers ?? [:], questions: prompt.questions ?? [], session: s.info, profile: p)
+            case .desktopButton: r = DesktopActions.answer(decision: decision, session: s.info, profile: p)
             }
-            guard case .success = r else { return result(r) }
+            let pressed: String
+            switch r {
+            case .success(let m): pressed = m
+            case .failure(let e):
+                // A failed click in the Claude window on a locked or sleeping Mac: say that, not the AX detail alone.
+                if !s.info.isTerminalChat, MacScreen.probe().blocksKeys, DeliveryIssue(reason: e.message) == nil {
+                    return (.failed, DeliveryIssue.desktopUnreachable.reason(detail: e.message))
+                }
+                return result(r)
+            }
             // Pressed: done as soon as a poll after the press no longer finds the prompt. The tool_result Claude
             // writes triggers that poll through file events (typically 100–400 ms); a refresh every second backs it up.
             if confirmGone(promptId: promptId, timeout: Self.answerConfirmTimeout) { return (.done, nil) }
-            return (.failed, s.info.isTerminalChat ? "Pressed the key, but the prompt is still showing in the terminal"
-                                                   : "Pressed the button, but the prompt is still showing on the Mac")
+            // Still listed: a terminal whose screen no longer shows the dialog took the key. The transcript keeps the
+            // tool call open until the tool ends (a long build), which used to fail here as "still showing".
+            let onScreen = s.info.isTerminalChat ? TerminalInjector().promptShowing(session: s.info, dataDir: p.dataDir) : nil
+            switch AnswerVerdict.decide(listed: true, onScreen: onScreen, terminal: s.info.isTerminalChat,
+                                        viaSystemEvents: TerminalInjector.pressedThroughSystemEvents(pressed), screen: MacScreen.probe()) {
+            case .closed:
+                broker.tombstone(chatId: s.id, toolUseId: PromptMatch.transcriptToolUse(promptId, chatId: s.id))
+                republish()
+                return (.done, pressed + ". The prompt closed; the tool is running")
+            case .open(let issue):
+                return (.failed, issue.reason)
+            }
 
         case .stop(let id):
             if runner.stop(sessionId: id) { return (.done, "Stopped the background run") }
             if CommandRuns.isId(id) { return result(CommandRuns.interrupt(id: id)) }
             guard let s = session(id), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
-            if s.info.isTerminalChat { return (.failed, "Stop this chat in the terminal on the Mac") }
+            if s.info.isTerminalChat {
+                guard s.info.openInTerminal == true else { return (.failed, "This chat isn't running anywhere: nothing to stop") }
+                switch TerminalInjector().interrupt(session: s.info, dataDir: p.dataDir) {
+                case .success(let m): return (.done, m)
+                case .failure(let e): return (.failed, DeliveryIssue.stopFailed.reason(detail: e.message))
+                }
+            }
             return result(DesktopActions.stop(session: s.info, profile: p))
+
+        case .takeOver(let id, let text):
+            return takeOver(id, text: text)
 
         case .newChat(let pid, let cwd, let prompt, let trust, let target, let window, let files):
             guard let p = profile(pid), target == .terminal || !p.isTerminal else { return (.failed, "Unknown account") }

@@ -7,6 +7,23 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     var message: String
     var isError: Bool
+    /// Other ways to get it done, offered as buttons (a failure the Mac explained: `DeliveryIssue`).
+    var offer: FallbackOffer? = nil
+}
+
+/// The fallbacks a failure leaves, for one chat. `text`: what a take-over sends as the background run's message.
+struct FallbackOffer: Equatable {
+    var chatId: String
+    var fallbacks: [DeliveryFallback]
+    var text: String?
+    /// The failed command, for `retry`.
+    var cid: String?
+    /// A new chat the Claude window couldn't start, for `startInBackground`.
+    var newChat: NewChatAgain? = nil
+
+    struct NewChatAgain: Equatable {
+        var profileId: String, cwd: String, prompt: String, attachments: [String]
+    }
 }
 
 enum DeepLink: Equatable {
@@ -921,10 +938,17 @@ final class RemoteStore {
         }
         var box = outbox
         for e in box.entries where e.state == .failed && Self.toastsFailure(e.effect) {
-            if toasted.insert(e.cid).inserted {
-                toast = Toast(message: e.reason ?? "That didn't go through.", isError: true)
-            }
+            if toasted.insert(e.cid).inserted { toast = failureToast(e) }
             box.dismiss(e.cid)
+        }
+        // A reply a terminal couldn't take keeps its red bubble; the toast offers to send it another way.
+        for e in box.entries where e.state == .failed {
+            guard case .reply(let chat, let text) = e.effect, let m = mac(key: e.mac),
+                  m.snapshot?.sessions.first(where: { $0.id == chat })?.info.isTerminalChat == true,
+                  toasted.insert(e.cid).inserted else { continue }
+            toast = Toast(message: (e.reason ?? "That message didn't go through.") + " It can go as a background run instead.",
+                          isError: true,
+                          offer: FallbackOffer(chatId: MacScope.scope(chat, tag(m)), fallbacks: [.takeOver], text: text, cid: nil))
         }
         var tombs = tombstones
         for m in macs {
@@ -940,6 +964,65 @@ final class RemoteStore {
         if box != outbox { outbox = box }
         saveOutbox(now: false)
         ensureTicker()
+    }
+
+    /// A failed command's toast: the Mac's explained issue (what, why, what now) with its fallbacks, or its text.
+    private func failureToast(_ e: OutboxEntry) -> Toast {
+        let why = e.reason ?? "That didn't go through."
+        guard let issue = DeliveryIssue(reason: why) else { return Toast(message: why, isError: true) }
+        var chat: String?
+        if case .stop(let c) = e.effect { chat = c }
+        let m = mac(key: e.mac)
+        let terminal = chat.flatMap { c in m?.snapshot?.sessions.first { $0.id == c }?.info.isTerminalChat } ?? false
+        let offer = chat.map { FallbackOffer(chatId: MacScope.scope($0, m.flatMap(tag)), fallbacks: issue.fallbacks(terminal: terminal).filter { $0 != .retry },
+                                             text: nil, cid: nil) }
+        return Toast(message: issue.fullText, isError: true, offer: offer?.fallbacks.isEmpty == false ? offer : nil)
+    }
+
+    // MARK: Fallbacks
+
+    /// Does one of a failure's other ways (`DeliveryFallback`). `prompt`: the prompt a take-over answers.
+    func runFallback(_ f: DeliveryFallback, chatId: String, text: String? = nil, cid: String? = nil, offer: FallbackOffer? = nil) {
+        switch f {
+        case .retry:
+            if let cid { retry(cid) }
+        case .takeOver:
+            Task { await report(RemoteCommand.takeOver(chatId: chatId, text: text ?? "continue")) }
+        case .endInTerminal:
+            Task { await report(RemoteCommand.takeOver(chatId: chatId, text: nil)) }
+        case .openOnMac:
+            Task { await report(RemoteCommand.openOnMac(chatId: chatId)) }
+        case .startInBackground:
+            guard let n = offer?.newChat else { return }
+            Task { await report(RemoteCommand.newChat(profileId: n.profileId, cwd: n.cwd, prompt: n.prompt, trust: false,
+                                                      target: .terminal, attachments: n.attachments)) }
+        }
+    }
+
+    /// Answers a prompt another way: ends the terminal's claude and continues in the background with the answer
+    /// in words. Dismisses a failed key answer to it.
+    func takeOver(_ p: PendingPrompt, decision: PromptDecision, answers: [String: String]? = nil) {
+        if case .failed(_, let old) = card(for: p) { dismiss(old) }
+        let text = TakeOverMessage.text(for: Self.raw(p), decision: decision, answers: answers)
+        Task { await report(RemoteCommand.takeOver(chatId: p.chatId, text: text)) }
+    }
+
+    /// The decision and answers of a failed answer command (for a take-over of the same answer).
+    func failedAnswer(_ cid: String) -> (decision: PromptDecision, answers: [String: String]?)? {
+        guard let e = outbox[cid], let data = try? e.command.bodyData(),
+              let b = try? WireCoder.decoder.decode(PromptAnswerBody.self, from: data) else { return nil }
+        return (b.decision, b.answers)
+    }
+
+    /// Runs a command and toasts how it went (its job's text).
+    private func report(_ c: RemoteCommand) async {
+        guard let job = await perform(c) else { return }
+        toast = job.status == .done ? Toast(message: job.reason ?? "\(c.label): done", isError: false)
+                                    : failureToast(job.reason ?? "\(c.label) didn't go through.")
+    }
+
+    private func failureToast(_ why: String) -> Toast {
+        Toast(message: DeliveryIssue(reason: why)?.fullText ?? why, isError: true)
     }
 
     /// A failed command with nothing drawn for it (or only "stopping…") says so in a toast and goes.
@@ -972,7 +1055,7 @@ final class RemoteStore {
         }
     }
 
-    /// Timeouts (no ack in 30 s, a prompt still open 10 s after its answer was taken), re-reads of older Macs' jobs, and
+    /// Timeouts (no ack in 30 s, a prompt still open 45 s after its answer was taken), re-reads of older Macs' jobs, and
     /// expiry of tombstones and pushed prompts. False once there is nothing left to watch.
     private func tick(now: Date = Date()) -> Bool {
         var box = outbox

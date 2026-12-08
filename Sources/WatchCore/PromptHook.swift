@@ -14,10 +14,18 @@ import Foundation
 /// no phone can be asked, the wait runs out, or the request isn't from an interactive terminal chat.
 public enum PromptHook {
     public static let subcommand = "prompt-hook"
-    /// How long the hook waits for the phone by default.
+    /// How long the hook waits for the phone when its command names no `--wait` (entries written before 12-09, whose
+    /// settings `timeout` is 330: the two must stay paired, or Claude Code kills a hook that still waits and the
+    /// broker reads the hang-up as "answered in the terminal").
     public static let defaultWait: TimeInterval = 300
+    /// How long a hook installed now waits (`--wait` in its command). Claude Code shows its own dialog while the hook
+    /// runs and whichever answers first wins, so holding long costs the person at the Mac nothing, and every answer
+    /// from the phone in that time goes in without keys or windows (also with the Mac locked or asleep). Five minutes
+    /// was too short: past it, answers had to be typed into Terminal through System Events, which a locked or
+    /// sleeping Mac swallows ("Pressed the key, but the prompt is still showing").
+    public static let holdWait: TimeInterval = 4 * 3600
     /// The `timeout` (seconds) written into settings.json: Claude Code kills the hook after it.
-    public static let settingsTimeout = 330
+    public static let settingsTimeout = Int(holdWait) + 30
 
     public enum Decision: Equatable {
         case allow
@@ -112,9 +120,9 @@ public enum PromptHookInstaller {
         }
     }
 
-    /// The hook command: `'<cli>' prompt-hook --socket '<socket>'` (quoted: paths have spaces).
+    /// The hook command: `'<cli>' prompt-hook --socket '<socket>' --wait <s>` (quoted: paths have spaces).
     public static func command(cli: String, socket: String) -> String {
-        "\(quote(cli)) \(PromptHook.subcommand) --socket \(quote(socket))"
+        "\(quote(cli)) \(PromptHook.subcommand) --socket \(quote(socket)) --wait \(Int(PromptHook.holdWait))"
     }
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -129,6 +137,16 @@ public enum PromptHookInstaller {
         guard let obj = JSONFile.object(at: realFile(url)), let hooks = obj["hooks"] as? [String: Any],
               let groups = hooks["PermissionRequest"] as? [Any] else { return false }
         return groups.contains { (($0 as? [String: Any])?["hooks"] as? [Any])?.contains(where: isOurs) == true }
+    }
+
+    /// Our entry is there and current: this command, this timeout. An older entry (a 330 s timeout, no `--wait`) is
+    /// rewritten at launch.
+    public static func isCurrent(settings url: URL, command: String) -> Bool {
+        guard let obj = JSONFile.object(at: realFile(url)), let hooks = obj["hooks"] as? [String: Any],
+              let groups = hooks["PermissionRequest"] as? [Any] else { return false }
+        let ours = groups.flatMap { (($0 as? [String: Any])?["hooks"] as? [Any]) ?? [] }.filter(isOurs)
+        guard ours.count == 1, let h = ours.first as? [String: Any] else { return false }
+        return h["command"] as? String == command && (h["timeout"] as? NSNumber)?.intValue == PromptHook.settingsTimeout
     }
 
     /// Installs (or replaces) our hook entry. Idempotent.

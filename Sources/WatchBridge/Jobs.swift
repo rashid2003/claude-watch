@@ -49,7 +49,11 @@ public final class JobBook: @unchecked Sendable {
 
 /// One JSON line per remote command in remote-log.jsonl.
 public final class AuditLog: @unchecked Sendable {
-    struct Entry: Codable { var at: Date; var device: String; var command: String; var target: String?; var result: String; var reason: String? }
+    /// `issue` / `advice`: for a failure the phone can explain (`DeliveryIssue`), its name and what to do now.
+    struct Entry: Codable {
+        var at: Date; var device: String; var command: String; var target: String?; var result: String; var reason: String?
+        var issue: String? = nil; var advice: String? = nil
+    }
     private let url: URL
     private let lock = NSLock()
     public private(set) var last: (at: Date, text: String)?
@@ -57,7 +61,11 @@ public final class AuditLog: @unchecked Sendable {
     public init(url: URL) { self.url = url }
 
     public func append(device: String, command: String, target: String?, result: String, reason: String? = nil, now: Date = Date()) {
-        let e = Entry(at: now, device: device, command: command, target: target, result: result, reason: reason)
+        var e = Entry(at: now, device: device, command: command, target: target, result: result, reason: reason)
+        if result != "done", let issue = DeliveryIssue(reason: reason), !issue.isBenign {
+            e.issue = issue.rawValue
+            e.advice = issue.advice
+        }
         guard var line = try? WireCoder.encoder.encode(e) else { return }
         line.append(0x0A)
         lock.withLock {

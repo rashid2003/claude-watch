@@ -17,15 +17,29 @@ public struct TerminalInjector: Sendable {
     private let exec: Exec
     private let tmuxPath: String?
     private let appRunning: @Sendable (String) -> Bool
+    /// The Mac's screen (Terminal.app keys go through System Events, which needs it awake and unlocked).
+    private let screen: @Sendable () -> MacScreen
+    private let wake: @Sendable () -> Void
+    private let pause: @Sendable (TimeInterval) -> Void
 
     public init(exec: @escaping Exec = Self.run, tmuxPath: String? = Self.findTmux(),
-                appRunning: @escaping @Sendable (String) -> Bool = Self.isRunning) {
+                appRunning: @escaping @Sendable (String) -> Bool = Self.isRunning,
+                screen: @escaping @Sendable () -> MacScreen = MacScreen.probe,
+                wake: @escaping @Sendable () -> Void = MacScreen.wake,
+                pause: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.exec = exec; self.tmuxPath = tmuxPath; self.appRunning = appRunning
+        self.screen = screen; self.wake = wake; self.pause = pause
     }
 
+    /// The success text of a key pressed through System Events (Terminal.app): only those depend on the screen.
+    public static func pressedThroughSystemEvents(_ message: String) -> Bool { message.hasSuffix("in \(terminalApp.name)") }
+
     /// The live registry entry of the `claude` process holding this chat open.
-    static func entry(for session: SessionInfo, in dataDir: URL,
-                             isAlive: (RegistryEntry) -> Bool = TerminalSessionIndex.processAlive) -> RegistryEntry? {
+    public static func entry(for session: SessionInfo, in dataDir: URL) -> RegistryEntry? {
+        entry(for: session, in: dataDir, isAlive: TerminalSessionIndex.processAlive)
+    }
+
+    static func entry(for session: SessionInfo, in dataDir: URL, isAlive: (RegistryEntry) -> Bool) -> RegistryEntry? {
         let dir = dataDir.appendingPathComponent("sessions")
         let ids = Set([session.cliSessionId, session.id].compactMap { $0 })
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
@@ -58,13 +72,13 @@ public struct TerminalInjector: Sendable {
             return .failure(RetryError(message: "That option can't be picked by key", permanent: true))
         }
         guard let e = Self.entry(for: session, in: dataDir) else {
-            return .failure(RetryError(message: "That terminal chat isn't running any more", permanent: true))
+            return .failure(RetryError(message: DeliveryIssue.terminalClosed.reason, permanent: true))
         }
         guard let tty = tty(pid: e.pid) else {
             return .failure(RetryError(message: "Couldn't find that chat's terminal", permanent: true))
         }
         // Only press when the prompt is really on screen: a stray digit or Esc would type into the chat or stop it.
-        let notShowing = RetryError(message: "The prompt isn't showing in the terminal any more", permanent: true)
+        let notShowing = RetryError(message: DeliveryIssue.promptNotOnScreen.reason, permanent: true)
         if let pane = tmuxPane(tty: tty), let tmux = tmuxPath {
             let screen = exec(tmux, ["capture-pane", "-p", "-t", pane])
             guard screen.status == 0, Self.showsPrompt(screen.out) else { return .failure(notShowing) }
@@ -80,15 +94,59 @@ public struct TerminalInjector: Sendable {
             }
             if text == "none" { continue }
             guard Self.showsPrompt(screen.out) else { return .failure(notShowing) }
+            // Terminal.app has no "write without Return": the key goes through System Events, into whatever is in
+            // front. A locked or sleeping screen swallows it (or worse, the lock screen's password field gets it).
+            if app == Self.terminalApp, let issue = uiGate() {
+                return .failure(RetryError(message: issue.reason, permanent: issue != .terminalNotFront))
+            }
             let arg = key == .escape ? "esc" : key.text
             let r = exec("/usr/bin/osascript", ["-e", Self.keyScript(app: app), tty, arg])
             let out = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             if r.status == 0, out == "ok" { return .success("Pressed \(key == .escape ? "Esc" : key.text) in \(app.name)") }
+            if r.status == 0, out == "notfront" { return .failure(RetryError(message: DeliveryIssue.terminalNotFront.reason)) }
+            if r.status == 0, out == "none" { continue }
             return .failure(RetryError(message: out.contains("1002") || out.contains("not allowed to send keystrokes")
-                ? "Session Watch needs Accessibility permission to press keys in \(app.name)"
+                ? DeliveryIssue.noAccessibility.reason
                 : "\(app.name) refused the key: \(out)"))
         }
         return .failure(RetryError(message: Self.unsupportedMessage, permanent: true))
+    }
+
+    /// Nil when System Events can press a key now; wakes a sleeping (unlocked) display first.
+    func uiGate() -> DeliveryIssue? {
+        switch KeyGate.decide(screen()) {
+        case .press: return nil
+        case .refuse(let issue): return issue
+        case .wakeFirst:
+            wake()
+            for _ in 0..<12 {   // up to ~3 s for the display to come on
+                pause(0.25)
+                switch KeyGate.decide(screen()) {
+                case .press: pause(0.3); return nil
+                case .refuse(let issue): return issue
+                case .wakeFirst: continue
+                }
+            }
+            return .macLocked
+        }
+    }
+
+    /// Whether the chat's terminal still shows a choice prompt: false once it's gone (the key worked), nil when the
+    /// screen can't be read.
+    public func promptShowing(session: SessionInfo, dataDir: URL) -> Bool? {
+        guard let e = Self.entry(for: session, in: dataDir), let tty = tty(pid: e.pid) else { return nil }
+        if let pane = tmuxPane(tty: tty), let tmux = tmuxPath {
+            let screen = exec(tmux, ["capture-pane", "-p", "-t", pane])
+            return screen.status == 0 ? Self.showsPrompt(screen.out) : nil
+        }
+        for app in [Self.iTerm, Self.terminalApp] where appRunning(app.process) {
+            let screen = exec("/usr/bin/osascript", ["-e", Self.contentsScript(app: app), tty])
+            let text = screen.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if screen.status != 0 { return nil }
+            if text == "none" { continue }
+            return Self.showsPrompt(screen.out)
+        }
+        return nil
     }
 
     /// Whether a terminal screen ends with one of Claude Code's choice prompts (permission, question,
@@ -161,31 +219,47 @@ public struct TerminalInjector: Sendable {
             end run
             """
         }
+        // Only types once Terminal is frontmost with this tty's tab selected ("notfront" otherwise): with another
+        // app or Space in front, the key would land there.
         return """
         on run argv
           set theTTY to item 1 of argv
           set k to item 2 of argv
+          set found to false
           tell application "Terminal"
             repeat with w in windows
               repeat with t in tabs of w
                 if tty of t is theTTY then
                   set selected tab of w to t
                   set index of w to 1
-                  activate
-                  delay 0.3
-                  tell application "System Events"
-                    if k is "esc" then
-                      key code 53
-                    else
-                      keystroke k
-                    end if
-                  end tell
-                  return "ok"
+                  set found to true
+                  exit repeat
                 end if
               end repeat
+              if found then exit repeat
             end repeat
+            if not found then return "none"
+            activate
           end tell
-          return "none"
+          set frontApp to ""
+          set frontTTY to ""
+          repeat 10 times
+            delay 0.2
+            tell application "System Events" to set frontApp to name of first application process whose frontmost is true
+            if frontApp is "Terminal" then
+              tell application "Terminal" to set frontTTY to tty of selected tab of front window
+              if frontTTY is theTTY then exit repeat
+            end if
+          end repeat
+          if frontApp is not "Terminal" or frontTTY is not theTTY then return "notfront"
+          tell application "System Events"
+            if k is "esc" then
+              key code 53
+            else
+              keystroke k
+            end if
+          end tell
+          return "ok"
         end run
         """
     }
