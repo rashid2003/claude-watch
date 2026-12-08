@@ -106,7 +106,9 @@ final class RemoteStore {
 
     // The chat on screen.
     private(set) var openChatId: String?
-    private(set) var messages: [ChatMessage] = []
+    private(set) var messages: [ChatMessage] = [] { didSet { messagesRevision &+= 1 } }
+    /// Goes up on every change to `messages`: the chat screen rebuilds its rows only when this moves.
+    private(set) var messagesRevision = 0
     /// Where the page before `messages` starts; nil at the start of the chat.
     private(set) var olderCursor: OlderCursor?
     private(set) var loadingOlder = false
@@ -715,20 +717,49 @@ final class RemoteStore {
         mac(for: id)?.subscribe(chat: nil)
     }
 
-    func loadOlder() async {
-        guard let id = openChatId, let cursor = olderCursor, !loadingOlder, let client = mac(for: id)?.client else { return }
+    /// Pages "load earlier" put in front of the transcript, newest first-loaded last: each with the cursor that fetched
+    /// it, so the oldest can be let go again (`trimLoadedPages`) and fetched once more if scrolled back to.
+    @ObservationIgnored private var olderPages: [(firstId: String, count: Int, cursor: OlderCursor)] = []
+
+    /// Loads the page before the first message; returns how many messages it added in front.
+    @discardableResult
+    func loadOlder() async -> Int {
+        if isPreview { return await loadOlderPreview() }
+        guard let id = openChatId, let cursor = olderCursor, !loadingOlder, let client = mac(for: id)?.client else { return 0 }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
             let page = try await client.messages(chatId: MacScope.raw(id), older: cursor, limit: 50)
-            guard id == openChatId else { return }
+            guard id == openChatId else { return 0 }
             let fresh = page.messages.filter { messageIndex[$0.id] == nil }
+            if let first = fresh.first { olderPages.append((first.id, fresh.count, cursor)) }
             messages.insert(contentsOf: fresh, at: 0)
             olderCursor = page.older
             rebuildIndex()
+            return fresh.count
         } catch {
             show(error)
+            return 0
         }
+    }
+
+    /// Lets go of pages loaded by "load earlier" while more than `count` messages would stay (back at the end of a long
+    /// chat): the transcript in memory, on disk and on screen stays about one page long. They load again on scroll up.
+    func trimLoadedPages(keeping count: Int) {
+        var drop = 0
+        var cursor: OlderCursor?
+        while let p = olderPages.last, messages.count - drop - p.count >= count {
+            guard drop < messages.count, messages[drop].id == p.firstId else { olderPages = []; break }   // replaced since
+            drop += p.count
+            cursor = p.cursor
+            olderPages.removeLast()
+        }
+        guard drop > 0, let cursor else { return }
+        if isPreview { previewOlder += messages.prefix(drop) }
+        messages.removeFirst(drop)
+        olderCursor = cursor
+        rebuildIndex()
+        saveOpenChat(after: 2)
     }
 
     /// Writes the open chat's transcript to the disk cache, `after` seconds from now (coalesced).
@@ -770,6 +801,37 @@ final class RemoteStore {
                 messages.append(m)
             }
         }
+    }
+
+    /// Demo only (`-demoReply <seconds>`, `-demoStream`): a reply arriving, or growing, while the chat is open.
+    func demoAppend(_ m: ChatMessage) {
+        guard isPreview else { return }
+        upsert([m])
+    }
+
+    /// Demo only (`-demoLong <n>`): a long transcript, its latest page shown and the rest loaded by "load earlier".
+    @ObservationIgnored private var previewOlder: [ChatMessage] = []
+
+    func demoLoad(_ all: [ChatMessage], page: Int = 200) {
+        guard isPreview else { return }
+        messages = Array(all.suffix(page))
+        previewOlder = Array(all.dropLast(page))
+        olderCursor = previewOlder.isEmpty ? nil : .index(previewOlder.count)
+        rebuildIndex()
+    }
+
+    private func loadOlderPreview() async -> Int {
+        guard !previewOlder.isEmpty, !loadingOlder, let cursor = olderCursor else { return 0 }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        try? await Task.sleep(for: .milliseconds(400))
+        let page = previewOlder.suffix(50)
+        previewOlder.removeLast(page.count)
+        if let first = page.first { olderPages.append((first.id, page.count, cursor)) }
+        messages.insert(contentsOf: page, at: 0)
+        olderCursor = previewOlder.isEmpty ? nil : .index(previewOlder.count)
+        rebuildIndex()
+        return page.count
     }
 
     private func rebuildIndex() {

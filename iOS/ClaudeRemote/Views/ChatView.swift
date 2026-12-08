@@ -19,10 +19,28 @@ struct ChatView: View {
     @State private var attachments: [PickedAttachment] = []
     @State private var uploading = false
     @State private var tasksExpanded = false
-    @State private var atBottom = true
+    /// Keeps the newest line in view as the chat grows; off once the user scrolls up, on again at the end.
+    @State private var following = true
+    @State private var bottomInset: CGFloat = 0
+    /// Replies that arrived while the chat was open, typed out once; and whether any came while scrolled up.
+    @State private var typing = Set<String>()
+    @State private var unseen = false
+    @State private var scrollRequest = 0
     @State private var moveTarget: ChatLocation?
     @State private var manageRequest: ChatManageRequest?
     @State private var openToolGroups = Set<String>()
+    /// The rows of the transcript, rebuilt only when the messages change.
+    @State private var layout = TranscriptLayout()
+    /// How many of the latest messages are on screen; "load earlier" shows more (from memory first, then the Mac),
+    /// and jumping back to the end goes back to one window.
+    @State private var shownCount = ChatView.window
+    @State private var revealing = false
+    @State private var selecting: SelectableText?
+    /// The row that was first on screen before earlier messages went in above it: scrolled back to the top, so
+    /// what you were reading stays where it was.
+    @State private var keepInView: String?
+    static let window = 200
+    static let revealStep = 50
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
 
@@ -39,41 +57,45 @@ struct ChatView: View {
     private var bubbles: [OutboxEntry] { store.replyBubbles(chat: chatId) }
     private var stopping: Bool { store.isStopping(chatId) }
 
-    /// A transcript line: a message, or a run of tool calls folded into one row.
-    private enum Line: Identifiable {
-        case message(ChatMessage)
-        case tools([ChatMessage])
-        var id: String {
-            switch self {
-            case .message(let m): m.id
-            case .tools(let ms): "tools:" + ms[0].id
+    /// The transcript as rows: tool runs folded (hidden with `hideTools`), long replies cut into blocks. Only the last
+    /// `shownCount` messages, so a long chat costs no more than one window.
+    private var rows: [TranscriptRow] {
+        let all = store.messages
+        let start = max(0, all.count - shownCount)
+        return layout.rows(all[start...], key: .init(revision: store.messagesRevision, start: start,
+                                                     hideTools: hideTools, typing: typing))
+    }
+
+    /// Messages in memory above the window.
+    private var hiddenAbove: Bool { store.messages.count > shownCount }
+
+    private func setToolGroup(_ id: String, _ open: Bool) {
+        if open { openToolGroups.insert(id) } else { openToolGroups.remove(id) }
+    }
+
+    /// "load earlier": more of what's in memory first, else the page before it from the Mac.
+    private func showEarlier() async {
+        guard !revealing else { return }
+        revealing = true
+        defer { revealing = false }
+        let first = rows.first?.id
+        if hiddenAbove {
+            shownCount += Self.revealStep
+            keepInView = first
+        } else if store.olderCursor != nil {
+            let added = await store.loadOlder()
+            if added > 0 {
+                shownCount = max(shownCount, store.messages.count)
+                keepInView = first
             }
         }
     }
 
-    /// Two or more tool calls in a row become one collapsible group; hidden altogether with `hideTools`.
-    private var lines: [Line] {
-        var out: [Line] = []
-        var run: [ChatMessage] = []
-        func flush() {
-            if run.count == 1 { out.append(.message(run[0])) } else if run.count > 1 { out.append(.tools(run)) }
-            run = []
-        }
-        for m in store.messages {
-            if m.kind == .tool {
-                if !hideTools { run.append(m) }
-            } else {
-                flush()
-                out.append(.message(m))
-            }
-        }
-        flush()
-        return out
-    }
-
-    private func toolGroupBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { openToolGroups.contains(id) },
-                set: { if $0 { openToolGroups.insert(id) } else { openToolGroups.remove(id) } })
+    /// Back at the end: one window on screen again, and pages loaded far above let go.
+    private func collapseWindow() {
+        guard shownCount > Self.window || store.messages.count > Self.window else { return }
+        shownCount = Self.window
+        store.trimLoadedPages(keeping: Self.window)
     }
 
     var body: some View {
@@ -91,6 +113,7 @@ struct ChatView: View {
                 }
             }
             .onAppear { store.open(chat: chatId) }
+            .sheet(item: $selecting) { SelectTextSheet(text: $0.text) }
             .onDisappear { store.close(chat: chatId) }
             .confirmationDialog(moveTarget.map { "Move to \($0.label)?" } ?? "", isPresented: moveBinding,
                                 titleVisibility: .visible, presenting: moveTarget) { loc in
@@ -266,19 +289,23 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if store.olderCursor != nil {
+                // No spacing: each row carries its own gap, so the slices of one long code block join up.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if hiddenAbove || store.olderCursor != nil {
                         HStack {
                             Spacer()
                             if store.loadingOlder {
                                 ProgressView().controlSize(.small)
                             } else {
-                                Button("↑ load earlier") { Task { await store.loadOlder() } }
+                                Button("↑ load earlier") { Task { await showEarlier() } }
                                     .buttonStyle(.clayLink)
                             }
                             Spacer()
                         }
-                        .onAppear { Task { await store.loadOlder() } }
+                        .padding(.bottom, 8)
+                        .id("top")
+                        // Only once scrolled up: on open the lazy stack can lay out its top row before it settles at the end.
+                        .onAppear { if !following { Task { await showEarlier() } } }
                     }
                     if !store.messagesLoaded {
                         LoadingLine(text: "loading transcript…")
@@ -288,32 +315,40 @@ struct ChatView: View {
                         EmptyNote(text: "no messages yet", hint: "the transcript shows up here as the chat runs")
                             .padding(.horizontal, 8)
                     }
-                    ForEach(lines) { line in
-                        switch line {
-                        case .message(let m): MessageRow(message: m).id(m.id)
-                        case .tools(let ms): ToolGroupRow(tools: ms, expanded: toolGroupBinding(line.id)).id(line.id)
-                        }
+                    ForEach(rows) { row in
+                        TranscriptRowView(row: row, expanded: openToolGroups.contains(row.id),
+                                          setExpanded: { setToolGroup(row.id, $0) },
+                                          typed: { typing.remove(row.id) },
+                                          select: { selecting = SelectableText(text: $0) })
+                            .equatable()
+                            .id(row.id)
                     }
-                    ForEach(queued) { r in
-                        QueuedReplyRow(reply: r, removing: store.isPending(Keys.queued(r.id)),
-                                       remove: { Task { await store.perform(.cancelReply(id: r.id)) } },
-                                       sendNow: { Task { await store.perform(.sendNow(id: r.id)) } })
-                        .transition(.opacity)
-                    }
-                    // Sent from here: shows the moment it's tapped; the transcript line takes its place.
-                    ForEach(bubbles) { e in
-                        if case .reply(_, let text) = e.effect {
-                            LocalReplyRow(entry: e, text: text,
-                                          retry: { store.retry(e.cid) },
-                                          edit: { editReply(e.cid) },
-                                          remove: { store.dismiss(e.cid) })
-                            .id("local:" + e.cid)
+                    Group {   // each gets the gap above it
+                        ForEach(queued) { r in
+                            QueuedReplyRow(reply: r, removing: store.isPending(Keys.queued(r.id)),
+                                           remove: { Task { await store.perform(.cancelReply(id: r.id)) } },
+                                           sendNow: { Task { await store.perform(.sendNow(id: r.id)) } })
                             .transition(.opacity)
                         }
+                        // Sent from here: shows the moment it's tapped; the transcript line takes its place.
+                        ForEach(bubbles) { e in
+                            if case .reply(_, let text) = e.effect {
+                                LocalReplyRow(entry: e, text: text,
+                                              retry: { store.retry(e.cid) },
+                                              edit: { editReply(e.cid) },
+                                              remove: { store.dismiss(e.cid) })
+                                .id("local:" + e.cid)
+                                .transition(.opacity)
+                            }
+                        }
+                        if showsWriting {
+                            WritingIndicator(text: writingText).transition(.opacity)
+                        }
+                        if store.messagesStale && store.connection(for: chatId) == .connected {
+                            Text("refreshing…").font(Theme.monoTiny).foregroundStyle(.secondary).padding(.horizontal, 8)
+                        }
                     }
-                    if store.messagesStale && store.connection(for: chatId) == .connected {
-                        Text("refreshing…").font(Theme.monoTiny).foregroundStyle(.secondary).padding(.horizontal, 8)
-                    }
+                    .padding(.top, 8)
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 8)
@@ -321,22 +356,109 @@ struct ChatView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 80
-            } action: { _, bottom in
-                atBottom = bottom
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+            .onScrollGeometryChange(for: ScrollSpot.self) { ScrollSpot($0) } action: { old, new in
+                let gap = new.endGap(bottomInset: bottomInset)
+                let pulledPastEnd = old.endGap(bottomInset: bottomInset) < -1
+                if new.offset < old.offset - 1, new.container == old.container, !pulledPastEnd {
+                    following = false   // the user scrolled up: programmatic scrolls only go down
+                } else if gap <= 80 {
+                    following = true
+                    unseen = false
+                } else if following, !new.sameSize(as: old) {
+                    // A reply typing out, a row loading in, the composer or keyboard resizing: stay on the end.
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
-            .onChange(of: store.messages.last?.id) { _, _ in
-                if atBottom { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: store.messages.last?.id) { old, _ in
+                markArrivals(after: old)
+                if following { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             .onChange(of: queued.map(\.id)) { _, _ in
-                if atBottom { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                if following { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
+            .task {
+                // After the first layout: a lazy stack places the end only once its rows are measured.
+                try? await Task.sleep(for: .milliseconds(150))
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .onChange(of: store.messagesLoaded) { _, loaded in
+                if loaded { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: keepInView) { _, id in
+                guard let id else { return }
+                proxy.scrollTo(id, anchor: .top)
+                keepInView = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: DevPerf.scrollTo)) { n in
+                if let id = n.object as? String {
+                    if id == "end" { scrollRequest += 1 } else { proxy.scrollTo(id, anchor: .top) }   // "end": as the ↓ button
+                }
+            }
+            .onChange(of: scrollRequest) { _, _ in
+                following = true
+                collapseWindow()
+                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: bubbles.map(\.cid)) { old, new in
                 // Your own message always scrolls into view.
-                if new.count > old.count || atBottom { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                if new.count > old.count || following { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if !following {
+                    jumpToEnd.transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: following)
         }
+    }
+
+    /// "↓" back to the newest line, with a clay dot when something new came in meanwhile.
+    private var jumpToEnd: some View {
+        Button {
+            Haptics.send()
+            unseen = false
+            scrollRequest += 1
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.clay)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(.regularMaterial))
+                .overlay(Circle().strokeBorder(Theme.hairline))
+                .overlay(alignment: .topTrailing) {
+                    if unseen { Circle().fill(Theme.clay).frame(width: 10, height: 10).offset(x: 1, y: -1) }
+                }
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 14)
+        .padding(.bottom, 12)
+        .accessibilityLabel(unseen ? "Scroll to the end, new messages" : "Scroll to the end")
+    }
+
+    /// Replies appended after the last line already shown, and written in the last minute, get typed out.
+    /// Earlier pages (prepended) and the first load show at once.
+    private func markArrivals(after last: String?) {
+        let all = store.messages
+        guard let last, let at = all.lastIndex(where: { $0.id == last }), at + 1 < all.count else { return }
+        let added = all[(at + 1)...]
+        if !following { unseen = true }
+        let recent = Date().addingTimeInterval(-60)
+        for m in added where m.kind == .assistant && m.at > recent && !m.text.isEmpty
+            && m.text.utf16.count <= TranscriptLayout.typeOutLimit {
+            typing.insert(m.id)
+        }
+    }
+
+    /// Claude is mid-turn and not inside a tool call (a running tool already shows its own spinner).
+    private var showsWriting: Bool {
+        guard session?.isWorking == true, store.messagesLoaded, prompts.isEmpty else { return false }
+        return store.messages.last.map { !($0.kind == .tool && $0.toolOK == nil) } ?? true
+    }
+
+    private var writingText: String {
+        store.messages.last?.kind == .user ? "thinking" : "writing"
     }
 
     // MARK: Composer
@@ -436,15 +558,15 @@ struct ChatView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
-                HStack(alignment: .center, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold)
-                    TextField(store.canSend(chatId) ? (isOpenShell ? "command · return runs it" : isCommand ? "type input · return sends it" : busy ? "queue a message" : "reply")
-                                                   : "reply · sends when the Mac is back",
-                              text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($composerFocused)
+                    // Return adds a line in a chat (↵ or ⌘-Return sends); in a terminal session it sends the line.
+                    ComposerField(text: $draft,
+                                  placeholder: store.canSend(chatId) ? (isOpenShell ? "command · return runs it" : isCommand ? "type input · return sends it" : busy ? "queue a message" : "reply")
+                                                                     : "reply · sends when the Mac is back",
+                                  returnSends: isCommand,
+                                  focused: $composerFocused, send: { send(draft) })
                         .disabled(!canCompose)
-                        .submitLabel(.send)
                 }
                 .fieldBox(focused: composerFocused)
                 Button {
@@ -541,6 +663,7 @@ struct ChatView: View {
                 defer { uploading = false }
                 guard await store.reply(chatId: chatId, text: t, attachments: files) else { return }
                 Haptics.send()
+                scrollRequest += 1
                 if draft == text { draft = "" }   // unless it was edited while the files went up
                 attachments = []
             }
@@ -548,6 +671,7 @@ struct ChatView: View {
         }
         guard !t.isEmpty else { return }
         Haptics.send()
+        scrollRequest += 1
         if text == draft { draft = "" } else { postedDraft = "" }   // the Mac drops its copy on any reply
         store.reply(chatId: chatId, text: t)   // the bubble shows in this frame
     }
@@ -565,4 +689,71 @@ struct ChatView: View {
         .environment(RemoteStore(preview: Fixtures.snapshot, messages: Fixtures.messages))
         .environment(AppLock(previewEnabled: false))
         .tint(Theme.clay)
+}
+
+/// The reply box: grows from one line to six, then scrolls. A `TextEditor`, because a vertical `TextField`
+/// ends editing on Return instead of starting a new line. `returnSends` (input for a terminal session): Return
+/// sends the line instead.
+struct ComposerField: View {
+    @Binding var text: String
+    let placeholder: String
+    var returnSends = false
+    var focused: FocusState<Bool>.Binding
+    let send: () -> Void
+
+    var body: some View {
+        // The hidden text sizes the box (one to six lines); the editor fills it.
+        Text(text.isEmpty ? " " : text + (text.hasSuffix("\n") ? " " : ""))
+            .lineLimit(1...6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay {
+                TextEditor(text: $text)
+                    .scrollContentBackground(.hidden)
+                    .textEditorStyle(.plain)
+                    // UITextView's own insets (8 pt top/bottom, 5 pt line padding), so its text sits on the hidden one.
+                    .padding(.horizontal, -5)
+                    .padding(.vertical, -8)
+                    .focused(focused)
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard returnSends || press.modifiers.contains(.command) else { return .ignored }
+                        send()
+                        return .handled
+                    }
+                    .onChange(of: text) { old, new in
+                        // The on-screen keyboard's Return arrives as a typed newline at the end.
+                        guard returnSends, new.hasSuffix("\n"), new.count == old.count + 1 else { return }
+                        text = String(new.dropLast())
+                        send()
+                    }
+            }
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(placeholder).foregroundStyle(.tertiary).allowsHitTesting(false).lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(placeholder)
+    }
+}
+
+/// Where the transcript is scrolled, and how big it is, to tell the user's scrolling from the content growing.
+/// `visibleRect` spans the whole screen, behind the top and bottom panels too, and `contentInsets` stays zero
+/// for those panels, so the end is measured against the bottom safe-area inset, read separately.
+private struct ScrollSpot: Equatable {
+    var offset: CGFloat, height: CGFloat, container: CGFloat, visible: CGFloat
+
+    init(_ g: ScrollGeometry) {
+        offset = g.contentOffset.y
+        height = g.contentSize.height
+        container = g.containerSize.height
+        visible = g.visibleRect.height
+    }
+
+    /// How far the end of the transcript sits below the bottom panel's top edge (negative: pulled past it).
+    func endGap(bottomInset: CGFloat) -> CGFloat { height - (offset + visible - bottomInset) }
+
+    func sameSize(as o: ScrollSpot) -> Bool {
+        abs(height - o.height) < 0.5 && abs(container - o.container) < 0.5 && abs(visible - o.visible) < 0.5
+    }
 }
