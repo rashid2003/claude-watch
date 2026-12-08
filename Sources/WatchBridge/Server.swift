@@ -132,6 +132,8 @@ public protocol BridgeHandler: AnyObject {
     func subscribe(chatId: String) -> (source: MessageSource, initial: [ChatMessage])?
     /// A feed for a chat plus its newest `limit` messages, paged by cursor.
     func subscribe(chatId: String, limit: Int) -> (source: MessageSource, page: MessagesPage)?
+    /// A page of one sub-agent's transcript (read-only). `agent`: the sub-agent's id or the chat's Agent tool_use id.
+    func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal>
     func folders(profileId: String) -> [FolderSuggestion]
     /// Whether a folder exists and Claude Code trusts it; nil when the handler can't tell.
     func checkFolder(_ path: String) -> FolderCheck?
@@ -145,7 +147,18 @@ public protocol BridgeHandler: AnyObject {
     func setDraft(chatId: String, text: String, device: Device) -> Bool
 }
 
+/// Why a page can't be read: an HTTP status and a sentence the phone shows (what happened, why, what to do).
+public struct PageRefusal: Error, Equatable, Sendable {
+    public var status: Int
+    public var message: String
+    public init(_ status: Int, _ message: String) { self.status = status; self.message = message }
+}
+
 extension BridgeHandler {
+    public func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
+        .failure(PageRefusal(404, "This Mac can't show sub-agents. Update Session Watch on the Mac."))
+    }
+
     public func setDraft(chatId: String, text: String, device: Device) -> Bool { false }
     public func checkFolder(_ path: String) -> FolderCheck? { nil }
 
@@ -784,6 +797,14 @@ public final class BridgeServer: @unchecked Sendable {
                 handler.messages(chatId: p[1], before: req.query["before"].flatMap(Int.init), limit: limit)
             }
             return page.map { .json($0) } ?? .error(404, "No such chat")
+        case ("GET", 5, "chats") where p[2] == "agents" && p[4] == "messages":
+            // One sub-agent's transcript: /v1/chats/<chat>/agents/<agent id or Agent tool_use id>/messages?cursor=
+            let limit = min(500, req.query["limit"].flatMap(Int.init) ?? 50)
+            let c = req.query["cursor"] ?? ""
+            switch handler.agentMessages(chatId: p[1], agent: p[3], cursor: c.isEmpty ? nil : c, limit: limit) {
+            case .success(let page): return .json(page)
+            case .failure(let r): return .error(r.status, r.message)
+            }
         case ("GET", 1, "folders"):
             return .json(handler.folders(profileId: req.query["profile"] ?? ""))
         case ("GET", 2, "folders") where p[1] == "check":

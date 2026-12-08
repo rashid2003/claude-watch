@@ -70,6 +70,9 @@ struct PromptCard: View {
                 }
             }
             .font(Theme.monoSmall)
+            if let agent = prompt.agent {   // asked from inside a sub-agent of this chat
+                Text("└ sub-agent · " + agent).font(Theme.monoSmall).foregroundStyle(.secondary).lineLimit(1)
+            }
 
             if prompt.kind == .permission {
                 code(prompt.summary, lines: showDetail ? nil : 3)

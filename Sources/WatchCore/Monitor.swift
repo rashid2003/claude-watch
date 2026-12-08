@@ -574,22 +574,29 @@ public final class Monitor {
                     continue
                 }
                 let tail = scanner.tail(for: s)
-                let transcriptMtime = s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime)
-                var activity = Self.activity(session: s, tail: tail, transcriptMtime: transcriptMtime, now: now)
+                let mainMtime = s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime)
+                // A turn waiting on a foreground sub-agent: the sub-agent's transcript moves, the chat's doesn't.
+                let agentWrite = scanner.agentWrite(for: s, now: now)
+                let transcriptMtime = [mainMtime, agentWrite].compactMap { $0 }.max()
+                var activity = Self.activity(session: s, tail: tail, transcriptMtime: transcriptMtime,
+                                             agentWrite: agentWrite, now: now)
                 activity = Self.liveActivity(activity, tail: tail, live: live.contains(s.id),
                                              registryIdle: terminalIdle.contains(s.id),
                                              registryBusy: terminalBusy.contains(s.id), now: now)
                 // A Stop / UserPromptSubmit hook is the authoritative turn end / start (chats with the hooks).
                 activity = HookSignal.activity(activity, hook: s.cliSessionId.flatMap { hookSignals[$0] }, tail: tail, now: now)
                 deadlines += Self.deadlines(tail: tail, transcriptMtime: transcriptMtime, live: liveRunners[s.id] != nil, now: now)
+                if let w = agentWrite, now.timeIntervalSince(w) < Self.agentQuiet { deadlines.append(w.addingTimeInterval(Self.agentQuiet + 0.05)) }
                 // A running tool call with no result, a quiet transcript and no process for it: waiting on you.
                 if let pid = liveRunners[s.id], tail.last == .assistantTool, activity != .failed,
                    let url = s.cliSessionId.flatMap(scanner.transcriptURL), let mtime = Self.mtime(url),
-                   now.timeIntervalSince(mtime) >= 1, let open = PromptDetector.openToolUse(url: url) {
+                   now.timeIntervalSince(mtime) >= 1, case let opens = PromptDetector.openToolUses(url: url), !opens.isEmpty {
                     if procs == nil { procs = ProcessTree.all() }
                     let kids = ProcessTree.childStarts(of: [pid], in: procs!)[pid] ?? []
-                    if PromptDetector.isWaiting(open, transcriptMtime: mtime, childStarts: kids, now: now) {
-                        var prompt = PromptDetector.prompt(for: s, tool: open)
+                    // The chat's own call, or a prompt inside a foreground sub-agent (shown with its name).
+                    if let w = PromptDetector.waiting(opens, transcript: url, transcriptMtime: mtime, childStarts: kids, now: now) {
+                        var prompt = PromptDetector.prompt(for: s, tool: w.tool)
+                        prompt.agent = w.agent?.label
                         prompt.viewOnly = PromptDetector.viewOnly(prompt, session: s)
                         prompt.viewOnlyReason = PromptDetector.viewOnlyReason(prompt, session: s)
                         // Row 2 isn't always "don't ask again" in a terminal: "always" only through the hook.
@@ -724,10 +731,16 @@ public final class Monitor {
         return tail.reduce(url.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
     }
 
-    static func activity(session s: SessionInfo, tail: TranscriptTail, transcriptMtime: Date?, now: Date) -> SessionStatus.Activity {
+    /// How long a foreground sub-agent's quiet transcript still counts as working (it may sit on a long tool).
+    static let agentQuiet: TimeInterval = 600
+
+    static func activity(session s: SessionInfo, tail: TranscriptTail, transcriptMtime: Date?, agentWrite: Date? = nil,
+                         now: Date) -> SessionStatus.Activity {
         if tail.last == .rateLimited { return .failed }
         if s.hasPendingPermission { return .waiting }
         if let m = transcriptMtime, now.timeIntervalSince(m) < 30 { return .working }
+        // The turn waits on a foreground sub-agent that wrote lately: still working, however old the turn is.
+        if let w = agentWrite, now.timeIntervalSince(w) < agentQuiet { return .working }
         switch tail.last {
         case .userPrompt, .toolResult, .assistantTool:
             if let at = tail.lastAt, now.timeIntervalSince(at) < 600 { return .working }

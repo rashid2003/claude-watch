@@ -41,6 +41,7 @@ struct ChatView: View {
     @State private var keepInView: String?
     static let window = 200
     static let revealStep = 50
+    @State private var openAgent: SubagentRoute?
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
 
@@ -112,6 +113,7 @@ struct ChatView: View {
                     menu
                 }
             }
+            .sheet(item: $openAgent) { SubagentTranscriptView(route: $0) }
             .onAppear { store.open(chat: chatId) }
             .sheet(item: $selecting) { SelectTextSheet(text: $0.text) }
             .onDisappear { store.close(chat: chatId) }
@@ -316,12 +318,19 @@ struct ChatView: View {
                             .padding(.horizontal, 8)
                     }
                     ForEach(rows) { row in
-                        TranscriptRowView(row: row, expanded: openToolGroups.contains(row.id),
-                                          setExpanded: { setToolGroup(row.id, $0) },
-                                          typed: { typing.remove(row.id) },
-                                          select: { selecting = SelectableText(text: $0) })
-                            .equatable()
-                            .id(row.id)
+                        if case .agent(let m) = row.content {
+                            // Not equatable-gated: the block follows the Mac's live details for this sub-agent.
+                            agentRow(m)
+                                .padding(.top, row.gap)
+                                .id(row.id)
+                        } else {
+                            TranscriptRowView(row: row, expanded: openToolGroups.contains(row.id),
+                                              setExpanded: { setToolGroup(row.id, $0) },
+                                              typed: { typing.remove(row.id) },
+                                              select: { selecting = SelectableText(text: $0) })
+                                .equatable()
+                                .id(row.id)
+                        }
                     }
                     Group {   // each gets the gap above it
                         ForEach(queued) { r in
@@ -495,10 +504,26 @@ struct ChatView: View {
         }
     }
 
+    /// The current task, with "2 agents running" while sub-agents work.
+    private var workingText: String {
+        let agents = (store.work ?? session?.work)?.agentsLine
+        guard let task = session?.currentTask else { return agents ?? "working…" }
+        return agents.map { task + " · " + $0 } ?? task
+    }
+
+    /// A sub-agent's block, with the Mac's live details while this turn runs it; tap opens its transcript.
+    private func agentRow(_ m: ChatMessage) -> some View {
+        let run = (store.work ?? session?.work)?.agents.first { $0.id == m.toolUseId }
+        return SubagentRow(message: m, run: run, chatWorking: session?.isWorking == true) {
+            guard let use = m.toolUseId else { return }
+            openAgent = SubagentRoute(chatId: chatId, agent: use, title: run?.title ?? String(m.text.dropFirst(m.text.hasPrefix("Agent: ") ? 7 : 0)))
+        }
+    }
+
     private var workingBar: some View {
         HStack(spacing: 8) {
             BusyGlyph(color: Theme.yellow)
-            Text(stopping ? "stopping…" : session?.currentTask ?? "working…")
+            Text(stopping ? "stopping…" : workingText)
                 .foregroundStyle(Theme.yellow)
                 .lineLimit(1)
                 .contentTransition(.opacity)

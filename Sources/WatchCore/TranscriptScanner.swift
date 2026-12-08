@@ -105,6 +105,15 @@ public final class TranscriptScanner {
         return cache.files[main.path]?.work?.live(now: now).brief
     }
 
+    /// When a foreground sub-agent of the session last wrote its own transcript, while the chat's turn waits on
+    /// one (nil otherwise). The chat's transcript stays still for as long as such a sub-agent runs.
+    public func agentWrite(for session: SessionInfo, now: Date = Date()) -> Date? {
+        guard let id = session.cliSessionId, let main = transcriptURL(cliSessionId: id),
+              let started = cache.files[main.path]?.work?.live(now: now).activeAgents
+                .filter({ !$0.background }).map(\.startedAt).min() else { return nil }
+        return Subagents.lastWrite(transcript: main, since: started.addingTimeInterval(-5))
+    }
+
     /// The live work kept for a transcript (main transcripts only) and the offset it was read up to.
     func workSeed(for url: URL) -> WorkSeed? {
         guard let st = cache.files[url.path], let w = st.work else { return nil }

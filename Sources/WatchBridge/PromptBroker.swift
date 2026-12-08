@@ -240,7 +240,7 @@ public final class PromptBroker: @unchecked Sendable {
         let answerable = !question || (input != nil && (tool != "AskUserQuestion" || questions != nil))
         // A chat the Mac hasn't listed yet goes by its folder until it is.
         let folder = (obj["cwd"] as? String).map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
-        let prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
+        var prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
                                    profileId: d?.profileId ?? "", chatTitle: d?.title ?? folder ?? "Chat",
                                    toolName: tool,
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
@@ -248,6 +248,7 @@ public final class PromptBroker: @unchecked Sendable {
                                    canAllowAlways: hook && !question && suggestions != nil,
                                    viewOnly: question ? !answerable : nil, questions: questions,
                                    viewOnlyReason: answerable ? nil : ViewOnlyReason.unreadQuestion)
+        prompt.agent = (obj["agent"] as? String).flatMap { $0.isEmpty ? nil : $0 }   // asked inside a sub-agent
         lock.withLock {
             pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId)
             if let toolUseId {

@@ -89,11 +89,19 @@ public struct WorkTracker: Codable, Sendable {
     }
 
     /// A subagent's tool call, from its own transcript. `agent` is the subagent id or its Agent tool_use id.
-    public mutating func step(agent: String, tool: String, input: [String: Any]) {
+    /// `count`: the calls it has made so far, this one included (reading its transcript twice then counts once).
+    public mutating func step(agent: String, tool: String, input: [String: Any], count: Int? = nil) {
         let key = agentIds[agent] ?? agent
         guard let i = agents.firstIndex(where: { $0.id == key }) else { return }
-        agents[i].steps += 1
+        if let count { agents[i].steps = max(agents[i].steps, count) } else { agents[i].steps += 1 }
         agents[i].step = ChatFeed.oneLiner(tool: tool, input: input)
+    }
+
+    /// A subagent's latest token count, from its own transcript.
+    public mutating func tokens(agent: String, _ n: Int) {
+        let key = agentIds[agent] ?? agent
+        guard let i = agents.firstIndex(where: { $0.id == key }) else { return }
+        agents[i].tokens = n
     }
 
     /// Ties a subagent id to its Agent call (from `agent-<id>.meta.json`'s `toolUseId`).
@@ -114,7 +122,8 @@ public struct WorkTracker: Codable, Sendable {
         LiveWork(
             running: tools.values.filter { now.timeIntervalSince($0.startedAt) < Self.staleTool }
                 .sorted { $0.startedAt < $1.startedAt },
-            agents: agents.filter { $0.status != .running || now.timeIntervalSince($0.startedAt) < Self.staleTask },
+            agents: agents.filter { $0.status != .running || now.timeIntervalSince($0.startedAt) < Self.staleTask }
+                .map { a in var a = a; if a.agentId == nil { a.agentId = agentId(for: a.id) }; return a },
             shells: shells.compactMap { s in
                 guard s.status == .running else { return s }
                 if now.timeIntervalSince(s.startedAt) > Self.staleTask { return nil }
@@ -160,6 +169,7 @@ public struct WorkTracker: Codable, Sendable {
                 agents[i].status = isError ? .failed : .done
                 agents[i].endedAt = at
                 if let n = (info?["totalToolUseCount"] as? NSNumber)?.intValue { agents[i].steps = max(agents[i].steps, n) }
+                if let n = (info?["totalTokens"] as? NSNumber)?.intValue { agents[i].tokens = n }
             }
             return
         }
@@ -192,11 +202,13 @@ public struct WorkTracker: Codable, Sendable {
         let s = Self.status(status)
         let ids = Self.tags("task-id", in: t) + Self.tags("tool-use-id", in: t)
         end(ids, status: s, at: at)
-        if let n = Self.tags("tool_uses", in: t).first.flatMap(Int.init) {
-            for id in ids {
-                let key = agentIds[id] ?? id
-                if let i = agents.firstIndex(where: { $0.id == key }) { agents[i].steps = max(agents[i].steps, n) }
-            }
+        let uses = Self.tags("tool_uses", in: t).first.flatMap(Int.init)
+        let tokens = Self.tags("total_tokens", in: t).first.flatMap(Int.init)
+        for id in ids {
+            let key = agentIds[id] ?? id
+            guard let i = agents.firstIndex(where: { $0.id == key }) else { continue }
+            if let uses { agents[i].steps = max(agents[i].steps, uses) }
+            if let tokens { agents[i].tokens = tokens }
         }
     }
 
@@ -281,6 +293,7 @@ public struct WorkTracker: Codable, Sendable {
 struct SubagentFeeds {
     let dir: URL
     private var offsets: [String: UInt64] = [:]      // subagent id -> bytes read
+    private var counts: [String: Int] = [:]          // subagent id -> tool calls read
     private var linked: [String: String] = [:]       // subagent id -> Agent tool_use id (from meta.json)
     private var listedAt = Date.distantPast
 
@@ -322,13 +335,17 @@ struct SubagentFeeds {
         let data = (try? h.readToEnd()) ?? Data()
         guard let lastNL = data.lastIndex(of: 0x0A) else { return }
         for line in data[..<lastNL].split(separator: 0x0A) {
-            // Only assistant entries with tool calls; tool results can be huge, skip them unparsed.
+            // Only assistant entries (tool calls, token usage); tool results can be huge, skip them unparsed.
             guard line.prefix(2048).range(of: Data("\"type\":\"assistant\"".utf8)) != nil,
-                  line.range(of: Data("\"tool_use\"".utf8)) != nil,
                   let obj = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
-                  let content = (obj["message"] as? [String: Any])?["content"] as? [[String: Any]] else { continue }
-            for b in content where b["type"] as? String == "tool_use" {
-                tracker.step(agent: use, tool: b["name"] as? String ?? "Tool", input: b["input"] as? [String: Any] ?? [:])
+                  let msg = obj["message"] as? [String: Any] else { continue }
+            if let u = msg["usage"] as? [String: Any], msg["model"] as? String != "<synthetic>" {
+                tracker.tokens(agent: use, Int(TokenCount(usage: u).raw))
+            }
+            for b in (msg["content"] as? [[String: Any]]) ?? [] where b["type"] as? String == "tool_use" {
+                counts[id, default: 0] += 1
+                tracker.step(agent: use, tool: b["name"] as? String ?? "Tool", input: b["input"] as? [String: Any] ?? [:],
+                             count: counts[id])
             }
         }
         offsets[id] = offset + UInt64(lastNL - data.startIndex + 1)

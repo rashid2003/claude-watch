@@ -267,7 +267,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 if Date().timeIntervalSince(p.at) > broker.hookGrace { broker.release(id: p.id) }
                 continue
             }
-            let movedOn = sess.tail.lastAt.map { $0 > p.at.addingTimeInterval(1) } ?? false
+            // A sub-agent's prompt: the chat's own transcript moving says nothing (another agent or the chat goes on).
+            let movedOn = p.agent == nil && (sess.tail.lastAt.map { $0 > p.at.addingTimeInterval(1) } ?? false)
             if movedOn || sess.info.openInTerminal != true { broker.release(id: p.id) }
         }
     }
@@ -509,6 +510,21 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     func messages(chatId: String, cursor: String?, limit: Int) -> MessagesPage? {
         if CommandRuns.isId(chatId) { return cursor == nil ? commandPage(chatId) : MessagesPage(messages: [], before: nil) }
         return transcript(chatId).map { transcripts.page($0, cursor: cursor, limit: limit) }
+    }
+
+    func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
+        Self.agentPage(transcript: CommandRuns.isId(chatId) ? nil : transcript(chatId), agent: agent, cursor: cursor, limit: limit)
+    }
+
+    /// A sub-agent's page, or why there is none.
+    static func agentPage(transcript: URL?, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
+        guard let transcript else {
+            return .failure(PageRefusal(404, "The Mac can't find this chat's transcript. Pull to refresh the chat list and open the chat again."))
+        }
+        guard let meta = Subagents.find(transcript: transcript, key: agent) else {
+            return .failure(PageRefusal(404, "This sub-agent has no transcript on the Mac yet (it may not have started, or Claude Code removed it). Its result shows in the chat when it ends."))
+        }
+        return .success(Subagents.page(transcript: meta.transcript, cursor: cursor, limit: limit))
     }
 
     func subscribe(chatId: String) -> (source: MessageSource, initial: [ChatMessage])? {

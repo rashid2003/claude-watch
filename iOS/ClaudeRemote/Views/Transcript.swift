@@ -9,6 +9,9 @@ struct TranscriptRow: Identifiable, Equatable {
     enum Content {
         case message(ChatMessage, typing: Bool)
         case tools([ChatMessage])
+        /// A sub-agent's Agent / Task call: its own block, shown even with tool calls hidden. Drawn by the chat
+        /// screen (`ChatView.agentRow`), which has the Mac's live details for it.
+        case agent(ChatMessage)
         case block(Markdown.Block)
         case code(lang: String?, text: String, first: Bool, last: Bool, full: String)
     }
@@ -65,6 +68,15 @@ struct TranscriptRow: Identifiable, Equatable {
             run = []
         }
         for m in messages {
+            if SubagentRow.isAgent(m) {
+                flush()
+                var h = Hasher()
+                h.combine(m.toolOK)
+                h.combine(m.text.utf16.count)
+                out.append(TranscriptRow(id: "agent:" + m.id, content: .agent(m), source: m.text, gap: 8,
+                                         version: h.finalize()))
+                continue
+            }
             if m.kind == .tool {
                 if !key.hideTools { run.append(m) }
                 continue
@@ -186,6 +198,9 @@ struct TranscriptRowView: View, Equatable {
                 MessageRow(message: m, typing: typing, typed: typed, select: select)
             case .tools(let ms):
                 ToolGroupRow(tools: ms, expanded: Binding(get: { expanded }, set: setExpanded))
+            case .agent(let m):
+                // Normally drawn by the chat screen with its live details; this is the plain fallback.
+                SubagentRow(message: m, run: nil, chatWorking: false) {}
             case .block(let b):
                 MarkdownBlockView(block: b)
                     .font(Theme.mono)

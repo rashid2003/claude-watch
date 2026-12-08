@@ -66,6 +66,15 @@ final class PusherTests: XCTestCase {
         XCTAssertEqual(n.collapseId, "prompt-local_1")
     }
 
+    func testSubagentPromptNamesTheSubagent() {
+        var p = prompt("Bash", always: false)
+        p.agent = "Explore: Map the parser"
+        let n = PushNote.prompt(p, account: "Work")
+        XCTAssertEqual(n.title, "Work · Fix bug")   // still the chat that runs it
+        XCTAssertEqual(n.body, "Explore: Map the parser asks · Bash: swift build")
+        XCTAssertEqual(n.userInfo["chatId"], "local_1")
+    }
+
     func testPromptCategories() {
         XCTAssertEqual(PushNote.prompt(prompt("Edit", always: false), account: "W").category, PushCategory.prompt)
         XCTAssertEqual(PushNote.prompt(prompt("Edit", always: true), account: "W").category, PushCategory.promptAlways)
