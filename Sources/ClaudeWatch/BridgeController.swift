@@ -1177,6 +1177,12 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             note = PushNote(category: PushCategory.account, title: "\(p.name) nearing its \(k == .weekly ? "weekly" : "5-hour") limit",
                             body: "At this pace it hits the cap in ~\(Fmt.duration(at.timeIntervalSinceNow)).",
                             collapseId: "acct-" + p.id, userInfo: ["profileId": p.id])
+        case .edited(let e) where e.status == .failed:
+            // A queued change that ran on its own (its window closed) and failed: the phone isn't watching for it.
+            push(PushNote(category: PushCategory.chat, title: "Couldn't \(e.action.label) “\(e.title)”", body: e.note ?? "unknown error",
+                          threadId: e.sessionId, collapseId: "edit-" + e.id, userInfo: ["chatId": e.sessionId, "profileId": e.profileId]),
+                 .failed)
+            note = nil
         default: note = nil
         }
         if let note { push(note, .account) }

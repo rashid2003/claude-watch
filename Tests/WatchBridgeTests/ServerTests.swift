@@ -164,6 +164,27 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(bad, 400)
     }
 
+    func testChatManageRoutes() async throws {
+        let token = try await pair()
+        let (a, _) = try await request("POST", "/v1/chats/local_1/manage", token: token,
+                                       body: ManageChatBody(action: .rename, title: "  New\nname  "))
+        let (b, _) = try await request("POST", "/v1/chats/local_1/manage", token: token, body: ManageChatBody(action: .archive))
+        let (c, _) = try await request("POST", "/v1/chats/cmd-1-ab/manage", token: token, body: ManageChatBody(action: .end))
+        let (d, _) = try await request("POST", "/v1/edits/ed-1-ab/restart", token: token, body: PlainCommand())
+        let (e, _) = try await request("POST", "/v1/edits/ed-1-ab/cancel", token: token, body: PlainCommand())
+        XCTAssertEqual([a, b, c, d, e], [202, 202, 202, 202, 202])
+        XCTAssertEqual(handler.performed, ["chat-rename", "chat-archive", "chat-end", "restart-edit", "cancel-edit"])
+        guard case .manageChat(let id, .rename, let title) = handler.commands[0] else { return XCTFail("not a rename") }
+        XCTAssertEqual(id, "local_1")
+        XCTAssertEqual(title, "New name", "one line, trimmed")
+        guard case .manageChat(_, .archive, nil) = handler.commands[1] else { return XCTFail("archive carries no title") }
+        XCTAssertEqual(handler.commands[0].target, "local_1 → New name")
+        // A rename with no name, or an action this Mac doesn't know, is a bad body.
+        let (blank, _) = try await request("POST", "/v1/chats/local_1/manage", token: token, body: ManageChatBody(action: .rename, title: "  "))
+        let (unknown, _) = try await request("POST", "/v1/chats/local_1/manage", token: token, body: ["requestId": "x", "action": "pin"])
+        XCTAssertEqual([blank, unknown], [400, 400])
+    }
+
     func testDraftsAreStoredWithoutAJob() async throws {
         let token = try await pair()
         let (s1, _) = try await request("POST", "/v1/chats/local_1/draft", token: token, body: DraftBody(text: "half"))
