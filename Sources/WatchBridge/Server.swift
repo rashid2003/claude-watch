@@ -827,8 +827,16 @@ public final class BridgeServer: @unchecked Sendable {
                 return c.isEmpty || b.cwd.isEmpty ? nil : .runCommand(cwd: b.cwd, command: c)
             }
         case ("chats", 3, "reply"):
-            let b = req.decode(ReplyBody.self)
-            cmd = b.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .reply(chatId: p[1], text: $0.text) }
+            guard let b = req.decode(ReplyBody.self) else { cmd = nil; break }
+            var files: [String] = []
+            if let ids = b.attachments, !ids.isEmpty {
+                switch Self.attachmentPaths(ids, uploads) {
+                case .success(let paths): files = paths
+                case .failure(let r): return .error(r.status, r.message)
+                }
+            }
+            let text = NewChatAttachments.prompt(b.text, files: files)
+            cmd = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .reply(chatId: p[1], text: text)
         case ("chats", 3, "prompt"):
             cmd = req.decode(PromptAnswerBody.self).map { .answer(chatId: p[1], promptId: $0.promptId, decision: $0.decision, answers: $0.answers) }
         case ("chats", 3, "stop"): cmd = .stop(chatId: p[1])
