@@ -245,9 +245,32 @@ public final class Monitor {
         scanner.save(); engine.saveState()
     }
 
+    /// The user clicked "Read Claude Code login" for this CLI dir: reads it once (macOS may ask for the password,
+    /// naming Session Watch), fetches usage with it and polls. Never call it from a timer. `done` runs on a
+    /// background queue.
+    public func readClaudeLogin(dirProfileId: String, done: ((LiveUsageStore.Status?) -> Void)? = nil) {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            guard let d = cliDirs().first(where: { $0.profileId == dirProfileId }) else { done?(nil); return }
+            let access = queue.sync { config.usageAccess(for: dirProfileId) }
+            let s = liveUsage.readLogin(d, access: access)
+            done?(s)
+            refreshNow()
+        }
+    }
+
+    /// Each CLI config dir with how its live usage is obtained (no I/O beyond finding the dirs; never the Keychain).
+    /// `cfg`: the caller's copy of the config (the app's mirror), so the main thread never waits on the monitor queue.
+    public func usageLogins(_ cfg: Config) -> [(dir: CLIConfigDir, access: UsageAccess, status: LiveUsageStore.Status)] {
+        cliDirs().filter { $0.account != nil }.map { d in
+            let a = cfg.usageAccess(for: d.profileId)
+            return (d, a, liveUsage.peek(d, access: a))
+        }
+    }
+
     /// Runs one poll synchronously (for `claude-watch status`).
     public func pollOnce() -> Snapshot {
-        liveUsage.prefetch(cliDirs().filter { $0.account != nil })
+        let cfg = config
+        liveUsage.prefetch(cliDirs().filter { $0.account != nil }, access: { cfg.usageAccess(for: $0.profileId) })
         return queue.sync { autoreleasepool { poll() }; scanner.save(); return snapshot! } }
 
     public func setRetryMode(_ mode: RetryMode, for profileId: String) {
@@ -322,7 +345,7 @@ public final class Monitor {
 
     /// Desktop samples plus what the account's CLI dirs report live (monitor queue only).
     private func liveAccountUsage(desktop: [UsageSample], org: String?, dirs: [CLIConfigDir], now: Date) -> AccountUsage {
-        let live = dirs.map { d in (dir: d, api: Optional(liveUsage.status(for: d, now: now)),
+        let live = dirs.map { d in (dir: d, api: Optional(liveUsage.status(for: d, access: config.usageAccess(for: d.profileId), now: now)),
                                     statusline: StatuslineCache.read(d, now: now)) }
         let orgId = org ?? dirs.first?.account?.orgUuid ?? ""
         let history = dirs.flatMap { liveHistory[$0.dir.path] ?? [] }
