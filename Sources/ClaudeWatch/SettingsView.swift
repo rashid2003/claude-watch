@@ -344,13 +344,14 @@ struct TerminalHookItem {
     static let choiceKey = "promptHook.choice"
 
     /// On by default: adds the hook to every CLI config dir that lacks it (new `~/.claude-N` dirs
-    /// included), unless it was turned off in Settings. Runs at launch, off the main thread.
+    /// included) and brings older entries up to date (the longer hold), unless it was turned off in Settings. Runs at
+    /// launch, off the main thread.
     static func applyDefault() {
         guard UserDefaults.standard.string(forKey: choiceKey) != "off", let cli = Self.cli else { return }
         UserDefaults.standard.set("on", forKey: choiceKey)   // turned off later in Settings, it stays off
         let command = PromptHookInstaller.command(cli: cli, socket: Paths.bridgeSocket)
         for file in PromptHookInstaller.files(CLIConfigDir.discover().map(\.settings))
-        where !PromptHookInstaller.isInstalled(settings: file) {
+        where !PromptHookInstaller.isCurrent(settings: file, command: command) {   // missing, or an older entry
             try? PromptHookInstaller.install(settings: file, command: command)
         }
     }

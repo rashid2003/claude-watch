@@ -11,8 +11,8 @@ import WatchProtocol
 public final class PromptBroker: @unchecked Sendable {
     public let path: String
     public static let timeout: TimeInterval = 600
-    /// Longest a terminal hook request is held, whatever it asks for.
-    public static let hookMaxWait: TimeInterval = 600
+    /// Longest a terminal hook request is held, whatever it asks for (`PromptHook.holdWait` plus room).
+    public static let hookMaxWait: TimeInterval = 5 * 3600
     private let lock = NSLock()
     private var pending: [String: Entry] = [:]
 
@@ -60,9 +60,13 @@ public final class PromptBroker: @unchecked Sendable {
 
         /// The answer for a terminal chat's request. `terminalChat`: nil while the chat isn't listed yet (it started
         /// seconds ago); the hook itself leaves desktop and scripted runs alone, so it is most likely one.
+        /// A listed terminal chat is held whenever a phone is paired, reachable or not: one out of reach gets the push
+        /// and answers from it (or from the app once back), and only a held request takes that answer without keys.
+        /// Handing it back after a 10 s grace left every later answer to System Events in Terminal, which a locked or
+        /// sleeping Mac swallows. `reachable` is kept for callers; it no longer changes the answer.
         public static func decide(paired: Bool, reachable: Bool, terminalChat: Bool?) -> HookHold {
             guard paired, terminalChat != false else { return .release }
-            return reachable && terminalChat == true ? .hold : .grace
+            return terminalChat == true ? .hold : .grace
         }
     }
 
@@ -348,6 +352,15 @@ public final class PromptBroker: @unchecked Sendable {
             var r: [String: Any] = ["decision": "allow"]
             if decision == .allowAlways, let suggestions { r["updatedPermissions"] = suggestions }
             return .success(r)
+        }
+    }
+
+    /// Marks a chat's transcript prompts up to now as answered (the phone answered by key and the dialog left the
+    /// terminal, or the chat was taken over): their copies stay hidden while the tool runs. `toolUseId`: just that one.
+    public func tombstone(chatId: String, toolUseId: String?, now: Date = Date()) {
+        lock.withLock {
+            tombstones.append(Tombstone(chatId: chatId, toolUseId: toolUseId, at: now, promptId: "key-" + (toolUseId ?? chatId)))
+            if tombstones.count > 256 { tombstones.removeFirst(tombstones.count - 256) }
         }
     }
 
