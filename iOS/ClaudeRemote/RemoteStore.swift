@@ -823,6 +823,18 @@ final class RemoteStore {
         Task { await simulate(c) }
     }
 
+    /// A reply with photos or files: they upload to the chat's Mac first (it must be online), then the message goes
+    /// like any reply. False when an upload failed (a toast says why): nothing was sent, keep the composer as is.
+    func reply(chatId: String, text: String, attachments: [PickedAttachment]) async -> Bool {
+        guard !attachments.isEmpty else { reply(chatId: chatId, text: text); return true }
+        guard let ids = await upload(attachments, profileId: chatId) else { return false }
+        let names = "📎 " + attachments.map(\.name).joined(separator: ", ")
+        let c = RemoteCommand.reply(chatId: chatId, text: text, attachments: ids, shown: text.isEmpty ? names : text + "\n" + names)
+        guard submit(c) != nil else { return false }
+        if isPreview { Task { await simulate(c) } }
+        return true
+    }
+
     /// Stops a chat: "stopping…" shows in the same frame.
     func stop(chatId: String) {
         let c = RemoteCommand.stop(chatId: chatId)
@@ -1183,6 +1195,13 @@ final class RemoteStore {
     func attachmentLimit(profileId: String?) -> Int? {
         let m = profileId.flatMap(mac(for:)) ?? macs.first
         return m?.snapshot?.newChat?.attachmentMaxBytes
+    }
+
+    /// The largest file the Mac of `chatId` takes on a reply; nil when it takes none there (older Macs only take
+    /// them on new chats).
+    func replyAttachmentLimit(chatId: String) -> Int? {
+        guard let n = mac(for: chatId)?.snapshot?.newChat, n.replyAttachments == true else { return nil }
+        return n.attachmentMaxBytes
     }
 
     /// Sends the picked files to the Mac of `profileId`, in order, and returns their ids for `RemoteCommand.newChat`.
