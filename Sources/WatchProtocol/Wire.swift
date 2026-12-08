@@ -121,14 +121,18 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     public var viewOnly: Bool? = nil
     /// An `AskUserQuestion` prompt's questions and options. Nil for other prompts and from older Macs.
     public var questions: [PromptQuestion]? = nil
+    /// Why the phone can't answer it, in a sentence the phone shows as is ("This chat started before …").
+    /// Nil when it can, and from older Macs.
+    public var viewOnlyReason: String? = nil
 
     public init(id: String, chatId: String, profileId: String, chatTitle: String, toolName: String,
                 summary: String, detail: String? = nil, source: Source, kind: Kind = .permission,
-                at: Date, canAllowAlways: Bool = false, viewOnly: Bool? = nil, questions: [PromptQuestion]? = nil) {
+                at: Date, canAllowAlways: Bool = false, viewOnly: Bool? = nil, questions: [PromptQuestion]? = nil,
+                viewOnlyReason: String? = nil) {
         self.id = id; self.chatId = chatId; self.profileId = profileId; self.chatTitle = chatTitle
         self.toolName = toolName; self.summary = summary; self.detail = detail; self.source = source
         self.kind = kind; self.at = at; self.canAllowAlways = canAllowAlways; self.viewOnly = viewOnly
-        self.questions = questions
+        self.questions = questions; self.viewOnlyReason = viewOnlyReason
     }
 
     /// Whether the phone can answer it.
@@ -150,6 +154,26 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
         else { return nil }
         return (q.question, q.options.map(\.label))
     }
+}
+
+/// The sentences a Mac sends in `PendingPrompt.viewOnlyReason`.
+public enum ViewOnlyReason {
+    /// A terminal chat whose `claude` process isn't running, or not interactively.
+    public static let terminalClosed = "Session Watch can't find this chat's terminal. Answer it on the Mac."
+    /// Several questions, or one that takes several answers, in a terminal chat without the prompt hook's copy.
+    public static let terminalKeys = "A terminal takes only one single-choice question by key. Answer this one on the Mac."
+    /// A plan in a terminal chat without the prompt hook's copy.
+    public static let terminalPlan = "A terminal plan can only be approved from the phone through Session Watch's prompt hook. Answer this one on the Mac."
+    /// A desktop question whose options couldn't be read.
+    public static let unreadQuestion = "Session Watch couldn't read this question's options. Answer it on the Mac."
+    /// The prompt hook asked, but no phone could be reached then.
+    public static let noPhone = "No phone was connected when Claude asked, so the terminal kept it. Answer it on the Mac."
+    /// The prompt hook asked and waited, but nobody answered on the phone in time.
+    public static let timedOut = "Nobody answered on the phone in time, so the terminal took it back. Answer it on the Mac."
+    /// The prompt hook isn't in the chat's Claude Code settings.
+    public static let hookOff = "Answering terminal prompts from iPhone is off. Turn it on in Session Watch's settings on the Mac."
+    /// The prompt hook is set up but never asked: Claude Code reads hooks when a chat starts.
+    public static let beforeHook = "This chat started before Session Watch's prompt hook was set up. Restart it (claude --resume) to answer from the phone."
 }
 
 /// A push's `aps.category`: picks the action buttons the phone shows on the notification.

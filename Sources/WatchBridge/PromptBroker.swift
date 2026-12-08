@@ -6,7 +6,8 @@ import WatchProtocol
 /// it times out, or the asker goes away. Two kinds of askers:
 /// - the prompt tool of a headless run (`claude-watch prompt-tool`): a timeout denies;
 /// - the terminal prompt hook (`claude-watch prompt-hook`, request has `"hook": true`): a timeout,
-///   or no phone to ask, answers `"defer"` so the terminal's own prompt decides.
+///   or no phone to ask (at once when none is paired, after `hookGrace` when one is paired but out of
+///   reach), answers `"defer"` so the terminal's own prompt decides.
 public final class PromptBroker: @unchecked Sendable {
     public let path: String
     public static let timeout: TimeInterval = 600
@@ -34,12 +35,36 @@ public final class PromptBroker: @unchecked Sendable {
     public static let tombstoneLife: TimeInterval = 600
     /// Chat title and profile for a desktop session id.
     public var describe: ((String) -> (title: String, profileId: String)?)?
-    /// Whether to put a terminal hook request in front of the phone (a phone can be reached and the
-    /// chat is a terminal chat). False or unset: the hook is told to defer at once.
-    public var holdHook: ((_ sessionId: String) -> Bool)?
+    /// What to do with a terminal hook request (see `HookHold`). Unset: the hook is told to defer at once.
+    public var holdHook: ((_ sessionId: String) -> HookHold)?
+    /// How long a `.grace` request waits for a phone it can ask.
+    public var hookGrace: TimeInterval = PromptBroker.defaultHookGrace
+    /// Covers a phone reconnecting (its backoff starts at 1 s and doubles: 1+2+4 s, then the 8 s step) and a
+    /// chat started seconds ago that the Mac hasn't listed yet. Claude Code shows its own dialog while the
+    /// hook runs (whichever answers first wins), so the wait never holds up the person at the Mac.
+    public static let defaultHookGrace: TimeInterval = 10
     public var onChange: (([PendingPrompt]) -> Void)?
 
     public init(path: String) { self.path = path }
+
+    /// What to do with a terminal hook request.
+    public enum HookHold: Sendable, Equatable {
+        /// A phone can be asked: show it and hold the request until the phone or the terminal answers.
+        case hold
+        /// Nobody to ask (no phone paired, not a terminal chat): the hook defers at once.
+        case release
+        /// Not yet: a phone is paired but can't be reached right now, or the chat isn't listed yet. The prompt is
+        /// shown (and pushed where it can be) and `holdHook` is asked again while it waits: it is held once that
+        /// says `.hold`, and handed back to the terminal if it hasn't within `hookGrace`.
+        case grace
+
+        /// The answer for a terminal chat's request. `terminalChat`: nil while the chat isn't listed yet (it started
+        /// seconds ago); the hook itself leaves desktop and scripted runs alone, so it is most likely one.
+        public static func decide(paired: Bool, reachable: Bool, terminalChat: Bool?) -> HookHold {
+            guard paired, terminalChat != false else { return .release }
+            return reachable && terminalChat == true ? .hold : .grace
+        }
+    }
 
     public var prompts: [PendingPrompt] { lock.withLock { pending.values.map(\.prompt).sorted { $0.at < $1.at } } }
 
@@ -83,6 +108,52 @@ public final class PromptBroker: @unchecked Sendable {
         return list.filter { p in !t.contains { $0.covers(p) } }
     }
 
+    /// What became of a terminal hook request, remembered (as long as tombstones) so a view-only transcript copy of
+    /// the same tool call can say why the phone can't answer it.
+    public enum HookOutcome: Sendable, Equatable {
+        case held          // in front of the phone now
+        case answered      // by the phone, or in the terminal (the hook hung up)
+        case noPhone       // handed back at once or after the grace: no phone could be asked
+        case timedOut      // the wait ran out
+        case handedBack    // the chat moved on or closed, or the app quit
+    }
+    private var hookLog: [String: (outcome: HookOutcome, at: Date)] = [:]
+
+    /// What became of the hook request for a chat's tool call, if one came.
+    public func hookOutcome(chatId: String, toolUseId: String, now: Date = Date()) -> HookOutcome? {
+        lock.withLock {
+            guard let r = hookLog[chatId + "/" + toolUseId], now.timeIntervalSince(r.at) <= Self.tombstoneLife else { return nil }
+            return r.outcome
+        }
+    }
+
+    /// Under the lock.
+    private func log(chatId: String, toolUseId: String?, _ outcome: HookOutcome, now: Date = Date()) {
+        guard let toolUseId else { return }
+        hookLog[chatId + "/" + toolUseId] = (outcome, now)
+        if hookLog.count > 256 { hookLog = hookLog.filter { now.timeIntervalSince($0.value.at) <= Self.tombstoneLife } }
+        if hookLog.count > 256, let oldest = hookLog.min(by: { $0.value.at < $1.value.at })?.key { hookLog[oldest] = nil }
+    }
+
+    /// How long after a terminal question shows up in its transcript the prompt hook has surely run (it runs as
+    /// Claude Code opens its dialog, right after writing the tool call).
+    public static let hookLateness: TimeInterval = 5
+
+    /// Why the phone can't answer a terminal chat's question copy (one the terminal can't take by key), from what
+    /// the prompt hook saw of it. Nil: nothing to add to the general reason. `hookInstalled`: the hook is in the
+    /// chat's Claude Code settings; `age`: how long ago the question showed up.
+    public static func hookReason(outcome: HookOutcome?, hookInstalled: Bool, age: TimeInterval) -> String? {
+        switch outcome {
+        case .noPhone: return ViewOnlyReason.noPhone
+        case .timedOut: return ViewOnlyReason.timedOut
+        case .held, .answered, .handedBack: return nil
+        case nil:
+            guard age >= hookLateness else { return nil }
+            // Set up, yet it never ran for this chat: Claude Code read the chat's hooks before it was added.
+            return hookInstalled ? ViewOnlyReason.beforeHook : ViewOnlyReason.hookOff
+        }
+    }
+
     /// Hook prompts have ids starting with this (headless ones with "h-").
     public static let hookPrefix = "k-"
     public static func isHook(_ promptId: String) -> Bool { promptId.hasPrefix(hookPrefix) }
@@ -111,7 +182,8 @@ public final class PromptBroker: @unchecked Sendable {
     public func stop() {
         if listenFD >= 0 { close(listenFD); listenFD = -1 }
         for id in lock.withLock({ Array(pending.keys) }) {
-            finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : ["decision": "deny", "message": "ClaudeWatch quit"])
+            finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : ["decision": "deny", "message": "ClaudeWatch quit"],
+                   outcome: .handedBack)
         }
         unlink(path)
     }
@@ -141,7 +213,10 @@ public final class PromptBroker: @unchecked Sendable {
         guard let obj = (try? JSONSerialization.jsonObject(with: data[..<data.firstIndex(of: 0x0A)!])) as? [String: Any],
               let sessionId = obj["sessionId"] as? String else { return }
         let hook = obj["hook"] as? Bool == true
-        if hook, holdHook?(sessionId) != true {
+        let toolUseId = (obj["toolUseId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        var hold = hook ? holdHook?(sessionId) ?? .release : .hold
+        if hold == .release {
+            lock.withLock { log(chatId: sessionId, toolUseId: toolUseId, .noPhone) }
             Self.write(fd, ["decision": "defer"])
             return
         }
@@ -150,39 +225,68 @@ public final class PromptBroker: @unchecked Sendable {
         let tool = obj["toolName"] as? String ?? "tool"
         let input = obj["input"] as? [String: Any]
         let suggestions = (obj["suggestions"] as? [Any]).flatMap { $0.isEmpty ? nil : $0 }
-        let toolUseId = (obj["toolUseId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let question = Self.isQuestion(tool)
         let questions = tool == "AskUserQuestion" ? input.flatMap(PromptQuestion.parse) : nil
         // A question needs its input echoed back with the answer; one that came without it can't be answered here.
         let answerable = !question || (input != nil && (tool != "AskUserQuestion" || questions != nil))
+        // A chat the Mac hasn't listed yet goes by its folder until it is.
+        let folder = (obj["cwd"] as? String).map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
         let prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
-                                   profileId: d?.profileId ?? "", chatTitle: d?.title ?? "Chat",
+                                   profileId: d?.profileId ?? "", chatTitle: d?.title ?? folder ?? "Chat",
                                    toolName: tool,
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
                                    source: .headless, kind: question ? .question : .permission, at: Date(),
                                    canAllowAlways: hook && !question && suggestions != nil,
-                                   viewOnly: question ? !answerable : nil, questions: questions)
-        lock.withLock { pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId) }
+                                   viewOnly: question ? !answerable : nil, questions: questions,
+                                   viewOnlyReason: answerable ? nil : ViewOnlyReason.unreadQuestion)
+        lock.withLock {
+            pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId)
+            if hook { log(chatId: sessionId, toolUseId: toolUseId, .held) }
+        }
         onChange?(prompts)
 
         let wait = hook ? min(Self.hookMaxWait, max(1, (obj["wait"] as? NSNumber)?.doubleValue ?? Self.hookMaxWait)) : Self.timeout
         let deadline = Date().addingTimeInterval(wait)
+        let graceEnds = Date().addingTimeInterval(min(hookGrace, wait))
         while lock.withLock({ pending[prompt.id] != nil }) {
+            if hold == .grace {
+                hold = holdHook?(sessionId) ?? .release
+                if hold == .hold {
+                    // The chat may have been unlisted when the prompt was made: give it its real title now.
+                    if let d = describe?(sessionId) { relabel(id: prompt.id, title: d.title, profileId: d.profileId) }
+                } else if hold == .release || Date() >= graceEnds {
+                    finish(id: prompt.id, reply: ["decision": "defer"], outcome: .noPhone)
+                    break
+                }
+            }
             if Date() >= deadline {
                 finish(id: prompt.id, reply: hook ? ["decision": "defer"]
-                                                  : ["decision": "deny", "message": "No answer from the phone within 10 minutes"])
+                                                  : ["decision": "deny", "message": "No answer from the phone within 10 minutes"],
+                       outcome: .timedOut)
                 break
             }
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            guard poll(&p, 1, 500) > 0 else { continue }
+            guard poll(&p, 1, hold == .grace ? 250 : 500) > 0 else { continue }
             // The asker never sends more than its one line: readable now means it hung up (for the terminal hook:
             // the prompt was answered in the terminal, so its transcript copy is answered too).
             var b: UInt8 = 0
             if read(fd, &b, 1) <= 0, let e = lock.withLock({ pending.removeValue(forKey: prompt.id) }) {
-                if hook { lock.withLock { remember(e) } }
+                if hook { lock.withLock { remember(e); log(chatId: e.prompt.chatId, toolUseId: e.toolUseId, .answered) } }
                 onChange?(prompts)
             }
         }
+    }
+
+    /// Puts a chat's title and profile on a pending prompt (no change: nothing published).
+    private func relabel(id: String, title: String, profileId: String) {
+        let changed = lock.withLock { () -> Bool in
+            guard var e = pending[id], e.prompt.chatTitle != title || e.prompt.profileId != profileId else { return false }
+            e.prompt.chatTitle = title
+            e.prompt.profileId = profileId
+            pending[id] = e
+            return true
+        }
+        if changed { onChange?(prompts) }
     }
 
     /// Tools that ask the user something rather than ask to run.
@@ -249,22 +353,24 @@ public final class PromptBroker: @unchecked Sendable {
 
     /// Hands a terminal hook prompt back to the terminal (its own prompt decides). False if it's gone.
     @discardableResult
-    public func release(id: String) -> Bool { finish(id: id, reply: ["decision": "defer"]) }
+    public func release(id: String) -> Bool { finish(id: id, reply: ["decision": "defer"], outcome: .handedBack) }
 
     /// Drops the prompts of a chat whose run ended.
     public func clear(chatId: String) {
         let ids = lock.withLock { pending.filter { $0.value.prompt.chatId == chatId }.map(\.key) }
-        for id in ids { finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : nil) }
+        for id in ids { finish(id: id, reply: Self.isHook(id) ? ["decision": "defer"] : nil, outcome: .handedBack) }
     }
 
     /// Removes a prompt and writes its reply (nil: none), under the lock so the serving thread
     /// can't close the descriptor mid-write. The serving thread closes it. `answered`: the phone decided it, so
     /// the transcript's copy is tombstoned (a hand-back to the terminal isn't: its own prompt still shows).
+    /// `outcome`: why a hook prompt that wasn't answered went back to the terminal.
     @discardableResult
-    private func finish(id: String, reply: [String: Any]?, answered: Bool = false) -> Bool {
+    private func finish(id: String, reply: [String: Any]?, answered: Bool = false, outcome: HookOutcome = .handedBack) -> Bool {
         let done = lock.withLock { () -> Bool in
             guard let entry = pending.removeValue(forKey: id) else { return false }
             if answered { remember(entry) }
+            if Self.isHook(id) { log(chatId: entry.prompt.chatId, toolUseId: entry.toolUseId, answered ? .answered : outcome) }
             if let reply { Self.write(entry.fd, reply) }
             shutdown(entry.fd, SHUT_RDWR)
             return true

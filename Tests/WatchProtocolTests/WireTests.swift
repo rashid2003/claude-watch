@@ -70,6 +70,16 @@ final class WireTests: XCTestCase {
         XCTAssertTrue(Profile(id: Profile.terminalId, name: "Terminal", dataDir: URL(fileURLWithPath: "/tmp")).isTerminal)
     }
 
+    func testViewOnlyReasonTravelsAndOldPayloadsDecode() throws {
+        var snap = sampleSnapshot()
+        let old = try WireCoder.encoder.encode(snap)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("viewOnlyReason"), "unset: not sent")
+        XCTAssertNil(try WireCoder.decoder.decode(Snapshot.self, from: old).prompts[0].viewOnlyReason)
+        snap.prompts[0].viewOnly = true
+        snap.prompts[0].viewOnlyReason = ViewOnlyReason.beforeHook
+        XCTAssertEqual(try roundTrip(snap).prompts[0].viewOnlyReason, ViewOnlyReason.beforeHook)
+    }
+
     func testServerMessages() throws {
         let job = Job(id: "j1", requestId: "r1", command: "reply", target: "local_1", status: .done, at: t)
         let msg = ChatMessage(id: "u1", kind: .tool, at: t, text: "Ran swift build", toolName: "Bash", toolOK: true)

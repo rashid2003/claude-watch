@@ -1071,7 +1071,7 @@ final class RemoteStore {
         let scoped = PendingPrompt(id: scopedId(p.id, device), chatId: scopedId(p.chatId, device), profileId: scopedId(p.profileId, device),
                                    chatTitle: p.chatTitle, toolName: p.toolName, summary: p.summary, detail: p.detail,
                                    source: p.source, kind: p.kind, at: p.at, canAllowAlways: p.canAllowAlways,
-                                   viewOnly: p.viewOnly, questions: p.questions)
+                                   viewOnly: p.viewOnly, questions: p.questions, viewOnlyReason: p.viewOnlyReason)
         guard let m = mac(for: scoped.chatId) else { return }
         let entry = PushedPrompt(prompt: scoped, mac: m.key, epoch: epoch, seq: seq, at: Date())
         guard !caughtUp(entry) else { return }

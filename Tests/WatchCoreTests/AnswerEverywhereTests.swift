@@ -49,6 +49,26 @@ final class AnswerEverywhereTests: XCTestCase {
         XCTAssertEqual(PromptDetector.viewOnly(prompt("AskUserQuestion", kind: .question), session: desk), true, "no options known")
     }
 
+    func testWhyThePhoneCanOnlyLook() {
+        let term = session(terminal: true), desk = session(terminal: false)
+        func reason(_ p: PendingPrompt, _ s: SessionInfo) -> String? {
+            var p = p
+            p.viewOnly = PromptDetector.viewOnly(p, session: s)
+            return PromptDetector.viewOnlyReason(p, session: s)
+        }
+        XCTAssertNil(reason(prompt("Bash"), term), "answerable: nothing to explain")
+        XCTAssertNil(reason(prompt("AskUserQuestion", kind: .question, questions: [q1]), term))
+        XCTAssertEqual(reason(prompt("Bash"), session(terminal: true, live: false)), ViewOnlyReason.terminalClosed)
+        XCTAssertEqual(reason(prompt("ExitPlanMode", kind: .question), session(terminal: true, live: false)), ViewOnlyReason.terminalClosed)
+        XCTAssertEqual(reason(prompt("AskUserQuestion", kind: .question, questions: [q1, q1]), term), ViewOnlyReason.terminalKeys)
+        let several = PromptQuestion(question: "Colors?", options: q1.options, multiSelect: true)
+        XCTAssertEqual(reason(prompt("AskUserQuestion", kind: .question, questions: [several]), term), ViewOnlyReason.terminalKeys)
+        XCTAssertEqual(reason(prompt("ExitPlanMode", kind: .question), term), ViewOnlyReason.terminalPlan)
+        XCTAssertNil(reason(prompt("Bash"), desk))
+        XCTAssertNil(reason(prompt("ExitPlanMode", kind: .question), desk))
+        XCTAssertEqual(reason(prompt("AskUserQuestion", kind: .question), desk), ViewOnlyReason.unreadQuestion)
+    }
+
     func testTerminalKeys() {
         XCTAssertEqual(TerminalInjector.key(for: .allow, prompt: prompt("Bash"), answers: nil), .option(1))
         XCTAssertEqual(TerminalInjector.key(for: .deny, prompt: prompt("Bash"), answers: nil), .escape)

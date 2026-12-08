@@ -100,6 +100,17 @@ public enum PromptDetector {
         return p.isPlan || p.questions != nil ? false : true
     }
 
+    /// Why the phone can only look at a prompt found in a transcript (nil: it can answer it). The Mac app may
+    /// say more about a terminal chat's question from what its prompt hook saw (`PromptBroker.hookReason`).
+    public static func viewOnlyReason(_ p: PendingPrompt, session s: SessionInfo) -> String? {
+        guard !p.isAnswerable else { return nil }
+        if s.isTerminalChat {
+            guard s.openInTerminal == true else { return ViewOnlyReason.terminalClosed }
+            return p.isPlan ? ViewOnlyReason.terminalPlan : ViewOnlyReason.terminalKeys
+        }
+        return p.kind == .question && !p.isPlan && p.questions == nil ? ViewOnlyReason.unreadQuestion : nil
+    }
+
     public static func prompt(for s: SessionInfo, tool t: OpenToolUse, source: PendingPrompt.Source = .desktop) -> PendingPrompt {
         let question = t.name == "AskUserQuestion" || t.name == "ExitPlanMode"
         let summary: String

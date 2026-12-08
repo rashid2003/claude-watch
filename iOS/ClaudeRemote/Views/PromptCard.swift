@@ -84,13 +84,14 @@ struct PromptCard: View {
                     }
                 }
                 if prompt.viewOnly == true {
-                    Text("Answer this in the terminal on the Mac").font(Theme.monoSmall).foregroundStyle(.secondary)
+                    Text(prompt.viewOnlyReason ?? "Answer this in the terminal on the Mac").font(Theme.monoSmall).foregroundStyle(.secondary)
                 } else {
                     buttons
                 }
             } else if !prompt.isAnswerable {
                 Text(prompt.summary).font(Theme.mono)
-                Text("answer on mac").font(Theme.monoSmall).foregroundStyle(.secondary)
+                // Newer Macs say why (an old chat, no phone when Claude asked, a plan in a terminal…).
+                Text(prompt.viewOnlyReason ?? "answer on mac").font(Theme.monoSmall).foregroundStyle(.secondary)
             } else if prompt.isPlan {
                 planBody
             } else {
