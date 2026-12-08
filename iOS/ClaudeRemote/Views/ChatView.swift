@@ -82,7 +82,7 @@ struct ChatView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) { titleView }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if session?.isWorking == true, session?.info.openInTerminal != true { stopButton }
+                    if session?.isWorking == true, session?.info.openInTerminal != true || isCommand { stopButton }
                     menu
                 }
             }
@@ -108,7 +108,7 @@ struct ChatView: View {
                     Circle().fill(activityColor(s)).frame(width: 6, height: 6)
                     Text("\(store.snapshot?.accountName(forProfile: s.info.profileId) ?? MacScope.raw(s.info.profileId)) · \(Fmt.folderName(s.info.cwd))"
                          + (store.hasSeveralMacs ? store.mac(for: chatId).map { " · ⌘ " + $0.name } ?? "" : ""))
-                    if s.info.isTerminalChat { TerminalTag() }
+                    if s.info.isTerminalChat { TerminalTag(command: s.info.isCommand == true) }
                 }
                 .font(Theme.monoTiny)
                 .foregroundStyle(.secondary)
@@ -372,8 +372,8 @@ struct ChatView: View {
                 .lineLimit(1)
                 .contentTransition(.opacity)
             Spacer(minLength: 4)
-            if session?.info.openInTerminal != true, session?.isWorking == true {
-                Button(stopping ? "stopping…" : "■ stop") {
+            if session?.info.openInTerminal != true || isCommand, session?.isWorking == true {
+                Button(stopping ? "stopping…" : isCommand ? "^C stop" : "■ stop") {
                     Haptics.deny()
                     store.stop(chatId: chatId)
                 }
@@ -410,9 +410,13 @@ struct ChatView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// A shell command run from the phone: what's typed goes to it as input, never queued.
+    private var isCommand: Bool { session?.info.isCommand == true }
+
     /// Claude is mid-turn (or waiting on a prompt), so a reply is queued on the Mac.
     private var busy: Bool {
-        session?.isWorking == true || session?.activity == .waiting || !prompts.isEmpty || queued.contains { $0.error == nil }
+        if isCommand { return false }
+        return session?.isWorking == true || session?.activity == .waiting || !prompts.isEmpty || queued.contains { $0.error == nil }
             || store.shown(chat: chatId, working: false) == .working
     }
     /// Paired with the chat's Mac: the composer works even offline (the reply waits and goes when it's back).
@@ -423,7 +427,8 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .center, spacing: 0) {
                     Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold)
-                    TextField(store.canSend(chatId) ? (busy ? "queue a message" : "reply") : "reply · sends when the Mac is back",
+                    TextField(store.canSend(chatId) ? (isCommand ? "type input · return sends it" : busy ? "queue a message" : "reply")
+                                                   : "reply · sends when the Mac is back",
                               text: $draft, axis: .vertical)
                         .lineLimit(1...6)
                         .focused($composerFocused)

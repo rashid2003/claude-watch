@@ -61,24 +61,28 @@ enum BuddyOpen {
         guard let pid = pid(sessionIds: sessionIds, dataDir: dataDir) else { return false }
         let tty = TerminalInjector.run("/bin/ps", ["-o", "tty=", "-p", String(pid)]).out
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tty.isEmpty, tty != "??", tty != "?" {
-            let dev = tty.hasPrefix("/dev/") ? tty : "/dev/" + tty
-            if let tmux = TerminalInjector.findTmux() {
-                let r = TerminalInjector.run(tmux, ["list-panes", "-a", "-F", "#{pane_tty} #{pane_id}"])
-                if let pane = r.out.split(separator: "\n").map({ $0.split(separator: " ") })
-                    .first(where: { $0.count == 2 && $0[0] == Substring(dev) })?[1] {
-                    _ = TerminalInjector.run(tmux, ["select-window", "-t", String(pane)])
-                    _ = TerminalInjector.run(tmux, ["select-pane", "-t", String(pane)])
-                    activateOwner(of: pid)
-                    return true
-                }
-            }
-            for (process, script) in [("iTerm2", iTermScript), ("Terminal", terminalScript)] where TerminalInjector.isRunning(process) {
-                let r = TerminalInjector.run("/usr/bin/osascript", ["-e", script, dev])
-                if r.status == 0, r.out.contains("ok") { return true }
+        if !tty.isEmpty, tty != "??", tty != "?", focus(tty: tty, owner: pid) { return true }
+        return activateOwner(of: pid)
+    }
+
+    /// Selects the tmux pane, iTerm2 session or Terminal tab on `tty` and raises its app. False if none is on it.
+    static func focus(tty: String, owner pid: Int32? = nil) -> Bool {
+        let dev = tty.hasPrefix("/dev/") ? tty : "/dev/" + tty
+        if let tmux = TerminalInjector.findTmux() {
+            let r = TerminalInjector.run(tmux, ["list-panes", "-a", "-F", "#{pane_tty} #{pane_id}"])
+            if let pane = r.out.split(separator: "\n").map({ $0.split(separator: " ") })
+                .first(where: { $0.count == 2 && $0[0] == Substring(dev) })?[1] {
+                _ = TerminalInjector.run(tmux, ["select-window", "-t", String(pane)])
+                _ = TerminalInjector.run(tmux, ["select-pane", "-t", String(pane)])
+                if let pid { activateOwner(of: pid) }
+                return true
             }
         }
-        return activateOwner(of: pid)
+        for (process, script) in [("iTerm2", iTermScript), ("Terminal", terminalScript)] where TerminalInjector.isRunning(process) {
+            let r = TerminalInjector.run("/usr/bin/osascript", ["-e", script, dev])
+            if r.status == 0, r.out.contains("ok") { return true }
+        }
+        return false
     }
 
     /// Raises the GUI app (Ghostty, Warp, VS Code…) that is an ancestor of `pid`.

@@ -141,6 +141,8 @@ public enum ComposerPolicy {
         case limitHit
         /// Nothing can deliver text to it: a terminal chat that isn't open and has no CLI session to resume.
         case unreachable
+        /// A command run from the phone that has ended: nothing reads input any more.
+        case commandEnded
 
         public var reason: String {
             switch self {
@@ -149,6 +151,7 @@ public enum ComposerPolicy {
             case .waitingOnMac: "Claude is waiting on you on the Mac"
             case .limitHit: "Stopped on a usage limit: pick a way to go on above"
             case .unreachable: "Can't send to this chat from here: open it on the Mac"
+            case .commandEnded: "This command has finished"
             }
         }
     }
@@ -159,6 +162,7 @@ public enum ComposerPolicy {
         if prompts.contains(where: { $0.chatId == s.id }) { return .prompt }
         if LimitPolicy.isStoppedOnLimit(s) { return .limitHit }
         if s.activity == .waiting || s.info.hasPendingPermission { return .waitingOnMac }
+        if s.info.isCommand == true { return s.info.openInTerminal == true ? nil : .commandEnded }
         if s.info.isTerminalChat, s.info.openInTerminal != true, s.info.cliSessionId == nil { return .unreachable }
         return nil
     }

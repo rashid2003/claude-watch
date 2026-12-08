@@ -225,6 +225,26 @@ public struct TerminalInjector: Sendable {
         return .failure(RetryError(message: Self.unsupportedMessage, permanent: true))
     }
 
+    /// Types `text` and Return into the tab on `tty` as plain keystrokes (no bracketed paste): input for whatever
+    /// runs there, such as a shell command's question.
+    public func typeLine(_ text: String, tty: String) -> Result<String, RetryError> {
+        let body = text.replacingOccurrences(of: "\u{1B}", with: "").replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        if let pane = tmuxPane(tty: tty), let tmux = tmuxPath {
+            var r = body.isEmpty ? (status: Int32(0), out: "") : exec(tmux, ["send-keys", "-t", pane, "-l", body])
+            if r.status == 0 { r = exec(tmux, ["send-keys", "-t", pane, "Enter"]) }
+            return r.status == 0 ? .success("Typed into tmux") : .failure(RetryError(message: "tmux refused it: \(r.out)"))
+        }
+        for app in [Self.iTerm, Self.terminalApp] where appRunning(app.process) {
+            switch type(app: app, tty: tty, body, bracketed: false, newline: true) {
+            case .found: return .success("Typed into \(app.name)")
+            case .failed(let why): return .failure(RetryError(message: why))
+            case .notHere: continue
+            }
+        }
+        return .failure(RetryError(message: "Its terminal window was closed", permanent: true))
+    }
+
     // MARK: tty / tmux
 
     func tty(pid: Int32) -> String? {
@@ -273,8 +293,8 @@ public struct TerminalInjector: Sendable {
 
     enum Typed: Equatable { case found, notHere, failed(String) }
 
-    private func type(app: App, tty: String, _ body: String, bracketed: Bool) -> Typed {
-        let r = exec("/usr/bin/osascript", ["-e", Self.script(app: app, bracketed: bracketed), tty, body])
+    private func type(app: App, tty: String, _ body: String, bracketed: Bool, newline: Bool? = nil) -> Typed {
+        let r = exec("/usr/bin/osascript", ["-e", Self.script(app: app, bracketed: bracketed, newline: newline), tty, body])
         let out = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
         if r.status != 0 {
             return .failed(out.contains("-1743") || out.contains("not allowed")
@@ -285,7 +305,8 @@ public struct TerminalInjector: Sendable {
     }
 
     /// Finds the tab/session by tty and writes the bracketed paste. `write text` / `do script` add the Return.
-    static func script(app: App, bracketed: Bool = true) -> String {
+    static func script(app: App, bracketed: Bool = true, newline: Bool? = nil) -> String {
+        let newline = newline ?? bracketed
         let paste = bracketed ? """
             set esc to ASCII character 27
             set payload to esc & "[200~" & body & esc & "[201~"
@@ -301,7 +322,7 @@ public struct TerminalInjector: Sendable {
                   repeat with t in tabs of w
                     repeat with s in sessions of t
                       if tty of s is theTTY then
-                        tell s to write text payload\(bracketed ? "" : " newline NO")
+                        tell s to write text payload\(newline ? "" : " newline NO")
                         return "ok"
                       end if
                     end repeat

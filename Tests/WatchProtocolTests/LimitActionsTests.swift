@@ -117,7 +117,7 @@ final class LimitActionsTests: XCTestCase {
                        .unreachable)
         XCTAssertNil(ComposerPolicy.block(chat: session(activity: .idle, last: .assistantDone, cli: nil, terminal: true, open: true),
                                           prompts: []))
-        for b in [ComposerPolicy.Block.unknownChat, .prompt, .waitingOnMac, .limitHit, .unreachable] { XCTAssertFalse(b.reason.isEmpty) }
+        for b in [ComposerPolicy.Block.unknownChat, .prompt, .waitingOnMac, .limitHit, .unreachable, .commandEnded] { XCTAssertFalse(b.reason.isEmpty) }
     }
 
     func testScheduledTravelsAndOldSnapshotsDecode() throws {

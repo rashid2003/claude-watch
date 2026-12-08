@@ -197,14 +197,16 @@ struct VersionBanner: View {
 /// `busy` swaps the glyph for the working spinner (e.g. while waiting for the first snapshot).
 /// Marks a chat run with `claude` in a terminal on the Mac (not in a desktop window).
 struct TerminalTag: View {
+    /// A shell command run from the phone rather than a Claude chat.
+    var command = false
     var body: some View {
-        Text("terminal")
+        Text(command ? "command" : "terminal")
             .font(Theme.monoTiny)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
             .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.hairline))
             .fixedSize()
-            .accessibilityLabel("Terminal chat")
+            .accessibilityLabel(command ? "Terminal command" : "Terminal chat")
     }
 }
 

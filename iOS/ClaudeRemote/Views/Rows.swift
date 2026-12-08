@@ -45,7 +45,7 @@ struct SessionRowView: View {
                     Text("⌘ " + mac).truncationMode(.middle)
                     Text("·").foregroundStyle(.tertiary)
                 }
-                if session.info.isTerminalChat { TerminalTag() }
+                if session.info.isTerminalChat { TerminalTag(command: session.info.isCommand == true) }
                 // The time always shows in full; a long account name gives way instead.
                 Text(Fmt.relativeAgo(session.info.lastActivityAt)).fixedSize()
                 Spacer(minLength: 4)

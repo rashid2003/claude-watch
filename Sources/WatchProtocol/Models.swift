@@ -118,6 +118,9 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
     public var isTerminal: Bool? = nil
     /// A terminal chat whose `claude` process is still running: reply and answer in the terminal.
     public var openInTerminal: Bool? = nil
+    /// A shell command the phone ran in a terminal window (not a Claude chat): its output is the one message,
+    /// replies are typed into the window. Nil from older Macs.
+    public var isCommand: Bool? = nil
     public var isTerminalChat: Bool { isTerminal == true || Profile.isTerminalId(profileId) }
 
     public init(id: String, cliSessionId: String?, priorCliSessionIds: [String], profileId: String,
