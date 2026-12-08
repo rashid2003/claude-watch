@@ -28,6 +28,18 @@ struct ChatView: View {
     @State private var scrollRequest = 0
     @State private var moveTarget: ChatLocation?
     @State private var openToolGroups = Set<String>()
+    /// The rows of the transcript, rebuilt only when the messages change.
+    @State private var layout = TranscriptLayout()
+    /// How many of the latest messages are on screen; "load earlier" shows more (from memory first, then the Mac),
+    /// and jumping back to the end goes back to one window.
+    @State private var shownCount = ChatView.window
+    @State private var revealing = false
+    @State private var selecting: SelectableText?
+    /// The row that was first on screen before earlier messages went in above it: scrolled back to the top, so
+    /// what you were reading stays where it was.
+    @State private var keepInView: String?
+    static let window = 200
+    static let revealStep = 50
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
 
@@ -44,41 +56,45 @@ struct ChatView: View {
     private var bubbles: [OutboxEntry] { store.replyBubbles(chat: chatId) }
     private var stopping: Bool { store.isStopping(chatId) }
 
-    /// A transcript line: a message, or a run of tool calls folded into one row.
-    private enum Line: Identifiable {
-        case message(ChatMessage)
-        case tools([ChatMessage])
-        var id: String {
-            switch self {
-            case .message(let m): m.id
-            case .tools(let ms): "tools:" + ms[0].id
+    /// The transcript as rows: tool runs folded (hidden with `hideTools`), long replies cut into blocks. Only the last
+    /// `shownCount` messages, so a long chat costs no more than one window.
+    private var rows: [TranscriptRow] {
+        let all = store.messages
+        let start = max(0, all.count - shownCount)
+        return layout.rows(all[start...], key: .init(revision: store.messagesRevision, start: start,
+                                                     hideTools: hideTools, typing: typing))
+    }
+
+    /// Messages in memory above the window.
+    private var hiddenAbove: Bool { store.messages.count > shownCount }
+
+    private func setToolGroup(_ id: String, _ open: Bool) {
+        if open { openToolGroups.insert(id) } else { openToolGroups.remove(id) }
+    }
+
+    /// "load earlier": more of what's in memory first, else the page before it from the Mac.
+    private func showEarlier() async {
+        guard !revealing else { return }
+        revealing = true
+        defer { revealing = false }
+        let first = rows.first?.id
+        if hiddenAbove {
+            shownCount += Self.revealStep
+            keepInView = first
+        } else if store.olderCursor != nil {
+            let added = await store.loadOlder()
+            if added > 0 {
+                shownCount = max(shownCount, store.messages.count)
+                keepInView = first
             }
         }
     }
 
-    /// Two or more tool calls in a row become one collapsible group; hidden altogether with `hideTools`.
-    private var lines: [Line] {
-        var out: [Line] = []
-        var run: [ChatMessage] = []
-        func flush() {
-            if run.count == 1 { out.append(.message(run[0])) } else if run.count > 1 { out.append(.tools(run)) }
-            run = []
-        }
-        for m in store.messages {
-            if m.kind == .tool {
-                if !hideTools { run.append(m) }
-            } else {
-                flush()
-                out.append(.message(m))
-            }
-        }
-        flush()
-        return out
-    }
-
-    private func toolGroupBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { openToolGroups.contains(id) },
-                set: { if $0 { openToolGroups.insert(id) } else { openToolGroups.remove(id) } })
+    /// Back at the end: one window on screen again, and pages loaded far above let go.
+    private func collapseWindow() {
+        guard shownCount > Self.window || store.messages.count > Self.window else { return }
+        shownCount = Self.window
+        store.trimLoadedPages(keeping: Self.window)
     }
 
     var body: some View {
@@ -96,6 +112,7 @@ struct ChatView: View {
                 }
             }
             .onAppear { store.open(chat: chatId) }
+            .sheet(item: $selecting) { SelectTextSheet(text: $0.text) }
             .onDisappear { store.close(chat: chatId) }
             .confirmationDialog(moveTarget.map { "Move to \($0.label)?" } ?? "", isPresented: moveBinding,
                                 titleVisibility: .visible, presenting: moveTarget) { loc in
@@ -266,19 +283,23 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if store.olderCursor != nil {
+                // No spacing: each row carries its own gap, so the slices of one long code block join up.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if hiddenAbove || store.olderCursor != nil {
                         HStack {
                             Spacer()
                             if store.loadingOlder {
                                 ProgressView().controlSize(.small)
                             } else {
-                                Button("↑ load earlier") { Task { await store.loadOlder() } }
+                                Button("↑ load earlier") { Task { await showEarlier() } }
                                     .buttonStyle(.clayLink)
                             }
                             Spacer()
                         }
-                        .onAppear { Task { await store.loadOlder() } }
+                        .padding(.bottom, 8)
+                        .id("top")
+                        // Only once scrolled up: on open the lazy stack can lay out its top row before it settles at the end.
+                        .onAppear { if !following { Task { await showEarlier() } } }
                     }
                     if !store.messagesLoaded {
                         LoadingLine(text: "loading transcript…")
@@ -288,36 +309,40 @@ struct ChatView: View {
                         EmptyNote(text: "no messages yet", hint: "the transcript shows up here as the chat runs")
                             .padding(.horizontal, 8)
                     }
-                    ForEach(lines) { line in
-                        switch line {
-                        case .message(let m):
-                            MessageRow(message: m, typing: typing.contains(m.id), typed: { typing.remove(m.id) }).id(m.id)
-                        case .tools(let ms): ToolGroupRow(tools: ms, expanded: toolGroupBinding(line.id)).id(line.id)
-                        }
+                    ForEach(rows) { row in
+                        TranscriptRowView(row: row, expanded: openToolGroups.contains(row.id),
+                                          setExpanded: { setToolGroup(row.id, $0) },
+                                          typed: { typing.remove(row.id) },
+                                          select: { selecting = SelectableText(text: $0) })
+                            .equatable()
+                            .id(row.id)
                     }
-                    ForEach(queued) { r in
-                        QueuedReplyRow(reply: r, removing: store.isPending(Keys.queued(r.id)),
-                                       remove: { Task { await store.perform(.cancelReply(id: r.id)) } },
-                                       sendNow: { Task { await store.perform(.sendNow(id: r.id)) } })
-                        .transition(.opacity)
-                    }
-                    // Sent from here: shows the moment it's tapped; the transcript line takes its place.
-                    ForEach(bubbles) { e in
-                        if case .reply(_, let text) = e.effect {
-                            LocalReplyRow(entry: e, text: text,
-                                          retry: { store.retry(e.cid) },
-                                          edit: { editReply(e.cid) },
-                                          remove: { store.dismiss(e.cid) })
-                            .id("local:" + e.cid)
+                    Group {   // each gets the gap above it
+                        ForEach(queued) { r in
+                            QueuedReplyRow(reply: r, removing: store.isPending(Keys.queued(r.id)),
+                                           remove: { Task { await store.perform(.cancelReply(id: r.id)) } },
+                                           sendNow: { Task { await store.perform(.sendNow(id: r.id)) } })
                             .transition(.opacity)
                         }
+                        // Sent from here: shows the moment it's tapped; the transcript line takes its place.
+                        ForEach(bubbles) { e in
+                            if case .reply(_, let text) = e.effect {
+                                LocalReplyRow(entry: e, text: text,
+                                              retry: { store.retry(e.cid) },
+                                              edit: { editReply(e.cid) },
+                                              remove: { store.dismiss(e.cid) })
+                                .id("local:" + e.cid)
+                                .transition(.opacity)
+                            }
+                        }
+                        if showsWriting {
+                            WritingIndicator(text: writingText).transition(.opacity)
+                        }
+                        if store.messagesStale && store.connection(for: chatId) == .connected {
+                            Text("refreshing…").font(Theme.monoTiny).foregroundStyle(.secondary).padding(.horizontal, 8)
+                        }
                     }
-                    if showsWriting {
-                        WritingIndicator(text: writingText).transition(.opacity)
-                    }
-                    if store.messagesStale && store.connection(for: chatId) == .connected {
-                        Text("refreshing…").font(Theme.monoTiny).foregroundStyle(.secondary).padding(.horizontal, 8)
-                    }
+                    .padding(.top, 8)
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 8)
@@ -339,8 +364,8 @@ struct ChatView: View {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
-            .onChange(of: store.messages.map(\.id)) { old, new in
-                markArrivals(old: old, new: new)
+            .onChange(of: store.messages.last?.id) { old, _ in
+                markArrivals(after: old)
                 if following { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             .onChange(of: queued.map(\.id)) { _, _ in
@@ -354,8 +379,19 @@ struct ChatView: View {
             .onChange(of: store.messagesLoaded) { _, loaded in
                 if loaded { proxy.scrollTo("bottom", anchor: .bottom) }
             }
+            .onChange(of: keepInView) { _, id in
+                guard let id else { return }
+                proxy.scrollTo(id, anchor: .top)
+                keepInView = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: DevPerf.scrollTo)) { n in
+                if let id = n.object as? String {
+                    if id == "end" { scrollRequest += 1 } else { proxy.scrollTo(id, anchor: .top) }   // "end": as the ↓ button
+                }
+            }
             .onChange(of: scrollRequest) { _, _ in
                 following = true
+                collapseWindow()
                 withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: bubbles.map(\.cid)) { old, new in
@@ -397,12 +433,14 @@ struct ChatView: View {
 
     /// Replies appended after the last line already shown, and written in the last minute, get typed out.
     /// Earlier pages (prepended) and the first load show at once.
-    private func markArrivals(old: [String], new: [String]) {
-        guard let last = old.last, let at = new.lastIndex(of: last), at + 1 < new.count else { return }
-        let added = store.messages[(at + 1)...]
+    private func markArrivals(after last: String?) {
+        let all = store.messages
+        guard let last, let at = all.lastIndex(where: { $0.id == last }), at + 1 < all.count else { return }
+        let added = all[(at + 1)...]
         if !following { unseen = true }
         let recent = Date().addingTimeInterval(-60)
-        for m in added where m.kind == .assistant && m.at > recent && !m.text.isEmpty {
+        for m in added where m.kind == .assistant && m.at > recent && !m.text.isEmpty
+            && m.text.utf16.count <= TranscriptLayout.typeOutLimit {
             typing.insert(m.id)
         }
     }

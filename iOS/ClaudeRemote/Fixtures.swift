@@ -225,3 +225,56 @@ enum Fixtures {
                                                  closeIdleClaude: true, cleanTargets: []))
     }()
 }
+
+// MARK: - Long chats (demo `-demoLong <n>`): scrolling, paging and speed
+
+extension Fixtures {
+    /// A transcript of `count` messages in the shape of a long working session: questions, runs of tool calls,
+    /// short answers, and now and then a very long reply (a long explanation, a big code block, a huge log).
+    static func longChat(count: Int) -> [ChatMessage] {
+        var out: [ChatMessage] = []
+        out.reserveCapacity(count)
+        let start = now.addingTimeInterval(-Double(count) * 20)
+        var i = 0
+        func add(_ kind: ChatMessage.Kind, _ text: String, tool: String? = nil, ok: Bool? = nil) {
+            guard out.count < count else { return }
+            out.append(ChatMessage(id: "long-\(out.count)", kind: kind, at: start.addingTimeInterval(Double(out.count) * 20),
+                                   text: text, toolName: tool, toolOK: ok))
+        }
+        while out.count < count {
+            add(.user, "step \(i): check the \(["relay", "SPF record", "bounce log", "DKIM key", "queue"][i % 5]) and fix what's wrong")
+            for t in 0..<(i % 4 + 1) {
+                add(.tool, ["Read Sources/Mail/Relay.swift", "Bash dig +short TXT lajward.dev", "Grep relayhost",
+                            "Edit main.cf"][t % 4], tool: ["Read", "Bash", "Grep", "Edit"][t % 4], ok: t % 7 != 6)
+            }
+            switch i % 12 {
+            case 5: add(.assistant, longReply(paragraphs: 60, seed: i))           // ~25k characters
+            case 11: add(.assistant, hugeLog(lines: i % 24 == 11 ? 2500 : 600))  // a pasted log in one code block
+            default: add(.assistant, i % 3 == 0 ? markdownReply : "Done: step \(i) checked. The **relay** answers and `postfix check` is clean.")
+            }
+            i += 1
+        }
+        return out
+    }
+
+    static func longReply(paragraphs: Int, seed: Int) -> String {
+        var s = "## Long answer \(seed)\n\n"
+        for p in 0..<paragraphs {
+            switch p % 6 {
+            case 2: s += "```swift\n" + (0..<14).map { "let value\($0) = relay.check(\"lajward.dev\", attempt: \($0)) // retry \(p)" }.joined(separator: "\n") + "\n```\n\n"
+            case 4: s += (0..<5).map { "- item \($0) of paragraph \(p): the **record** must list `include:relay.example.net`" }.joined(separator: "\n") + "\n\n"
+            default:
+                s += "Paragraph \(p). Mail bounces because SPF doesn't list the relay, so receiving servers treat the message as "
+                    + "spoofed and reject it with a 550. Adding the relay to the `TXT` record fixes it once DNS updates, which can "
+                    + "take up to an hour. Until then the queue keeps retrying every few minutes; nothing is lost.\n\n"
+            }
+        }
+        return s
+    }
+
+    static func hugeLog(lines: Int) -> String {
+        "Here is the full log:\n\n```log\n"
+            + (0..<lines).map { "2026-12-09 10:\(String(format: "%02d", $0 % 60)):\(String(format: "%02d", ($0 * 7) % 60)) postfix/smtp[\(4000 + $0)]: 9F1C2\($0): to=<user\($0)@example.com>, relay=mx.example.com[203.0.113.\($0 % 255)]:25, status=deferred" }.joined(separator: "\n")
+            + "\n```\n\nThat's every attempt since this morning."
+    }
+}

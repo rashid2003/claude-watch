@@ -147,7 +147,7 @@ enum Markdown {
         return Item(marker: marker, text: String(body), depth: depth)
     }
 
-    @MainActor private static var inlineCache: [String: AttributedString] = [:]
+    @MainActor private static var inlineCache = TwoGenerationCache<String, AttributedString>(limit: 600)
 
     /// Inline markdown (bold, italics, links, `code`) with line breaks kept; inline code in clay.
     /// `cache: false` for text that changes every frame (a reply being typed out).
@@ -160,15 +160,37 @@ enum Markdown {
             parsed[run.range].foregroundColor = Theme.clay
             parsed[run.range].backgroundColor = Theme.code
         }
-        if cache {
-            if inlineCache.count > 500 { inlineCache.removeAll() }
-            inlineCache[text] = parsed
-        }
+        if cache { inlineCache[text] = parsed }
         return parsed
     }
 }
 
-/// A rendered reply. `cache: false` while it is being typed out.
+/// A cache that never empties all at once: when the newer half fills up, the older half is dropped and the newer
+/// becomes the older. What is still on screen is read again soon and moves back to the newer half.
+struct TwoGenerationCache<Key: Hashable, Value> {
+    let limit: Int
+    private var newer: [Key: Value] = [:]
+    private var older: [Key: Value] = [:]
+
+    init(limit: Int) { self.limit = limit }
+
+    subscript(key: Key) -> Value? {
+        mutating get {
+            if let v = newer[key] { return v }
+            guard let v = older[key] else { return nil }
+            self[key] = v
+            return v
+        }
+        set {
+            guard let newValue else { newer[key] = nil; older[key] = nil; return }
+            if newer.count >= limit / 2 { older = newer; newer = [:] }
+            newer[key] = newValue
+        }
+    }
+}
+
+/// A rendered reply, all its blocks in one view: for a reply being typed out (`cache: false`). In the chat list a
+/// finished reply is one row per block instead (`TranscriptLayout`).
 struct MarkdownView: View {
     let text: String
     var cache = true
@@ -176,32 +198,42 @@ struct MarkdownView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in
-                blockView(block)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                MarkdownBlockView(block: block, cache: cache)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// One block of a reply. Plain `Text` without `.textSelection`: selecting is done in a sheet ("select text…"
+/// in the row's menu), which keeps rows cheap and allows selecting part of a reply.
+struct MarkdownBlockView: View {
+    let block: Markdown.Block
+    var cache = true
+
+    var body: some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private func inline(_ s: String) -> AttributedString { Markdown.inline(s, cache: cache) }
 
-    @ViewBuilder private func blockView(_ block: Markdown.Block) -> some View {
+    @ViewBuilder private var content: some View {
         switch block {
         case .heading(let level, let t):
             Text(inline(t))
                 .font(level <= 2 ? Theme.monoTitle : Theme.monoBold)
                 .foregroundStyle(level == 1 ? Theme.clay : .primary)
                 .padding(.top, level <= 2 ? 4 : 2)
-                .textSelection(.enabled)
         case .paragraph(let t):
-            Text(inline(t)).textSelection(.enabled)
+            Text(inline(t))
         case .code(let lang, let t):
             CodeBlock(lang: lang, code: t)
         case .quote(let t):
             HStack(alignment: .top, spacing: 8) {
                 RoundedRectangle(cornerRadius: 1).fill(Theme.clay.opacity(0.7)).frame(width: 3)
-                Text(inline(t)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(inline(t)).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .list(let items):
@@ -211,7 +243,7 @@ struct MarkdownView: View {
                         Text(item.marker)
                             .foregroundStyle(item.marker == "☑" ? Theme.green : Theme.clay)
                             .fixedSize()
-                        Text(inline(item.text)).textSelection(.enabled)
+                        Text(inline(item.text))
                     }
                     .padding(.leading, CGFloat(item.depth) * 14)
                 }
@@ -228,54 +260,78 @@ struct MarkdownView: View {
 struct CodeBlock: View {
     let lang: String?
     let code: String
+
+    var body: some View { CodeSlice(lang: lang, code: code, full: code, first: true, last: true) }
+}
+
+/// A few lines of a code block. A long block is cut into slices, each its own row in the chat list: one text
+/// thousands of lines tall is too big to draw and shows as a blank box. The first slice carries the header (and
+/// copies the whole block), the slices join up into one box.
+struct CodeSlice: View {
+    let lang: String?
+    let code: String
+    let full: String
+    let first: Bool
+    let last: Bool
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Text(lang ?? "text").foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Button {
-                    UIPasteboard.general.string = code
-                    Haptics.send()
-                    withAnimation(.snappy) { copied = true }
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.6))
-                        withAnimation(.snappy) { copied = false }
-                    }
-                } label: {
-                    Label(copied ? "copied" : "copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .foregroundStyle(copied ? Theme.green : Theme.clay)
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(copied ? "Copied" : "Copy code")
+            if first {
+                header
+                Rectangle().fill(Theme.hairline).frame(height: 1)
             }
-            .font(Theme.monoTiny)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 2)
-            Rectangle().fill(Theme.hairline).frame(height: 1)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(CodeHighlight.attributed(code, lang: lang))
                     .font(Theme.monoSmall)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(10)
+                    .padding(.horizontal, 10)
+                    .padding(.top, first ? 10 : 0)
+                    .padding(.bottom, last ? 10 : 0)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.code))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline))
-        .contextMenu {
-            Button { UIPasteboard.general.string = code } label: { Label("Copy code", systemImage: "doc.on.doc") }
+        .background(shape.fill(Theme.code))
+        .overlay(shape.stroke(Theme.hairline))
+        .clipShape(shape)
+    }
+
+    /// Rounded only at the ends of the whole block, so the slices read as one box.
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: first ? 6 : 0, bottomLeadingRadius: last ? 6 : 0,
+                               bottomTrailingRadius: last ? 6 : 0, topTrailingRadius: first ? 6 : 0)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text(lang ?? "text").foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button {
+                UIPasteboard.general.string = full
+                Haptics.send()
+                withAnimation(.snappy) { copied = true }
+                Task {
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(.snappy) { copied = false }
+                }
+            } label: {
+                Label(copied ? "copied" : "copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .foregroundStyle(copied ? Theme.green : Theme.clay)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copied ? "Copied" : "Copy code")
         }
+        .font(Theme.monoTiny)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
     }
 }
 
 /// Light colouring for code: comments, strings and numbers. Cheap regexes, cached per block.
 enum CodeHighlight {
-    @MainActor private static var cache: [String: AttributedString] = [:]
+    @MainActor private static var cache = TwoGenerationCache<String, AttributedString>(limit: 300)
 
     private static let hashComments: Set<String> = ["sh", "bash", "zsh", "shell", "console", "py", "python", "rb",
                                                     "ruby", "yaml", "yml", "toml", "dockerfile", "make", "makefile",
@@ -305,7 +361,6 @@ enum CodeHighlight {
             paint(shellPrompt, UIColor(Theme.clay))
             out = (try? AttributedString(ns, including: \.uiKit)) ?? AttributedString(code)
         }
-        if cache.count > 200 { cache.removeAll() }
         cache[key] = out
         return out
     }
@@ -336,7 +391,6 @@ struct MarkdownTable: View {
                 }
             }
             .font(Theme.monoSmall)
-            .textSelection(.enabled)
             .padding(10)
         }
         .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline))

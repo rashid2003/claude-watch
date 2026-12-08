@@ -8,6 +8,8 @@ struct MessageRow: View {
     /// A reply that just arrived: typed out instead of shown at once. `typed` fires when it is all shown.
     var typing = false
     var typed: () -> Void = {}
+    /// Opens the message in the "select text" sheet.
+    var select: ((String) -> Void)? = nil
 
     var body: some View {
         switch message.kind {
@@ -23,14 +25,23 @@ struct MessageRow: View {
             Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold).fixedSize()
             Text(Self.markdown(message.text))
                 .fontWeight(.medium)
-                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(Theme.mono)
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
         .background(RoundedRectangle(cornerRadius: 4).fill(Theme.highlight))
+        .contextMenu { menu(copy: "Copy message") }
         .padding(.top, 6)
+    }
+
+    /// Copy, and "select text…" for part of it: rows don't use `.textSelection`, which is slow on long chats
+    /// and only copies the whole text anyway.
+    @ViewBuilder private func menu(copy title: String) -> some View {
+        Button { UIPasteboard.general.string = message.text } label: { Label(title, systemImage: "doc.on.doc") }
+        if let select {
+            Button { select(message.text) } label: { Label("Select text…", systemImage: "selection.pin.in.out") }
+        }
     }
 
     private var assistant: some View {
@@ -43,9 +54,7 @@ struct MessageRow: View {
         }
         .font(Theme.mono)
         .padding(.horizontal, 8)
-        .contextMenu {
-            Button { UIPasteboard.general.string = message.text } label: { Label("Copy reply", systemImage: "doc.on.doc") }
-        }
+        .contextMenu { menu(copy: "Copy reply") }
     }
 
     private var tool: some View {
@@ -86,12 +95,13 @@ struct MessageRow: View {
     private var error: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("✗").fixedSize()
-            Text(message.text).textSelection(.enabled)
+            Text(message.text)
             Spacer(minLength: 0)
         }
         .font(Theme.monoSmall)
         .foregroundStyle(Theme.red)
         .padding(.horizontal, 8)
+        .contextMenu { menu(copy: "Copy error") }
     }
 
     /// Inline markdown (bold, code, links) with line breaks kept; plain text if it doesn't parse.
