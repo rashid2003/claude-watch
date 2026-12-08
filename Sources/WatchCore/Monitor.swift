@@ -489,8 +489,8 @@ public final class Monitor {
 
             var statuses: [SessionStatus] = []
             for s in accountSessions where !s.isArchived && memberIds.contains(s.profileId) {
-                if s.isCommand == true {   // no transcript: working while it runs
-                    statuses.append(SessionStatus(info: s, activity: s.openInTerminal == true ? .working : .idle,
+                if s.isCommand == true {   // no transcript: working while it runs (a shell: while it prints)
+                    statuses.append(SessionStatus(info: s, activity: CommandRuns.isWorking(s, now: now) ? .working : .idle,
                                                   tail: TranscriptTail(), tasks: [], tokens5h: 0, tokens7d: 0))
                     continue
                 }

@@ -85,7 +85,7 @@ struct ChatView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) { titleView }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if session?.isWorking == true, session?.info.openInTerminal != true || isCommand { stopButton }
+                    if isOpenShell || (session?.isWorking == true && (session?.info.openInTerminal != true || isCommand)) { stopButton }
                     menu
                 }
             }
@@ -136,10 +136,10 @@ struct ChatView: View {
             Haptics.deny()
             store.stop(chatId: chatId)
         } label: {
-            Text(stopping ? "□" : "■").font(Theme.mono).foregroundStyle(stopping ? Color.secondary : Theme.red)
+            Text(isOpenShell ? "^C" : stopping ? "□" : "■").font(Theme.mono).foregroundStyle(stopping ? Color.secondary : Theme.red)
         }
-        .disabled(!store.canSend(chatId) || stopping)
-        .accessibilityLabel(stopping ? "Stopping" : "Stop")
+        .disabled(!store.canSend(chatId) || (stopping && !isOpenShell))
+        .accessibilityLabel(isOpenShell ? "Send Control-C" : stopping ? "Stopping" : "Stop")
     }
 
     private var menu: some View {
@@ -415,6 +415,8 @@ struct ChatView: View {
 
     /// A shell command run from the phone: what's typed goes to it as input, never queued.
     private var isCommand: Bool { session?.info.isCommand == true }
+    /// A terminal session that is still open: ^C works at any time, not only while it prints.
+    private var isOpenShell: Bool { session?.info.isShell == true && session?.info.openInTerminal == true }
 
     /// Claude is mid-turn (or waiting on a prompt), so a reply is queued on the Mac.
     private var busy: Bool {
@@ -430,7 +432,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .center, spacing: 0) {
                     Text("> ").foregroundStyle(Theme.clay).fontWeight(.bold)
-                    TextField(store.canSend(chatId) ? (isCommand ? "type input · return sends it" : busy ? "queue a message" : "reply")
+                    TextField(store.canSend(chatId) ? (isOpenShell ? "command · return runs it" : isCommand ? "type input · return sends it" : busy ? "queue a message" : "reply")
                                                    : "reply · sends when the Mac is back",
                               text: $draft, axis: .vertical)
                         .lineLimit(1...6)

@@ -43,12 +43,15 @@ public struct NewChatSupport: Codable, Hashable, Sendable {
     /// The Mac also takes attachments on replies to existing chats (`ReplyBody.attachments`), same limits. Nil from
     /// older Macs: phones show the attach button only on the new-chat sheet then.
     public var replyAttachments: Bool?
+    /// "Run command" opens a terminal session: the shell stays open after the command, and the command may be empty
+    /// (just the shell). Nil from older Macs, which run one command and end.
+    public var shellSessions: Bool?
 
     public init(cliFound: Bool, cliDirs: [CLIDir], terminalApp: TerminalApp = .terminal, runCommandAllowed: Bool = false,
-                attachmentMaxBytes: Int? = nil, replyAttachments: Bool? = nil) {
+                attachmentMaxBytes: Int? = nil, replyAttachments: Bool? = nil, shellSessions: Bool? = nil) {
         self.cliFound = cliFound; self.cliDirs = cliDirs; self.terminalApp = terminalApp
         self.runCommandAllowed = runCommandAllowed; self.attachmentMaxBytes = attachmentMaxBytes
-        self.replyAttachments = replyAttachments
+        self.replyAttachments = replyAttachments; self.shellSessions = shellSessions
     }
 }
 
@@ -81,7 +84,8 @@ public enum NewChatAttachments {
     }
 }
 
-/// `POST /v1/terminal/run`: open a new terminal window in `cwd` and type `command` (Mac Settings must allow it).
+/// `POST /v1/terminal/run`: open a terminal session in a new window in `cwd`, running `command` first (empty: just the
+/// shell, on Macs with `NewChatSupport.shellSessions`). Mac Settings must allow it.
 public struct RunCommandBody: Codable, Sendable {
     public var requestId: String
     public var cwd: String

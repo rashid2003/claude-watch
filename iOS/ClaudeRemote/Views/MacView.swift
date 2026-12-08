@@ -428,8 +428,10 @@ struct MacSections: View {
         .tint(Theme.clay)
 }
 
-/// "Run a command in a new terminal" on the Mac. Only works when the Mac's Settings allow it (off by default: it is
-/// arbitrary command execution), asks Face ID first when the app lock is on, and the Mac logs every run.
+/// A terminal session on the Mac: a shell in a new terminal window that stays open (on Macs with `shellSessions`; older
+/// ones run the one command and end). It lists in chats, where each reply runs the next command. Only works when the
+/// Mac's Settings allow it (off by default: it is arbitrary command execution), asks Face ID first when the app lock is
+/// on, and the Mac logs every command.
 private struct RunCommandSection: View {
     @Environment(RemoteStore.self) private var store
     @Environment(AppLock.self) private var lock
@@ -442,6 +444,7 @@ private struct RunCommandSection: View {
 
     private var folder: String { cwd.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var text: String { command.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var sessions: Bool { support.shellSessions == true }
 
     var body: some View {
         SectionTitle("terminal")
@@ -450,21 +453,22 @@ private struct RunCommandSection: View {
                 TextField("folder, e.g. /Users/you/Project", text: $cwd)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     .fieldBox()
-                TextField("command", text: $command, axis: .vertical)
+                TextField(sessions ? "first command (optional)" : "command", text: $command, axis: .vertical)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .lineLimit(1...6)
                     .focused($focused)
                     .fieldBox(focused: focused)
                 HStack {
-                    Text("opens a new \(support.terminalApp.label) window on the mac · follow it and answer its questions from chats")
+                    Text(sessions ? "opens a shell in a new \(support.terminalApp.label) window on the mac · it stays open: keep typing commands in its chat"
+                                  : "opens a new \(support.terminalApp.label) window on the mac · follow it and answer its questions from chats")
                         .font(Theme.monoTiny).foregroundStyle(.secondary)
                     Spacer()
                     if running {
                         BusyGlyph(color: Theme.clay).font(Theme.mono)
                     } else {
-                        Button("↵ run") { run() }
+                        Button(sessions ? (text.isEmpty ? "↵ open shell" : "↵ open & run") : "↵ run") { run() }
                             .buttonStyle(.clay)
-                            .disabled(!mac.canSend || folder.isEmpty || text.isEmpty)
+                            .disabled(!mac.canSend || folder.isEmpty || (text.isEmpty && !sessions))
                     }
                 }
             }
@@ -480,7 +484,7 @@ private struct RunCommandSection: View {
         let path = folder, cmd = text
         focused = false
         Task {
-            guard await lock.confirm("Run a command on your Mac") else { return }
+            guard await lock.confirm(sessions ? "Open a terminal session on your Mac" : "Run a command on your Mac") else { return }
             running = true
             defer { running = false }
             guard let job = await store.perform(RemoteCommand.runCommand(cwd: path, command: cmd).on(mac.key)),

@@ -16,6 +16,13 @@ final class CommandRunsTests: XCTestCase {
         XCTAssertEqual(CommandRuns.clean(raw), "ok\n100%\nac\ndone")
     }
 
+    func testCleanDropsZshsLineMarksAndRepeatedBlankLines() {
+        let mark = "%" + String(repeating: " ", count: 79)
+        let raw = "first\r\n\(mark)\r \r\n\r\n\r\nme@mac dir % echo second\r\n\r\nsecond\r\n\(mark)\r \r\nme@mac dir % "
+        XCTAssertEqual(CommandRuns.clean(raw), "first\n\nme@mac dir % echo second\n\nsecond\nme@mac dir % ")
+        XCTAssertEqual(CommandRuns.clean("100% done\n#!/bin/sh"), "100% done\n#!/bin/sh")
+    }
+
     func testCleanKeepsTheLastLines() {
         let raw = (1...(CommandRuns.maxOutputLines + 10)).map(String.init).joined(separator: "\n")
         let lines = CommandRuns.clean(raw).split(separator: "\n")
@@ -35,7 +42,10 @@ final class CommandRunsTests: XCTestCase {
         let script = dir.appendingPathComponent(run.id + ".sh").path
         XCTAssertEqual(line, "cd '/tmp/it'\\''s here' && /bin/zsh '\(script)'")
         let body = try String(contentsOfFile: script, encoding: .utf8)
-        XCTAssertTrue(body.contains("/usr/bin/script -q -F \"$base.log\" \"${SHELL:-/bin/zsh}\" -c 'npm init'"))
+        // The command runs first, then the login shell takes over and stays open.
+        let inner = "print -r -- \"$(tty) $$\" > '\(dir.appendingPathComponent(run.id).path).shell'\nnpm init\nexec \"${SHELL:-/bin/zsh}\" -l"
+        XCTAssertTrue(body.contains("/usr/bin/script -q -F \"$base.log\" /bin/zsh -c " + TerminalLaunch.quote(inner)), body)
+        XCTAssertEqual(run.shell, true)
         // Just started, the window not yet open: running, listed.
         let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
         XCTAssertTrue(s.isRunning)
@@ -62,6 +72,63 @@ final class CommandRunsTests: XCTestCase {
         XCTAssertEqual(m[0].text, "$ printf 'hello\\n'; exit 3")
         XCTAssertEqual(m[1].text, "```\nhello\n```")
         XCTAssertEqual(m[2].kind, .error)
+    }
+
+    func testAShellSessionStaysOpenAfterTheCommandUntilTheShellExits() throws {
+        let (run, _) = try CommandRuns.prepare(command: "printf 'first\\n'", cwd: dir.path, dir: dir)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = [dir.appendingPathComponent(run.id + ".sh").path]
+        // `script` reads EOF from stdin and types Ctrl-D into the session: the shell after the command reads it and exits.
+        p.environment = ["SHELL": "/bin/sh", "PATH": "/usr/bin:/bin", "ENV": "/dev/null"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        let deadline = Date().addingTimeInterval(20)
+        while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertFalse(p.isRunning, "the session never ended")
+        if p.isRunning { p.terminate(); return }
+        let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
+        XCTAssertFalse(s.isRunning)
+        XCTAssertEqual(s.exitStatus, 0)
+        XCTAssertNotNil(s.shellPid)
+        XCTAssertEqual(s.shellTTY?.hasPrefix("/dev/tty"), true)
+        XCTAssertTrue(CommandRuns.output(run.id, dir: dir).hasPrefix("first"))
+        XCTAssertEqual(CommandRuns.messages(s, output: "first").last?.text, "_session ended_")
+    }
+
+    func testAnEmptyCommandOpensJustTheShell() throws {
+        let (run, _) = try CommandRuns.prepare(command: "  ", cwd: "/Users/me/Project", dir: dir)
+        let body = try String(contentsOfFile: dir.appendingPathComponent(run.id + ".sh").path, encoding: .utf8)
+        XCTAssertFalse(body.contains("print -r -- '$ "))
+        let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
+        let info = CommandRuns.info(s, accountUuid: "a")
+        XCTAssertEqual(info.title, "shell · Project")
+        XCTAssertEqual(info.isShell, true)
+        XCTAssertEqual(CommandRuns.messages(s, output: "").first?.text, "_shell in /Users/me/Project_")
+    }
+
+    func testASessionWorksWhileItPrintsAndIdlesAtItsPrompt() throws {
+        let (run, _) = try CommandRuns.prepare(command: "", cwd: "/", dir: dir)
+        var info = CommandRuns.info(try XCTUnwrap(CommandRuns.state(run.id, dir: dir)), accountUuid: "a")
+        let now = Date()
+        info.lastActivityAt = now.addingTimeInterval(-1)
+        XCTAssertTrue(CommandRuns.isWorking(info, now: now))
+        info.lastActivityAt = now.addingTimeInterval(-CommandRuns.quietAfter - 1)
+        XCTAssertFalse(CommandRuns.isWorking(info, now: now))
+        // A one-shot run from an older build works for as long as it runs.
+        info.isShell = nil
+        XCTAssertTrue(CommandRuns.isWorking(info, now: now))
+        info.openInTerminal = nil
+        XCTAssertFalse(CommandRuns.isWorking(info, now: now))
+    }
+
+    func testAShellSessionReadsItsOwnTTY() throws {
+        let (run, _) = try CommandRuns.prepare(command: "", cwd: "/", dir: dir)
+        try "/dev/ttys041 5151\n".write(to: dir.appendingPathComponent(run.id + ".shell"), atomically: true, encoding: .utf8)
+        let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
+        XCTAssertEqual(s.shellTTY, "/dev/ttys041")
+        XCTAssertEqual(s.shellPid, 5151)
     }
 
     func testAWindowClosedMidRunEndsIt() throws {

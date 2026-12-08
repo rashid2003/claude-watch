@@ -155,7 +155,7 @@ struct SettingsView: View {
                 }
                 Toggle("Run commands from iPhone", isOn: bind(\.remoteRunCommand))
                 Text(cfg.remoteRunCommand
-                     ? "A paired iPhone can open a terminal here and run any command in it. Every one is written to the remote log."
+                     ? "A paired iPhone can open terminal sessions here and run any command in them. Every command is written to the remote log."
                      : "Off: the iPhone can start claude in a new terminal, but not run other commands.")
                     .font(Theme.monoSmall).foregroundStyle(cfg.remoteRunCommand ? Theme.yellow : .secondary)
                 if bridgeNeedsRestart {

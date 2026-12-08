@@ -67,6 +67,8 @@ public enum BridgeCommand: Sendable {
 
     public var target: String? {
         switch self {
+        // A line typed into a terminal session (`CommandRuns` ids) is a command run on the Mac: kept like `runCommand`.
+        case .reply(let c, let text) where c.hasPrefix("cmd-"): c + " $ " + String(text.prefix(500))
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
         case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c): c
         case .newChat(let p, _, _, _, _, _, _), .setMode(let p, _): p
@@ -824,7 +826,7 @@ public final class BridgeServer: @unchecked Sendable {
         case ("terminal", 2, "run"):
             cmd = req.decode(RunCommandBody.self).flatMap { b in
                 let c = b.command.trimmingCharacters(in: .whitespacesAndNewlines)
-                return c.isEmpty || b.cwd.isEmpty ? nil : .runCommand(cwd: b.cwd, command: c)
+                return b.cwd.isEmpty ? nil : .runCommand(cwd: b.cwd, command: c)   // no command: just the shell
             }
         case ("chats", 3, "reply"):
             guard let b = req.decode(ReplyBody.self) else { cmd = nil; break }

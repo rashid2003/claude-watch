@@ -121,6 +121,9 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
     /// A shell command the phone ran in a terminal window (not a Claude chat): its output is the one message,
     /// replies are typed into the window. Nil from older Macs.
     public var isCommand: Bool? = nil
+    /// A command run that keeps an interactive shell open (a terminal session): each reply is the next command. Nil
+    /// from older Macs and for one-shot runs.
+    public var isShell: Bool? = nil
     public var isTerminalChat: Bool { isTerminal == true || Profile.isTerminalId(profileId) }
 
     public init(id: String, cliSessionId: String?, priorCliSessionIds: [String], profileId: String,

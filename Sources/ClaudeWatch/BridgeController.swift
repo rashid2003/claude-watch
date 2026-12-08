@@ -330,7 +330,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         return NewChatSupport(cliFound: info.cliFound, cliDirs: info.dirs,
                               terminalApp: cfg.terminalApp ?? (info.iterm ? .iterm2 : .terminal),
                               runCommandAllowed: cfg.remoteRunCommand, attachmentMaxBytes: server.uploads?.maxBytes,
-                              replyAttachments: server.uploads == nil ? nil : true)
+                              replyAttachments: server.uploads == nil ? nil : true, shellSessions: true)
     }
 
     @discardableResult
@@ -881,7 +881,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .runCommand(let cwd, let command):
             // Checked again here: the setting may have been turned off since the check.
             guard monitor.config.remoteRunCommand else { return (.failed, "Running commands from the iPhone is off on the Mac") }
-            // Under `script`, so it lists as a chat that shows its output and takes typed input.
+            // A shell under `script`: it lists as a chat that shows its output and takes the next commands.
             let prepared: (run: CommandRuns.Run, line: String)
             do { prepared = try CommandRuns.prepare(command: command, cwd: cwd) } catch {
                 return (.failed, "Couldn't set up the run: \(error.localizedDescription)")
@@ -889,7 +889,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             let r = TerminalLaunch.open(prepared.line, in: TerminalLaunch.app(for: monitor.config.terminalApp))
             monitor.refreshNow()
             DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in self?.monitor.refreshNow() }
-            return result(r.map { $0 + ". It's in your chats" })
+            return result(r.map { _ in "Opened a terminal session. It's in your chats" })
         }
     }
 
@@ -1097,11 +1097,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             for d in server.devices.all where d.wants(.prompt) { pusher.sendClear(promptIds: gonePrompts, to: d) }
         }
         let recent = lock.withLock { touched }
-        for (sess, before) in changes where recent[sess.id] != nil {
+        // A terminal session goes quiet after every command: no push until the session itself ends.
+        for (sess, before) in changes where recent[sess.id] != nil && !(sess.info.isShell == true && sess.info.openInTerminal == true) {
             let info = ["chatId": sess.id, "profileId": sess.info.profileId]
             let title = accountName(s, sess.info.profileId) + " · " + sess.info.title
             if sess.activity == .idle, before == .working || before == .waiting {
-                push(PushNote(category: PushCategory.chat, title: title, body: "Claude finished its turn.", threadId: sess.id,
+                let body = sess.info.isShell == true ? "The terminal session ended." : sess.info.isCommand == true ? "The command finished." : "Claude finished its turn."
+                push(PushNote(category: PushCategory.chat, title: title, body: body, threadId: sess.id,
                               collapseId: "chat-" + sess.id, userInfo: info), .finished)
             } else if sess.activity == .failed, before != .failed {
                 let why = sess.tail.lastRateLimit?.text ?? sess.info.desktopError ?? "The chat stopped with an error."

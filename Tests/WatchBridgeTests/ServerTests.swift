@@ -320,9 +320,16 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual([cwd, command], ["/tmp", "make test"])
         XCTAssertEqual(handler.commands.last?.target, "/tmp $ make test", "the audit log keeps what was run")
 
+        // No command: just the shell (a terminal session that stays open).
         let (e, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: "  "))
+        XCTAssertEqual(e, 202)
+        guard case .runCommand(_, let none)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual(none, "")
         let (f, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "", command: "ls"))
-        XCTAssertEqual([e, f], [400, 400])
+        XCTAssertEqual(f, 400)
+        // A line typed into a session is a command too: the audit log keeps it; a chat reply keeps only the chat.
+        XCTAssertEqual(BridgeCommand.reply(chatId: "cmd-abc", text: "rm -rf build").target, "cmd-abc $ rm -rf build")
+        XCTAssertEqual(BridgeCommand.reply(chatId: "local_1", text: "secret plans").target, "local_1")
     }
 
     func upload(_ data: Data, name: String?, token: String?) async throws -> (Int, Data) {
