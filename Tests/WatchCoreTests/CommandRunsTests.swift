@@ -1,0 +1,132 @@
+import XCTest
+@testable import WatchCore
+import WatchProtocol
+
+final class CommandRunsTests: XCTestCase {
+    var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmdruns-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: dir) }
+
+    func testCleanStripsEscapesAndKeepsALinesLastDrawing() {
+        let raw = "\u{1B}]0;title\u{07}\u{1B}[1;32mok\u{1B}[0m\r\n10%\r50%\r100%\r\nab\u{08}c\r\n^D\u{08}\u{08}done\r\n\r\n"
+        XCTAssertEqual(CommandRuns.clean(raw), "ok\n100%\nac\ndone")
+    }
+
+    func testCleanKeepsTheLastLines() {
+        let raw = (1...(CommandRuns.maxOutputLines + 10)).map(String.init).joined(separator: "\n")
+        let lines = CommandRuns.clean(raw).split(separator: "\n")
+        XCTAssertEqual(lines.count, CommandRuns.maxOutputLines)
+        XCTAssertEqual(lines.last, "\(CommandRuns.maxOutputLines + 10)")
+    }
+
+    func testFenceIsLongerThanAnyBacktickRunInTheOutput() {
+        XCTAssertEqual(CommandRuns.fenced("x"), "```\nx\n```")
+        XCTAssertEqual(CommandRuns.fenced("a ```` b"), "`````\na ```` b\n`````")
+    }
+
+    func testPrepareWritesTheRunAndAWrapperTheWindowRuns() throws {
+        let (run, line) = try CommandRuns.prepare(command: "npm init\n", cwd: "/tmp/it's here", dir: dir)
+        XCTAssertTrue(CommandRuns.isId(run.id))
+        XCTAssertEqual(run.command, "npm init")
+        let script = dir.appendingPathComponent(run.id + ".sh").path
+        XCTAssertEqual(line, "cd '/tmp/it'\\''s here' && /bin/zsh '\(script)'")
+        let body = try String(contentsOfFile: script, encoding: .utf8)
+        XCTAssertTrue(body.contains("/usr/bin/script -q -F \"$base.log\" \"${SHELL:-/bin/zsh}\" -c 'npm init'"))
+        // Just started, the window not yet open: running, listed.
+        let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
+        XCTAssertTrue(s.isRunning)
+        XCTAssertNil(s.tty)
+        XCTAssertEqual(CommandRuns.all(dir: dir).map(\.run.id), [run.id])
+    }
+
+    func testRunTheWrapperEndToEnd() throws {
+        let (run, _) = try CommandRuns.prepare(command: "printf 'hello\\n'; exit 3", cwd: dir.path, dir: dir)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = [dir.appendingPathComponent(run.id + ".sh").path]
+        p.environment = ["SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
+        XCTAssertFalse(s.isRunning)
+        XCTAssertEqual(s.exitStatus, 3)
+        XCTAssertEqual(CommandRuns.output(run.id, dir: dir), "hello")
+        let m = CommandRuns.messages(s, output: "hello")
+        XCTAssertEqual(m.map(\.id), [run.id + ":cmd", run.id + ":out", run.id + ":end"])
+        XCTAssertEqual(m[0].text, "$ printf 'hello\\n'; exit 3")
+        XCTAssertEqual(m[1].text, "```\nhello\n```")
+        XCTAssertEqual(m[2].kind, .error)
+    }
+
+    func testAWindowClosedMidRunEndsIt() throws {
+        let (run, _) = try CommandRuns.prepare(command: "sleep 100", cwd: "/", dir: dir)
+        try "/dev/ttys099 4242\n".write(to: dir.appendingPathComponent(run.id + ".tty"), atomically: true, encoding: .utf8)
+        let live = try XCTUnwrap(CommandRuns.state(run.id, dir: dir, isAlive: { _ in true }))
+        XCTAssertTrue(live.isRunning)
+        XCTAssertEqual(live.tty, "/dev/ttys099")
+        XCTAssertEqual(live.pid, 4242)
+        let gone = try XCTUnwrap(CommandRuns.state(run.id, dir: dir, isAlive: { _ in false }))
+        XCTAssertFalse(gone.isRunning)
+        XCTAssertEqual(CommandRuns.messages(gone, output: "").last?.text, "The terminal window was closed")
+    }
+
+    func testAWindowThatNeverStartedItEndsAfterTheGrace() throws {
+        let (run, _) = try CommandRuns.prepare(command: "ls", cwd: "/", dir: dir,
+                                               now: Date().addingTimeInterval(-CommandRuns.startGrace - 1))
+        let s = try XCTUnwrap(CommandRuns.state(run.id, dir: dir))
+        XCTAssertFalse(s.isRunning)
+        XCTAssertEqual(CommandRuns.messages(s, output: "").last?.text, "The terminal window didn't start it")
+    }
+
+    func testInfoListsItAsAnOpenTerminalCommand() throws {
+        let (run, _) = try CommandRuns.prepare(command: "brew upgrade", cwd: "/tmp", dir: dir)
+        let info = CommandRuns.info(try XCTUnwrap(CommandRuns.state(run.id, dir: dir)), accountUuid: "acct")
+        XCTAssertEqual(info.id, run.id)
+        XCTAssertEqual(info.title, "$ brew upgrade")
+        XCTAssertEqual(info.profileId, Profile.terminalId)
+        XCTAssertEqual(info.isCommand, true)
+        XCTAssertEqual(info.openInTerminal, true)
+        XCTAssertTrue(info.isTerminalChat)
+        XCTAssertNil(info.cliSessionId)
+    }
+
+    func testFeedSendsTheOutputAgainWhenItGrows() throws {
+        let (run, _) = try CommandRuns.prepare(command: "make", cwd: "/", dir: dir)
+        let feed = CommandFeed(id: run.id, dir: dir)
+        XCTAssertEqual(feed.poll(), [])
+        try "building\r\n".write(to: dir.appendingPathComponent(run.id + ".log"), atomically: true, encoding: .utf8)
+        let first = feed.poll()
+        XCTAssertEqual(first.map(\.id), [run.id + ":out"])
+        XCTAssertEqual(first.first?.text, "```\nbuilding\n```")
+        XCTAssertEqual(feed.poll(), [])
+        try "0\n".write(to: dir.appendingPathComponent(run.id + ".exit"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(feed.poll().map(\.id), [run.id + ":out", run.id + ":end"])
+    }
+
+    func testOldRunsArePrunedWhenANewOneStarts() throws {
+        let (old, _) = try CommandRuns.prepare(command: "ls", cwd: "/", dir: dir)
+        let past = Date().addingTimeInterval(-CommandRuns.keep - 60)
+        for ext in ["json", "sh"] {
+            try FileManager.default.setAttributes([.modificationDate: past],
+                                                  ofItemAtPath: dir.appendingPathComponent(old.id + "." + ext).path)
+        }
+        _ = try CommandRuns.prepare(command: "pwd", cwd: "/", dir: dir)
+        XCTAssertNil(CommandRuns.state(old.id, dir: dir))
+    }
+
+    func testComposerTakesInputOnlyWhileTheCommandRuns() throws {
+        let (run, _) = try CommandRuns.prepare(command: "ls", cwd: "/", dir: dir)
+        var info = CommandRuns.info(try XCTUnwrap(CommandRuns.state(run.id, dir: dir)), accountUuid: "a")
+        let running = SessionStatus(info: info, activity: .working, tail: TranscriptTail(), tasks: [], tokens5h: 0, tokens7d: 0)
+        XCTAssertNil(ComposerPolicy.block(chat: running, prompts: []))
+        info.openInTerminal = nil
+        let done = SessionStatus(info: info, activity: .idle, tail: TranscriptTail(), tasks: [], tokens5h: 0, tokens7d: 0)
+        XCTAssertEqual(ComposerPolicy.block(chat: done, prompts: []), .commandEnded)
+    }
+}

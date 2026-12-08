@@ -397,7 +397,13 @@ public final class Monitor {
         // Every `claude` process in a CLI dir, including desktop chats resumed in a terminal.
         let cliLive = Set(perDir.flatMap { $0.live.map(\.sessionId) })
         let terminalIds = Set(terminal.map(\.id))
-        let terminalDirs = dirs.filter { d in terminal.contains { $0.profileId == d.profileId } }
+        // Commands the phone ran in a terminal window, listed with the default CLI dir's terminal chats.
+        let commandDir = dirs.first { $0.isDefault } ?? dirs.first
+        let commands = commandDir.map { d in
+            CommandRuns.all(now: now).map { CommandRuns.info($0, accountUuid: d.identity, profileId: d.profileId) }
+        } ?? []
+        let terminalDirs = dirs.filter { d in terminal.contains { $0.profileId == d.profileId }
+                                                || (d.profileId == commandDir?.profileId && !commands.isEmpty) }
         let tasksRoot = Dictionary(terminalDirs.map { ($0.profileId, $0.tasks) }, uniquingKeysWith: { a, _ in a })
         var terminalBusy = Set<String>(), terminalIdle = Set<String>()
         for e in terminalLive where terminalIds.contains(e.sessionId) {
@@ -434,7 +440,7 @@ public final class Monitor {
             chosen.accountUuid = profileAccount[chosen.profileId] ?? chosen.accountUuid
             all.append(chosen)
         }
-        all += terminal
+        all += terminal + commands
         all.sort { $0.lastActivityAt > $1.lastActivityAt }
         attribution.save()
 
@@ -483,6 +489,11 @@ public final class Monitor {
 
             var statuses: [SessionStatus] = []
             for s in accountSessions where !s.isArchived && memberIds.contains(s.profileId) {
+                if s.isCommand == true {   // no transcript: working while it runs
+                    statuses.append(SessionStatus(info: s, activity: s.openInTerminal == true ? .working : .idle,
+                                                  tail: TranscriptTail(), tasks: [], tokens5h: 0, tokens7d: 0))
+                    continue
+                }
                 let tail = scanner.tail(for: s)
                 let transcriptMtime = s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime)
                 var activity = Self.activity(session: s, tail: tail, transcriptMtime: transcriptMtime, now: now)

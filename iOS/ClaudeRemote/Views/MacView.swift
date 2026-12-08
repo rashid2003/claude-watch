@@ -456,7 +456,7 @@ private struct RunCommandSection: View {
                     .focused($focused)
                     .fieldBox(focused: focused)
                 HStack {
-                    Text("opens a new \(support.terminalApp.label) window on the mac and types it")
+                    Text("opens a new \(support.terminalApp.label) window on the mac · follow it and answer its questions from chats")
                         .font(Theme.monoTiny).foregroundStyle(.secondary)
                     Spacer()
                     if running {

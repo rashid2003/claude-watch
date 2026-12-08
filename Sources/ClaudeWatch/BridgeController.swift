@@ -9,6 +9,8 @@ extension ChatFeed: MessageSource {
     public var liveWork: LiveWork? { work }
 }
 
+extension CommandFeed: MessageSource {}
+
 /// Connects the iPhone bridge to the Monitor: answers its reads, runs its commands, and turns
 /// events into push notifications.
 final class BridgeController: BridgeHandler, @unchecked Sendable {
@@ -473,21 +475,36 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         return monitor.sync { $0.transcriptURL(cliSessionId: cli) }
     }
 
+    /// A command run from the phone: all of it is one page (the command, its output, how it ended).
+    private func commandPage(_ chatId: String) -> MessagesPage? {
+        CommandRuns.messages(chatId).map { MessagesPage(messages: $0, before: nil) }
+    }
+
     func messages(chatId: String, before: Int?, limit: Int) -> MessagesPage? {
-        transcript(chatId).map { transcripts.page($0, before: before, limit: limit) }
+        if CommandRuns.isId(chatId) { return before == nil ? commandPage(chatId) : MessagesPage(messages: [], before: nil) }
+        return transcript(chatId).map { transcripts.page($0, before: before, limit: limit) }
     }
 
     func messages(chatId: String, cursor: String?, limit: Int) -> MessagesPage? {
-        transcript(chatId).map { transcripts.page($0, cursor: cursor, limit: limit) }
+        if CommandRuns.isId(chatId) { return cursor == nil ? commandPage(chatId) : MessagesPage(messages: [], before: nil) }
+        return transcript(chatId).map { transcripts.page($0, cursor: cursor, limit: limit) }
     }
 
     func subscribe(chatId: String) -> (source: MessageSource, initial: [ChatMessage])? {
+        if CommandRuns.isId(chatId) {
+            let feed = CommandFeed(id: chatId)
+            return CommandRuns.messages(chatId).map { (feed, $0) }
+        }
         guard let url = transcript(chatId) else { return nil }
         let (all, feed) = transcripts.open(url)
         return (feed, all)
     }
 
     func subscribe(chatId: String, limit: Int) -> (source: MessageSource, page: MessagesPage)? {
+        if CommandRuns.isId(chatId) {
+            let feed = CommandFeed(id: chatId)
+            return commandPage(chatId).map { (feed, $0) }
+        }
         guard let url = transcript(chatId) else { return nil }
         let (page, feed) = transcripts.open(url, limit: limit)
         return (feed, page)
@@ -539,7 +556,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             guard replies.all.contains(where: { $0.id == rid }) else { return (404, "That message was already sent") }
         case .stop(let id):
             guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
-            if s.info.isTerminalChat, !runner.isRunning(sessionId: id) { return (409, "Stop this chat in the terminal on the Mac") }
+            if s.info.isCommand == true { if s.info.openInTerminal != true { return (409, "That command has finished") } }
+            else if s.info.isTerminalChat, !runner.isRunning(sessionId: id) { return (409, "Stop this chat in the terminal on the Mac") }
         case .move(let id, _):
             if session(id)?.info.isTerminalChat == true { return (409, "Terminal chats can't be moved to another window") }
         case .newChat(let p, let cwd, let prompt, let trust, let target, let window, _):
@@ -694,6 +712,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         switch command {
         case .reply(let id, let text):
             guard let s = session(id) else { return (.failed, "Chat not found") }
+            // A running command takes input whenever it's sent: it's what the command is waiting for.
+            if s.info.isCommand == true { return result(CommandRuns.type(text, id: id)) }
             if isBusy(s) || replies.has(chatId: id) {   // behind earlier queued replies too, so order holds
                 replies.add(chatId: id, text: text)
                 republish()
@@ -756,6 +776,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
         case .stop(let id):
             if runner.stop(sessionId: id) { return (.done, "Stopped the background run") }
+            if CommandRuns.isId(id) { return result(CommandRuns.interrupt(id: id)) }
             guard let s = session(id), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
             if s.info.isTerminalChat { return (.failed, "Stop this chat in the terminal on the Mac") }
             return result(DesktopActions.stop(session: s.info, profile: p))
@@ -859,7 +880,15 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .runCommand(let cwd, let command):
             // Checked again here: the setting may have been turned off since the check.
             guard monitor.config.remoteRunCommand else { return (.failed, "Running commands from the iPhone is off on the Mac") }
-            return result(TerminalLaunch.open(TerminalLaunch.inFolder(cwd, command), in: TerminalLaunch.app(for: monitor.config.terminalApp)))
+            // Under `script`, so it lists as a chat that shows its output and takes typed input.
+            let prepared: (run: CommandRuns.Run, line: String)
+            do { prepared = try CommandRuns.prepare(command: command, cwd: cwd) } catch {
+                return (.failed, "Couldn't set up the run: \(error.localizedDescription)")
+            }
+            let r = TerminalLaunch.open(prepared.line, in: TerminalLaunch.app(for: monitor.config.terminalApp))
+            monitor.refreshNow()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in self?.monitor.refreshNow() }
+            return result(r.map { $0 + ". It's in your chats" })
         }
     }
 
@@ -904,6 +933,12 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     /// Fronts the chat where it runs: its live terminal tab, a new Terminal window resuming it, or its Claude window.
     private func openOnMac(_ id: String) -> (JobStatus, String?) {
+        if CommandRuns.isId(id) {
+            guard let tty = CommandRuns.state(id)?.tty, BuddyOpen.focus(tty: tty) else {
+                return (.failed, "Its terminal window isn't open any more")
+            }
+            return (.done, "Brought its terminal to the front")
+        }
         guard let s = session(id), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
         guard s.info.isTerminalChat else {
             DesktopLink.reveal(sessionId: s.id, profile: p)

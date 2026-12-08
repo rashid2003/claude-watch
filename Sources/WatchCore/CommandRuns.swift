@@ -1,0 +1,278 @@
+import Foundation
+import WatchProtocol
+
+/// Commands the phone runs in a new terminal window on the Mac ("Run command"). Each one runs under `script`, so
+/// the window shows it as usual while its output is recorded. The run lists as a terminal chat: its messages are the
+/// command and what it printed, and what the phone sends is typed into the window as a line (a y/n answer, a
+/// password, any input the command asks for).
+///
+/// Per run, in `Paths.commandRuns`: `<id>.json` (what runs, written before the window opens), `<id>.sh` (the
+/// wrapper the window runs), `<id>.tty` (the window's tty and the wrapper's pid, from the wrapper), `<id>.log`
+/// (everything the command printed) and `<id>.exit` (its exit status, once it ends).
+public enum CommandRuns {
+    public static let idPrefix = "cmd-"
+    /// Ended runs list this long after their last output.
+    public static let window: TimeInterval = 24 * 3600
+    /// Files of runs older than this are removed when a new one starts.
+    public static let keep: TimeInterval = 7 * 86400
+    /// A run whose window hasn't reported its tty after this didn't start.
+    static let startGrace: TimeInterval = 30
+    /// The output message carries at most this much of the end of the log.
+    static let maxOutputBytes = 64 * 1024
+    static let maxOutputLines = 400
+
+    public static func isId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
+
+    public struct Run: Codable, Equatable, Sendable {
+        public var id: String
+        public var command: String
+        public var cwd: String
+        public var startedAt: Date
+    }
+
+    public struct State: Equatable, Sendable {
+        public var run: Run
+        /// The window's tty ("/dev/ttys012") once the wrapper started.
+        public var tty: String?
+        /// The wrapper's pid: the command runs under it.
+        public var pid: Int32?
+        public var exitStatus: Int32?
+        /// When it ended: the exit file's time, or the last output when the window went away mid-run.
+        public var endedAt: Date?
+        public var outputAt: Date?
+        public var isRunning: Bool
+        public var lastActivityAt: Date { max(run.startedAt, outputAt ?? .distantPast, endedAt ?? .distantPast) }
+    }
+
+    // MARK: Starting
+
+    /// Writes the run and its wrapper, and returns the run with the line the new window types.
+    public static func prepare(command: String, cwd: String, dir: URL = Paths.commandRuns, now: Date = Date()) throws -> (run: Run, line: String) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        prune(dir: dir, now: now)
+        let run = Run(id: idPrefix + UUID().uuidString.prefix(12).lowercased(),
+                      command: command.trimmingCharacters(in: .whitespacesAndNewlines), cwd: cwd, startedAt: now)
+        try WireCoder.encoder.encode(run).write(to: dir.appendingPathComponent(run.id + ".json"), options: .atomic)
+        let script = dir.appendingPathComponent(run.id + ".sh")
+        try Data(wrapper(run: run, dir: dir).utf8).write(to: script, options: .atomic)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return (run, TerminalLaunch.inFolder(cwd, "/bin/zsh " + TerminalLaunch.quote(script.path)))
+    }
+
+    /// Shows the command, notes the window's tty, runs the command under `script` (output to the log, flushed as it
+    /// comes) in the user's shell, and records its exit status. The window's own shell stays open afterwards.
+    static func wrapper(run: Run, dir: URL) -> String {
+        let q = TerminalLaunch.quote
+        let base = q(dir.appendingPathComponent(run.id).path)
+        return """
+        #!/bin/zsh
+        # Session Watch: a command run from the iPhone. It shows in the chat list while it runs.
+        base=\(base)
+        print -r -- "$(tty) $$" > "$base.tty"
+        print -r -- \(q("$ " + run.command))
+        /usr/bin/script -q -F "$base.log" "${SHELL:-/bin/zsh}" -c \(q(run.command))
+        s=$?
+        print -r -- "$s" > "$base.exit"
+
+        """
+    }
+
+    /// Removes the files of runs started before `keep`.
+    static func prune(dir: URL, now: Date) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasPrefix(idPrefix) {
+            let url = dir.appendingPathComponent(name)
+            let at = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? now
+            if now.timeIntervalSince(at) > keep { try? fm.removeItem(at: url) }
+        }
+    }
+
+    // MARK: Reading
+
+    public static func isAlive(_ pid: Int32) -> Bool { pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
+
+    public static func state(_ id: String, dir: URL = Paths.commandRuns, now: Date = Date(),
+                             isAlive: (Int32) -> Bool = isAlive) -> State? {
+        guard isId(id), !id.contains("/"),
+              let data = try? Data(contentsOf: dir.appendingPathComponent(id + ".json")),
+              let run = try? WireCoder.decoder.decode(Run.self, from: data) else { return nil }
+        let base = dir.appendingPathComponent(id)
+        var s = State(run: run, tty: nil, pid: nil, exitStatus: nil, endedAt: nil,
+                      outputAt: mtime(base.appendingPathExtension("log")), isRunning: false)
+        if let t = try? String(contentsOf: base.appendingPathExtension("tty"), encoding: .utf8) {
+            let f = t.split(whereSeparator: \.isWhitespace)
+            if f.count >= 2 { s.tty = String(f[0]).hasPrefix("/dev/") ? String(f[0]) : nil; s.pid = Int32(f[1]) }
+        }
+        let exitURL = base.appendingPathExtension("exit")
+        if let e = try? String(contentsOf: exitURL, encoding: .utf8) {
+            s.exitStatus = Int32(e.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+            s.endedAt = mtime(exitURL)
+        } else if let pid = s.pid {
+            s.isRunning = isAlive(pid)
+            if !s.isRunning { s.endedAt = s.outputAt ?? run.startedAt }
+        } else {
+            // The window is still opening, or it never ran the wrapper.
+            s.isRunning = now.timeIntervalSince(run.startedAt) < startGrace
+            if !s.isRunning { s.endedAt = run.startedAt }
+        }
+        return s
+    }
+
+    /// Runs still going, and those that ended within `window`, newest first.
+    public static func all(dir: URL = Paths.commandRuns, now: Date = Date(), window: TimeInterval = window,
+                           isAlive: (Int32) -> Bool = isAlive) -> [State] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { $0.hasPrefix(idPrefix) && $0.hasSuffix(".json") }
+            .compactMap { state(String($0.dropLast(5)), dir: dir, now: now, isAlive: isAlive) }
+            .filter { $0.isRunning || now.timeIntervalSince($0.lastActivityAt) < window }
+            .sorted { $0.lastActivityAt > $1.lastActivityAt }
+    }
+
+    /// The run as a terminal chat filed under `profileId` / `accountUuid`.
+    public static func info(_ s: State, accountUuid: String, profileId: String = Profile.terminalId) -> SessionInfo {
+        var info = SessionInfo(id: s.run.id, cliSessionId: nil, priorCliSessionIds: [], profileId: profileId,
+                               accountUuid: accountUuid, title: "$ " + clip(s.run.command, 80), cwd: s.run.cwd, model: nil,
+                               permissionMode: nil, lastActivityAt: s.lastActivityAt, isArchived: false, desktopError: nil,
+                               desktopErrorAt: nil, hasPendingPermission: false, recordModifiedAt: s.lastActivityAt)
+        info.isTerminal = true
+        info.isCommand = true
+        info.openInTerminal = s.isRunning ? true : nil
+        return info
+    }
+
+    static func clip(_ s: String, _ n: Int) -> String {
+        let one = s.split(whereSeparator: \.isNewline).first.map(String.init) ?? s
+        return one.count > n ? String(one.prefix(n - 1)) + "…" : (one.count < s.count ? one + " …" : one)
+    }
+
+    // MARK: Messages
+
+    /// The command (as you sent it), what it printed so far (the end of it), and how it ended.
+    public static func messages(_ s: State, output: String) -> [ChatMessage] {
+        let id = s.run.id
+        var out = [ChatMessage(id: id + ":cmd", kind: .user, at: s.run.startedAt, text: "$ " + s.run.command)]
+        let text = output.isEmpty ? (s.isRunning ? "_no output yet_" : "_no output_") : fenced(output)
+        out.append(ChatMessage(id: id + ":out", kind: .assistant, at: s.outputAt ?? s.run.startedAt, text: text))
+        if !s.isRunning {
+            let at = s.endedAt ?? s.run.startedAt
+            switch s.exitStatus {
+            case 0?: out.append(ChatMessage(id: id + ":end", kind: .assistant, at: at, text: "_finished_"))
+            case let code?: out.append(ChatMessage(id: id + ":end", kind: .error, at: at, text: "Exited with status \(code)"))
+            case nil: out.append(ChatMessage(id: id + ":end", kind: .error, at: at,
+                                             text: s.pid == nil ? "The terminal window didn't start it" : "The terminal window was closed"))
+            }
+        }
+        return out
+    }
+
+    public static func messages(_ id: String, dir: URL = Paths.commandRuns) -> [ChatMessage]? {
+        guard let s = state(id, dir: dir) else { return nil }
+        return messages(s, output: output(id, dir: dir))
+    }
+
+    /// A code block that the output can't close early.
+    static func fenced(_ text: String) -> String {
+        var longest = 0, run = 0
+        for c in text { if c == "`" { run += 1; longest = max(longest, run) } else { run = 0 } }
+        let fence = String(repeating: "`", count: max(3, longest + 1))
+        return fence + "\n" + text + "\n" + fence
+    }
+
+    /// The end of what the command printed, as the window shows it.
+    public static func output(_ id: String, dir: URL = Paths.commandRuns) -> String {
+        guard let h = try? FileHandle(forReadingFrom: dir.appendingPathComponent(id + ".log")) else { return "" }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        let start = size > UInt64(maxOutputBytes) ? size - UInt64(maxOutputBytes) : 0
+        try? h.seek(toOffset: start)
+        var data = (try? h.readToEnd()) ?? Data()
+        if start > 0, let nl = data.firstIndex(of: 0x0A) { data = data[(nl + 1)...] }   // from a whole line
+        return clean(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Terminal output as text: escape sequences out, a redrawn line shows its last drawing, a backspace takes back
+    /// a character, the last `maxOutputLines` lines kept.
+    static func clean(_ raw: String) -> String {
+        var s = raw
+        for pattern in [#"\x{1B}\][^\x{07}\x{1B}]*(\x{07}|\x{1B}\\)"#,     // OSC (titles, links)
+                        #"\x{1B}\[[0-?]*[ -/]*[@-~]"#,                    // CSI (colours, cursor)
+                        #"\x{1B}[()*+][0-9A-Za-z]"#, #"\x{1B}[@-_]"#] {   // charsets, other two-byte escapes
+            s = s.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        s = s.replacingOccurrences(of: "\r\n", with: "\n")
+        var lines: [String] = []
+        for line in s.split(separator: "\n", omittingEmptySubsequences: false) {
+            // After a carriage return the line is redrawn (a progress bar): its last drawing is what shows.
+            let last = line.split(separator: "\r", omittingEmptySubsequences: true).last ?? ""
+            var cur: [Character] = []
+            for c in last {
+                if c == "\u{08}" { if !cur.isEmpty { cur.removeLast() }; continue }
+                if let a = c.asciiValue, a < 0x20, c != "\t" { continue }
+                cur.append(c)
+            }
+            lines.append(String(cur))
+        }
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        return lines.suffix(maxOutputLines).joined(separator: "\n")
+    }
+
+    static func mtime(_ url: URL) -> Date? {
+        try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+    }
+
+    // MARK: Acting
+
+    /// Types a line (and Return) into the run's window: whatever the command is asking for.
+    public static func type(_ text: String, id: String, dir: URL = Paths.commandRuns,
+                            injector: TerminalInjector = TerminalInjector()) -> Result<String, RetryError> {
+        guard let s = state(id, dir: dir), s.isRunning else {
+            return .failure(RetryError(message: "That command has finished", permanent: true))
+        }
+        guard let tty = s.tty else { return .failure(RetryError(message: "Its terminal window is still opening. Try again")) }
+        return injector.typeLine(text, tty: tty)
+    }
+
+    /// Ctrl-C for the command: SIGINT to everything running under the run's wrapper.
+    public static func interrupt(id: String, dir: URL = Paths.commandRuns) -> Result<String, RetryError> {
+        guard let s = state(id, dir: dir), s.isRunning, let pid = s.pid else {
+            return .failure(RetryError(message: "That command has finished", permanent: true))
+        }
+        let procs = ProcessTree.all()
+        var kids: [Int32] = [], frontier: Set<Int32> = [pid]
+        while !frontier.isEmpty {
+            let next = procs.filter { frontier.contains($0.ppid) }.map(\.pid)
+            kids += next
+            frontier = Set(next)
+        }
+        guard !kids.isEmpty else { return .failure(RetryError(message: "Nothing is running under it any more", permanent: true)) }
+        for k in kids { kill(k, SIGINT) }
+        return .success("Sent Ctrl-C")
+    }
+}
+
+/// A run's messages for a phone that has the chat open: the output message again (same id) whenever the log grows,
+/// and how it ended once it does.
+public final class CommandFeed: @unchecked Sendable {
+    public let id: String
+    private let dir: URL
+    private var seen: (size: UInt64, running: Bool)?
+
+    public init(id: String, dir: URL = Paths.commandRuns) {
+        self.id = id; self.dir = dir
+        seen = Self.mark(id: id, dir: dir)
+    }
+
+    static func mark(id: String, dir: URL) -> (size: UInt64, running: Bool)? {
+        guard let s = CommandRuns.state(id, dir: dir) else { return nil }
+        let size = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(id + ".log").path)[.size] as? UInt64) ?? 0
+        return (size, s.isRunning)
+    }
+
+    public func poll() -> [ChatMessage] {
+        guard let now = Self.mark(id: id, dir: dir) else { return [] }
+        if let seen, seen.size == now.size, seen.running == now.running { return [] }
+        seen = now
+        return CommandRuns.messages(id, dir: dir).map { Array($0.dropFirst()) } ?? []
+    }
+}
