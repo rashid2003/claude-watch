@@ -310,6 +310,48 @@ public enum CommandRuns {
         return .success("Sent Ctrl-C")
     }
 
+    /// Ends a running session as closing its window would: SIGHUP to the session's shell (it hangs up its jobs and
+    /// exits; the window stays, showing that it ended). An older one-shot run: SIGHUP to everything under its wrapper.
+    public static func end(id: String, dir: URL = Paths.commandRuns) -> Result<String, RetryError> {
+        guard let s = state(id, dir: dir), s.isRunning else {
+            return .failure(RetryError(message: "That session has already ended", permanent: true))
+        }
+        if let shell = s.shellPid, isAlive(shell) {
+            guard kill(shell, SIGHUP) == 0 else {
+                return .failure(RetryError(message: "Couldn't end the session's shell: \(String(cString: strerror(errno)))"))
+            }
+            return .success("Ended the session. Its window on the Mac stays open, showing it ended")
+        }
+        guard let pid = s.pid else { return .failure(RetryError(message: "Its terminal window is still opening. Try again")) }
+        let procs = ProcessTree.all()
+        var kids: [Int32] = [], frontier: Set<Int32> = [pid]
+        while !frontier.isEmpty {
+            let next = procs.filter { frontier.contains($0.ppid) }.map(\.pid)
+            kids += next
+            frontier = Set(next)
+        }
+        guard !kids.isEmpty else { return .failure(RetryError(message: "Nothing is running under it any more", permanent: true)) }
+        for k in kids { kill(k, SIGHUP) }
+        return .success("Ended the session")
+    }
+
+    /// Removes an ended session from the list: deletes its files (what ran, its recorded output, its exit status).
+    public static func remove(id: String, dir: URL = Paths.commandRuns) -> Result<String, RetryError> {
+        guard let s = state(id, dir: dir) else {
+            return .failure(RetryError(message: "That session isn't on the Mac any more", permanent: true))
+        }
+        guard !s.isRunning else { return .failure(RetryError(message: "End the session first", permanent: true)) }
+        let fm = FileManager.default
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix(id + ".") }
+        var failed: [String] = []
+        // The record goes last: until it's gone the run still lists, so a half-removed run can be removed again.
+        for n in names.sorted(by: { ($0.hasSuffix(".json") ? 1 : 0, $0) < ($1.hasSuffix(".json") ? 1 : 0, $1) }) {
+            do { try fm.removeItem(at: dir.appendingPathComponent(n)) } catch { failed.append(n) }
+        }
+        if !failed.isEmpty { return .failure(RetryError(message: "Couldn't remove " + failed.joined(separator: ", "))) }
+        return .success("Removed the session and its recorded output")
+    }
+
     /// The foreground process group of the terminal `pid` runs on (`ps`'s tpgid), nil when it has none.
     static func foregroundGroup(of pid: Int32) -> Int32? {
         let p = Process()

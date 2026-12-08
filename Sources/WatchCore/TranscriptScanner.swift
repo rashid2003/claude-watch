@@ -117,6 +117,11 @@ public final class TranscriptScanner {
         locator[cliSessionId]?.first { $0.lastPathComponent == cliSessionId + ".jsonl" }
     }
 
+    /// Every copy of a session's main transcript (one per CLI config dir that has it).
+    public func transcriptURLs(cliSessionId: String) -> [URL] {
+        (locator[cliSessionId] ?? []).filter { $0.lastPathComponent == cliSessionId + ".jsonl" }
+    }
+
     /// Brings every file belonging to `sessions` up to date. Returns true if anything changed.
     @discardableResult
     public func scan(sessions: [SessionInfo], now: Date = Date()) -> Bool {

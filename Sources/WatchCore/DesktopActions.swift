@@ -195,6 +195,192 @@ public enum DesktopActions {
         }
     }
 
+    // MARK: Rename / archive / delete in the window
+
+    /// Why the window's own UI can't be used right now (screen locked, no Accessibility, another remote action
+    /// driving a window); nil when it can be tried.
+    public static func uiBlocker() -> String? {
+        if isScreenLocked() { return "the Mac's screen is locked" }
+        if !UIRetry.isTrusted { return "Session Watch doesn't have Accessibility permission on the Mac" }
+        return nil
+    }
+
+    static func isScreenLocked() -> Bool {
+        guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (d["CGSSessionScreenIsLocked"] as? Bool ?? false) || (d["CGSSessionScreenIsLocked"] as? Int ?? 0) != 0
+    }
+
+    /// Renames, archives, unarchives or deletes a chat with the running window's own sidebar: opens the chat, finds
+    /// its one sidebar row by title, opens the row's menu (right click, else its "more" button) and picks the item;
+    /// a rename types the name into the field that opens, a delete confirms the app's dialog. `verify` reads the
+    /// app's storage and says whether the change landed. Presses nothing unless the row and the item are found
+    /// exactly; never runs while another remote action drives a window.
+    public static func manageInWindow(_ action: ChatAction, title newTitle: String?, session: SessionInfo, profile: Profile,
+                                      verify: @escaping () -> Bool) -> Result<String, RetryError> {
+        if let why = uiBlocker() { return .failure(RetryError(message: why, blocked: true)) }
+        guard let word = menuWord(action) else { return .failure(RetryError(message: "not a window action", permanent: true)) }
+        let r = UILock.tryRun { () -> Result<String, RetryError> in
+            withChat(session, profile) { pid, win in
+                let ax = AXUIElementCreateApplication(pid)
+                let rows = sidebarRows(in: win, title: session.title)
+                guard rows.count == 1, let row = rows.first else {
+                    return .failure(RetryError(message: rows.isEmpty ? "couldn't find “\(session.title)” in the window's sidebar"
+                                                                     : "\(rows.count) chats in the sidebar are called “\(session.title)”",
+                                               permanent: true))
+                }
+                guard let item = openRowMenu(row, app: ax, win: win, word: word) else {
+                    UIRetry.key(53, pid: pid)   // Esc: close whatever opened
+                    return .failure(RetryError(message: "the chat's menu in the window has no “\(word.capitalized)”", permanent: true))
+                }
+                guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+                    UIRetry.key(53, pid: pid)
+                    return .failure(RetryError(message: "couldn't press “\(word.capitalized)” in the window"))
+                }
+                usleep(600_000)
+                switch action {
+                case .rename:
+                    guard let t = newTitle, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                          let field = UIRetry.attr(ax, kAXFocusedUIElementAttribute), isTextField(field as! AXUIElement) else {
+                        UIRetry.key(53, pid: pid)
+                        return .failure(RetryError(message: "the rename field didn't open in the window"))
+                    }
+                    UIRetry.keyWithCommand(0, pid: pid)   // ⌘A: replace the old name
+                    usleep(150_000)
+                    UIRetry.type(t, pid: pid)
+                    usleep(250_000)
+                    UIRetry.key(36, pid: pid)   // Return
+                case .delete:
+                    // The app asks before deleting: press its one "Delete" button (the menu item is gone by now).
+                    let confirm = buttons(in: win).filter { $0.title.trimmingCharacters(in: .whitespaces).lowercased() == "delete" }
+                    if confirm.count == 1 {
+                        _ = AXUIElementPerformAction(confirm[0].el, kAXPressAction as CFString)
+                    } else if confirm.count > 1 {
+                        UIRetry.key(53, pid: pid)
+                        return .failure(RetryError(message: "the window's delete dialog wasn't clear; nothing was deleted", permanent: true))
+                    }
+                default: break
+                }
+                for _ in 0..<16 {   // the window writes its storage within a moment
+                    usleep(400_000)
+                    if verify() { return .success("\(action.done) in the \(profile.name) window") }
+                }
+                return .failure(RetryError(message: "the window didn't save the change"))
+            }
+        }
+        return r ?? .failure(RetryError(message: "another remote action is using a Claude window right now", blocked: true))
+    }
+
+    /// The menu item's word for an action.
+    static func menuWord(_ a: ChatAction) -> String? {
+        switch a {
+        case .rename: "rename"
+        case .archive: "archive"
+        case .unarchive: "unarchive"
+        case .delete: "delete"
+        case .end, .remove: nil
+        }
+    }
+
+    /// A menu item's title names `word`: "Rename", "Rename…", "Archive chat", "Delete session".
+    static func menuItemMatches(_ title: String, word: String) -> Bool {
+        var t = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in ["…", "..."] where t.hasSuffix(suffix) { t = String(t.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces) }
+        return t == word || ["chat", "session", "conversation"].contains { t == word + " " + $0 }
+    }
+
+    /// A sidebar entry's text is the chat's title (whitespace and a trailing time or badge aside).
+    static func rowMatches(_ texts: [String], title: String) -> Bool {
+        let want = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !want.isEmpty else { return false }
+        return texts.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == want }
+    }
+
+    private static func isTextField(_ el: AXUIElement) -> Bool {
+        let role = UIRetry.attr(el, kAXRoleAttribute) as? String
+        return role == kAXTextFieldRole as String || role == kAXTextAreaRole as String
+    }
+
+    /// Clickable sidebar entries (links, buttons, rows) whose own text is `title`, outermost only, in the left part
+    /// of the window: the chat's title elsewhere (its header) doesn't count.
+    static func sidebarRows(in win: AXUIElement, title: String) -> [AXUIElement] {
+        var winX: CGFloat = 0, winW: CGFloat = 0
+        if let v = UIRetry.attr(win, kAXPositionAttribute) { var p = CGPoint.zero; AXValueGetValue(v as! AXValue, .cgPoint, &p); winX = p.x }
+        if let v = UIRetry.attr(win, kAXSizeAttribute) { var z = CGSize.zero; AXValueGetValue(v as! AXValue, .cgSize, &z); winW = z.width }
+        let roles: Set<String> = [kAXButtonRole as String, "AXLink", kAXRowRole as String, kAXCellRole as String, "AXTreeItem", kAXMenuItemRole as String]
+        var out: [AXUIElement] = []
+        var queue: [(AXUIElement, Int)] = [(win, 0)]
+        var visited = 0
+        while !queue.isEmpty, visited < 8000 {
+            let (el, depth) = queue.removeFirst()
+            visited += 1
+            if let role = UIRetry.attr(el, kAXRoleAttribute) as? String, roles.contains(role), rowMatches(ownTexts(el), title: title) {
+                var x: CGFloat = 0
+                if let v = UIRetry.attr(el, kAXPositionAttribute) { var p = CGPoint.zero; AXValueGetValue(v as! AXValue, .cgPoint, &p); x = p.x }
+                if winW <= 0 || x - winX < winW * 0.45 { out.append(el) }
+                continue   // its children are the same entry
+            }
+            if depth < 40, let kids = UIRetry.attr(el, kAXChildrenAttribute) as? [AnyObject] {
+                for k in kids { queue.append((k as! AXUIElement, depth + 1)) }
+            }
+        }
+        return out
+    }
+
+    /// An element's own label and the texts of its descendants (a few levels down).
+    private static func ownTexts(_ el: AXUIElement, depth: Int = 0) -> [String] {
+        var out = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { UIRetry.attr(el, $0) as? String }.filter { !$0.isEmpty }
+        if depth < 4, let kids = UIRetry.attr(el, kAXChildrenAttribute) as? [AnyObject] {
+            for k in kids { out += ownTexts(k as! AXUIElement, depth: depth + 1) }
+        }
+        return out
+    }
+
+    /// Opens the row's menu and returns its item for `word`: the row's context menu first (AXShowMenu), then a "more"
+    /// button on the row. Nil when neither shows that item.
+    private static func openRowMenu(_ row: AXUIElement, app: AXUIElement, win: AXUIElement, word: String) -> AXUIElement? {
+        func find() -> AXUIElement? {
+            for _ in 0..<6 {
+                usleep(200_000)
+                let items = menuItems(app) + menuItems(win)
+                let hits = items.filter { menuItemMatches($0.title, word: word) }
+                if hits.count == 1 { return hits[0].el }
+                if hits.count > 1 { return nil }   // ambiguous: press nothing
+            }
+            return nil
+        }
+        if AXUIElementPerformAction(row, kAXShowMenuAction as CFString) == .success, let item = find() { return item }
+        let parent = UIRetry.attr(row, kAXParentAttribute).map { $0 as! AXUIElement }
+        let more = ([row] + (parent.map { [$0] } ?? [])).flatMap { buttons(in: $0) }.first { b in
+            let t = b.title.lowercased()
+            return t.contains("more") || t.contains("option") || t.contains("menu") || t == "…" || t == "..."
+        }
+        if let more, AXUIElementPerformAction(more.el, kAXPressAction as CFString) == .success { return find() }
+        return nil
+    }
+
+    /// Menu items on screen under `root` (a native context menu hangs off the app, a web one off the window).
+    private static func menuItems(_ root: AXUIElement) -> [Button] {
+        var out: [Button] = []
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var visited = 0
+        while !queue.isEmpty, visited < 8000 {
+            let (el, depth) = queue.removeFirst()
+            visited += 1
+            let role = UIRetry.attr(el, kAXRoleAttribute) as? String
+            if role == kAXMenuItemRole as String {
+                let title = ([kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].lazy
+                    .compactMap { UIRetry.attr(el, $0) as? String }.first { !$0.isEmpty }) ?? ownTexts(el).first ?? ""
+                if !title.isEmpty, (UIRetry.attr(el, kAXEnabledAttribute) as? Bool) != false { out.append(Button(el: el, title: title, y: 0)) }
+                continue
+            }
+            if role == kAXMenuBarRole as String { continue }   // the app's own menu bar isn't the row's menu
+            if depth < 40, let kids = UIRetry.attr(el, kAXChildrenAttribute) as? [AnyObject] {
+                for k in kids { queue.append((k as! AXUIElement, depth + 1)) }
+            }
+        }
+        return out
+    }
+
     public static let untrustedMessage = "Claude Code doesn't trust this folder on the Mac yet."
 
     /// The desktop opens a folder inside `<repo>/.claude/worktrees/` at the repo itself.

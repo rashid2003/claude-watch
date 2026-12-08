@@ -7,6 +7,8 @@ public enum WatchEvent: Sendable {
     case limited(Profile, LimitKind?, Date?)
     case retry(RetryItem, String)   // item, human-readable message
     case moved(PendingMove)
+    /// A desktop chat's waiting rename / archive / delete ran (its window closed), done or failed.
+    case edited(ChatEdit)
 }
 
 /// Weighted-token time series for one account, with O(log n) range sums.
@@ -69,6 +71,8 @@ public final class Monitor {
     private var capWarned: [String: Date] = [:]   // "profile/kind" -> window reset it was warned for
     private var firstPoll = true
     public let moves = MoveStore()
+    /// Desktop-chat renames / archives / deletes waiting for their window to close.
+    public let edits = ChatEditStore()
     private var locations: [ChatLocation] = []
     /// Chats whose CLI process is running: session id -> pid (updated every poll). Terminal chats
     /// count while their `claude` process runs.
@@ -235,6 +239,7 @@ public final class Monitor {
 
     /// The transcript of a chat (monitor queue only: use from `perform` / `sync`).
     public func transcriptURL(cliSessionId: String) -> URL? { scanner.transcriptURL(cliSessionId: cliSessionId) }
+    public func transcriptURLs(cliSessionId: String) -> [URL] { scanner.transcriptURLs(cliSessionId: cliSessionId) }
 
     /// A main transcript's live work from the scanner's full read, and how far it read (monitor queue only).
     public func workSeed(transcript url: URL) -> WorkSeed? { scanner.workSeed(for: url) }
@@ -294,6 +299,48 @@ public final class Monitor {
         WindowControl.relaunch(profs.filter { p in quit.contains(p) || pending.contains { $0.to.profileId == p.id } })
         refreshNow()
         return (stuck, finished, waiting)
+    }
+
+    /// The desktop profiles (windows) found on the Mac. Blocking; never call it from `perform`.
+    public var desktopProfiles: [Profile] { queue.sync { profiles } }
+
+    /// Queues a desktop-chat change for when its window closes, folded into what already waits for the chat.
+    public func requestEdit(_ e: ChatEdit) -> ChatEditStore.AddResult {
+        let r = edits.add(e)
+        refreshNow()
+        return r
+    }
+
+    @discardableResult
+    public func cancelEdit(_ id: String) -> ChatEdit? {
+        let e = edits.cancel(id: id)
+        refreshNow()
+        return e
+    }
+
+    /// Quits the windows of the waiting changes in `editIds`, runs every change waiting for those windows, and opens
+    /// the windows again. `waiting`: the asked-for changes still pending afterwards (a window didn't quit).
+    /// Blocking; call it off the main thread and never from `perform`.
+    public func restartAndRunEdits(only editIds: Set<String>) -> (stuck: [Profile], finished: [ChatEdit], waiting: [ChatEdit]) {
+        let (pending, profs) = queue.sync { (edits.pending.filter { editIds.contains($0.id) }, profiles) }
+        guard !pending.isEmpty else { return ([], [], []) }
+        let ids = Set(pending.map(\.profileId))
+        let (quit, stuck) = WindowControl.quit(profs.filter { ids.contains($0.id) })
+        let (finished, waiting) = queue.sync {
+            (runDueEdits(instances: ClaudeProcesses.list(), now: Date()), edits.pending.filter { editIds.contains($0.id) })
+        }
+        WindowControl.relaunch(quit)
+        refreshNow()
+        return (stuck, finished, waiting)
+    }
+
+    private func runDueEdits(instances: [ClaudeProcesses.Instance], now: Date) -> [ChatEdit] {
+        let waiting = edits.pending
+        guard !waiting.isEmpty else { return [] }
+        let running = Set(profiles.filter { p in waiting.contains { $0.profileId == p.id } && ClaudeProcesses.pid(for: p, in: instances) != nil }.map(\.id))
+        let finished = edits.runDue(profiles: profiles, running: running, now: now)
+        for e in finished { onEvent?(.edited(e)) }
+        return finished
     }
 
     private func runDueMoves(instances: [ClaudeProcesses.Instance], runners: [Runner], now: Date,
@@ -357,7 +404,10 @@ public final class Monitor {
         }
         let instances = ClaudeProcesses.list()
         let runners = Runners.list()
-        if engine.owner { _ = runDueMoves(instances: instances, runners: runners, now: now) }
+        if engine.owner {
+            _ = runDueMoves(instances: instances, runners: runners, now: now)
+            _ = runDueEdits(instances: instances, now: now)
+        }
         locations = SessionMover.locations(profiles: profiles, config: config)
         let std: (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path }
         let profileByDir = Dictionary(profiles.map { (std($0.dataDir.path), $0) }, uniquingKeysWith: { a, _ in a })
@@ -442,6 +492,12 @@ public final class Monitor {
         }
         all += terminal + commands
         all.sort { $0.lastActivityAt > $1.lastActivityAt }
+        // What the phone may do to each chat (by its agent), and any change waiting for its window to close.
+        let waitingEdits = Dictionary(edits.pending.map { ($0.sessionId, $0) }, uniquingKeysWith: { _, b in b })
+        for i in all.indices {
+            all[i].actions = ChatActions.supported(all[i]).map(\.rawValue)
+            all[i].pendingEdit = waitingEdits[all[i].id]?.phoneNote
+        }
         attribution.save()
 
         var byAccount: [String: [SessionInfo]] = [:]

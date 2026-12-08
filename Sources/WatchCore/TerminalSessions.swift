@@ -176,6 +176,8 @@ struct TranscriptMeta: Equatable {
     var cwd: String?
     var firstPrompt: String?
     var title: String?
+    /// The name the user gave the chat (`/rename`, or a rename from the phone): beats the running process's name.
+    var customTitle: String?
     var hasUser = false
 }
 
@@ -256,7 +258,7 @@ public final class TerminalSessionIndex {
     static func info(id: String, meta m: TranscriptMeta, mtime: Date, entry: RegistryEntry?, accountUuid: String,
                      profileId: String = Profile.terminalId) -> SessionInfo {
         let cwd = m.cwd ?? entry?.cwd ?? ""
-        let title = entry?.name ?? m.title ?? m.firstPrompt.map { Self.clip($0, 80) }
+        let title = m.customTitle ?? entry?.name ?? m.title ?? m.firstPrompt.map { Self.clip($0, 80) }
             ?? ((cwd as NSString).lastPathComponent.isEmpty ? "Terminal chat" : (cwd as NSString).lastPathComponent)
         var info = SessionInfo(id: id, cliSessionId: id, priorCliSessionIds: [], profileId: profileId,
                                accountUuid: accountUuid, title: title, cwd: cwd, model: nil, permissionMode: nil,
@@ -363,6 +365,7 @@ public final class TerminalSessionIndex {
                 if !m.hasUser, o["type"] as? String == "user", o["isMeta"] as? Bool != true { m.hasUser = true }
             }
         }
+        m.customTitle = titles["custom"]
         m.title = titles["custom"] ?? titles["ai"] ?? titles["summary"] ?? titles["agent"]
         return m
     }

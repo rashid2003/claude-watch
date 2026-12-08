@@ -124,6 +124,11 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
     /// A command run that keeps an interactive shell open (a terminal session): each reply is the next command. Nil
     /// from older Macs and for one-shot runs.
     public var isShell: Bool? = nil
+    /// `ChatAction` raw values the Mac supports for this chat (by its kind, done its agent's own way). Nil from Macs
+    /// without chat management: the phone offers none. Strings, so an action a newer Mac adds doesn't break decoding.
+    public var actions: [String]? = nil
+    /// A rename / archive / delete waiting for the chat's Claude window to close. Nil when none, and from older Macs.
+    public var pendingEdit: ChatEditNote? = nil
     public var isTerminalChat: Bool { isTerminal == true || Profile.isTerminalId(profileId) }
 
     public init(id: String, cliSessionId: String?, priorCliSessionIds: [String], profileId: String,
