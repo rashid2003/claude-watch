@@ -73,7 +73,7 @@ public struct PushNote: Sendable {
     /// `liveEpoch` and `liveSeq`, so the phone shows it before its socket is back and drops it once caught up.
     public static func prompt(_ p: PendingPrompt, account: String, live: (epoch: String, seq: UInt64)? = nil) -> PushNote {
         let category = PushCategory.of(p)
-        let body: String
+        var body: String
         if p.kind == .permission {
             body = "\(p.toolName): \(p.summary)" + (p.viewOnly == true ? " · answer in the terminal" : "")
         } else if p.isPlan {
@@ -81,6 +81,8 @@ public struct PushNote: Sendable {
         } else {
             body = p.summary
         }
+        // Asked from inside a sub-agent: say which one ("Explore: Map the parser asks · Bash: …").
+        if let agent = p.agent { body = agent + " asks · " + body }
         var info = ["chatId": p.chatId, "promptId": p.id, "profileId": p.profileId]
         if category == PushCategory.choice, let c = p.singleChoice {
             info["question"] = c.question

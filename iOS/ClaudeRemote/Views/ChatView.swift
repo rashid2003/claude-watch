@@ -22,6 +22,7 @@ struct ChatView: View {
     @State private var atBottom = true
     @State private var moveTarget: ChatLocation?
     @State private var openToolGroups = Set<String>()
+    @State private var openAgent: SubagentRoute?
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
 
@@ -42,10 +43,13 @@ struct ChatView: View {
     private enum Line: Identifiable {
         case message(ChatMessage)
         case tools([ChatMessage])
+        /// A sub-agent's Agent / Task call: its own block, shown even with tool calls hidden.
+        case agent(ChatMessage)
         var id: String {
             switch self {
             case .message(let m): m.id
             case .tools(let ms): "tools:" + ms[0].id
+            case .agent(let m): "agent:" + m.id
             }
         }
     }
@@ -59,7 +63,10 @@ struct ChatView: View {
             run = []
         }
         for m in store.messages {
-            if m.kind == .tool {
+            if SubagentRow.isAgent(m) {
+                flush()
+                out.append(.agent(m))
+            } else if m.kind == .tool {
                 if !hideTools { run.append(m) }
             } else {
                 flush()
@@ -89,6 +96,7 @@ struct ChatView: View {
                     menu
                 }
             }
+            .sheet(item: $openAgent) { SubagentTranscriptView(route: $0) }
             .onAppear { store.open(chat: chatId) }
             .onDisappear { store.close(chat: chatId) }
             .confirmationDialog(moveTarget.map { "Move to \($0.label)?" } ?? "", isPresented: moveBinding,
@@ -286,6 +294,7 @@ struct ChatView: View {
                         switch line {
                         case .message(let m): MessageRow(message: m).id(m.id)
                         case .tools(let ms): ToolGroupRow(tools: ms, expanded: toolGroupBinding(line.id)).id(line.id)
+                        case .agent(let m): agentRow(m).id(line.id)
                         }
                     }
                     ForEach(queued) { r in
@@ -367,10 +376,26 @@ struct ChatView: View {
         }
     }
 
+    /// The current task, with "2 agents running" while sub-agents work.
+    private var workingText: String {
+        let agents = (store.work ?? session?.work)?.agentsLine
+        guard let task = session?.currentTask else { return agents ?? "working…" }
+        return agents.map { task + " · " + $0 } ?? task
+    }
+
+    /// A sub-agent's block, with the Mac's live details while this turn runs it; tap opens its transcript.
+    private func agentRow(_ m: ChatMessage) -> some View {
+        let run = (store.work ?? session?.work)?.agents.first { $0.id == m.toolUseId }
+        return SubagentRow(message: m, run: run, chatWorking: session?.isWorking == true) {
+            guard let use = m.toolUseId else { return }
+            openAgent = SubagentRoute(chatId: chatId, agent: use, title: run?.title ?? String(m.text.dropFirst(m.text.hasPrefix("Agent: ") ? 7 : 0)))
+        }
+    }
+
     private var workingBar: some View {
         HStack(spacing: 8) {
             BusyGlyph(color: Theme.yellow)
-            Text(stopping ? "stopping…" : session?.currentTask ?? "working…")
+            Text(stopping ? "stopping…" : workingText)
                 .foregroundStyle(Theme.yellow)
                 .lineLimit(1)
                 .contentTransition(.opacity)
