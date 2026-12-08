@@ -222,3 +222,57 @@ public struct TakeOverBody: Codable, Sendable {
     public var text: String?
     public init(requestId: String = UUID().uuidString, text: String? = nil) { self.requestId = requestId; self.text = text }
 }
+
+/// Which of the Mac's prompts an answer from the phone is for. The phone may hold another copy's id: the transcript's
+/// (`<chat>/<tool use id>`) while the prompt hook holds the same tool call under its own id, or the hook's after the
+/// hook handed the request back to the terminal. Both are the same question, so the answer goes to the copy that is
+/// there now; "no longer pending" was said about questions still open.
+public enum PromptMatch: Equatable, Sendable {
+    case found(PendingPrompt)
+    /// Nothing is pending in the chat any more: answered on the Mac, or by an earlier tap.
+    case alreadyAnswered
+    /// The chat waits on a different tool call now.
+    case changed
+
+    /// `toolUse`: the tool call id of a listed prompt (transcript ids carry it; the broker knows its own).
+    /// `answeredToolUse`: the tool call the phone's prompt id was for, when known (the broker forgets a prompt once
+    /// it's gone, so the phone's id is matched by its transcript form or the caller's memory).
+    public static func resolve(promptId: String, chatId: String, prompts: [PendingPrompt],
+                               toolUse: (PendingPrompt) -> String?, answeredToolUse: String?) -> PromptMatch {
+        if let p = prompts.first(where: { $0.id == promptId }) { return .found(p) }
+        let inChat = prompts.filter { $0.chatId == chatId }
+        guard !inChat.isEmpty else { return .alreadyAnswered }
+        let tool = answeredToolUse ?? transcriptToolUse(promptId, chatId: chatId)
+        if let tool, let p = inChat.first(where: { toolUse($0) == tool }) { return .found(p) }
+        // Same tool call unknown: the prompt it was for is gone and another one waits.
+        return .changed
+    }
+
+    /// The tool call id in a transcript prompt id (`<chat>/<tool use id>`, or `<chat>:<tool use id>` from phones).
+    public static func transcriptToolUse(_ promptId: String, chatId: String) -> String? {
+        for sep in ["/", ":"] where promptId.hasPrefix(chatId + sep) && promptId.count > chatId.count + 1 {
+            return String(promptId.dropFirst(chatId.count + 1))
+        }
+        return nil
+    }
+}
+
+/// What a take-over does, decided from the chat's state (pure, for tests).
+public enum TakeOverPlan: Equatable, Sendable {
+    /// End the terminal `claude` (pid), then start the background run if there's text.
+    case endThenRun(pid: Int32?, text: String?)
+    case refuse(String)
+
+    public static func decide(isTerminalChat: Bool, runningInBackground: Bool, terminalPid: Int32?, text: String?) -> TakeOverPlan {
+        guard isTerminalChat else {
+            return .refuse("Only chats running in a terminal can be taken over. Reply to this chat instead: it goes in the background")
+        }
+        let t = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = t?.isEmpty == false ? t : nil
+        if runningInBackground {
+            return .refuse("This chat already runs in the background from the phone. Answer or reply to it there")
+        }
+        if terminalPid == nil, body == nil { return .refuse("claude isn't running in a terminal for this chat: nothing to end") }
+        return .endThenRun(pid: terminalPid, text: body)
+    }
+}
