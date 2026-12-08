@@ -35,6 +35,12 @@ public enum BridgeCommand: Sendable {
     case openOnMac(chatId: String)
     /// Open a new terminal window in `cwd` and type `command` (only when the Mac's Settings allow it).
     case runCommand(cwd: String, command: String)
+    /// Rename / archive / unarchive / delete / end / remove a chat, the way its agent supports (`ChatActions`).
+    case manageChat(chatId: String, action: ChatAction, title: String?)
+    /// Restart the Claude window a waiting chat change (`ChatEdit`) is for, so it runs now.
+    case restartEdit(id: String)
+    /// Drop a waiting chat change.
+    case cancelEdit(id: String)
 
     public var name: String {
         switch self {
@@ -62,6 +68,9 @@ public enum BridgeCommand: Sendable {
         case .cancelScheduledContinue: "schedule-cancel"
         case .openOnMac: "open"
         case .runCommand: "run-command"
+        case .manageChat(_, let action, _): "chat-" + action.rawValue
+        case .restartEdit: "restart-edit"
+        case .cancelEdit: "cancel-edit"
         }
     }
 
@@ -83,6 +92,8 @@ public enum BridgeCommand: Sendable {
         case .setAccountHidden(let key, _): key
         // The audit log keeps what was run, and where.
         case .runCommand(let cwd, let command): cwd + " $ " + String(command.prefix(500))
+        case .manageChat(let c, _, let title): title.map { c + " → " + String($0.prefix(200)) } ?? c
+        case .restartEdit(let i), .cancelEdit(let i): i
         }
     }
 }
@@ -852,6 +863,13 @@ public final class BridgeServer: @unchecked Sendable {
         case ("chats", 3, "schedule-continue"): cmd = req.decode(ScheduleContinueBody.self).map { .scheduleContinue(chatId: p[1], at: $0.at) }
         case ("chats", 3, "schedule-cancel"): cmd = .cancelScheduledContinue(chatId: p[1])
         case ("chats", 3, "open"): cmd = .openOnMac(chatId: p[1])
+        case ("chats", 3, "manage"):
+            cmd = req.decode(ManageChatBody.self).flatMap { b in
+                if b.action == .rename, ChatActions.cleanTitle(b.title) == nil { return nil }   // no name: bad body
+                return .manageChat(chatId: p[1], action: b.action, title: b.action == .rename ? ChatActions.cleanTitle(b.title) : nil)
+            }
+        case ("edits", 3, "restart"): cmd = .restartEdit(id: p[1])
+        case ("edits", 3, "cancel"): cmd = .cancelEdit(id: p[1])
         case ("replies", 3, "cancel"): cmd = .cancelReply(id: p[1])
         case ("replies", 3, "send-now"): cmd = .sendNow(id: p[1])
         case ("queue", 3, "retry"): cmd = .retry(itemId: p[1])
