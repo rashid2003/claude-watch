@@ -180,7 +180,8 @@ func usage() -> Never {
                                        also restarts a chat that gave up
       claude-watch probe [profile]     dry-run the UI retry path (opens a chat, types nothing)
       claude-watch mode <profile> <ui|cli|off>
-      claude-watch set-token <profile> store a `claude setup-token` token for CLI retries
+      claude-watch set-token <profile> store a `claude setup-token` token for CLI runs (also terminal:<dir>,
+                                       so phone replies there run with it instead of the dir's own login)
       claude-watch profiles            list discovered profiles
       claude-watch terminal            chats run with `claude` in a terminal, the CLI's account and the prompt hook
       claude-watch move <chat> --to <profile>[:<org>] [--from <profile>] [--now [--force]]
@@ -266,7 +267,7 @@ case "status":
 case "profiles":
     for p in ProfileDiscovery.discover(config: Config.load()) {
         print("\(A.pad(A.bold(p.id), 14)) \(A.pad(p.name, 22)) \(A.dim(p.dataDir.path))"
-              + (TokenStore.get(p.id) != nil ? A.green("  cli token ✓") : ""))
+              + (TokenStore.has(p.id) ? A.green("  cli token ✓") : ""))
     }
 
 case "terminal":
@@ -284,6 +285,9 @@ case "terminal":
         if i > 0 { print("") }
         print(A.bold(A.clay(d.dir.path)) + A.dim("  " + d.profileId + (d.isDefault ? " · default" : "")
                                                  + (d.env.map { " · CLAUDE_CONFIG_DIR=" + $0 } ?? "")))
+        print(A.bold("CLI token    ") + (TokenStore.has(d.profileId) ? A.green("stored")
+              : A.dim("none: phone replies run with the login `claude` keeps for this dir.")
+                + A.dim(" claude-watch set-token " + d.profileId)))
         print(A.bold("CLI account  ") + (d.account.map { a in
             (a.email ?? "?") + (a.orgName.map { " · " + $0 } ?? "") + A.dim("  " + a.identity)
         } ?? A.yellow("not signed in") + A.dim("  (" + d.accountFile.path + ")")))
@@ -357,7 +361,13 @@ case "mode":
 
 case "set-token":
     guard args.count == 2 else { usage() }
-    print("Paste the token from `claude setup-token` (signed in as the \(args[1]) account), then press Return:")
+    if Profile.isTerminalId(args[1]), let d = CLIConfigDir.profile(id: args[1]) {
+        print("Run " + A.bold((d.dataDir.path == Paths.home.appendingPathComponent(".claude").path ? ""
+                               : "CLAUDE_CONFIG_DIR=\(d.dataDir.path) ") + "claude setup-token")
+              + " in another terminal, then paste the token it prints and press Return:")
+    } else {
+        print("Paste the token from `claude setup-token` (signed in as the \(args[1]) account), then press Return:")
+    }
     guard let raw = String(validatingUTF8: getpass("")), !raw.isEmpty else { print("Nothing stored."); exit(1) }
     print(TokenStore.set(raw.trimmingCharacters(in: .whitespacesAndNewlines), for: args[1])
           ? A.green("Stored in Keychain.") : A.red("Couldn't write to Keychain."))
@@ -391,7 +401,7 @@ case "set-apns-key":
           let pem = try? String(contentsOfFile: (args[1] as NSString).expandingTildeInPath, encoding: .utf8) else { usage() }
     let key = APNsKey(keyId: keyId, teamId: teamId, pem: pem, topic: flag("--topic") ?? "dev.lajward.SessionWatch")
     do { _ = try key.signingKey() } catch { print(A.red("That file isn't an APNs .p8 key: \(error)")); exit(1) }
-    print(key.save() ? A.green("Stored in Keychain. Restart ClaudeWatch to start sending pushes.") : A.red("Couldn't write to Keychain."))
+    print(key.save(access: KeychainSharing.access(label: "claude-watch APNs key \(keyId)")) ? A.green("Stored in Keychain. Restart ClaudeWatch to start sending pushes.") : A.red("Couldn't write to Keychain."))
 
 case "probe-prompt":
     let query = args.dropFirst().joined(separator: " ")

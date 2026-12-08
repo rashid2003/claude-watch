@@ -111,14 +111,21 @@ final class LiveUsageTests: XCTestCase {
         .success((body, HTTPURLResponse(url: UsageAPI.url, statusCode: code, httpVersion: nil, headerFields: headers)!))
     }
 
+    /// A store whose token comes from `.credentials.json` (no Keychain); the Keychain reader must never run.
+    func fileStore(_ token: Result<OAuthToken, UsageFetchError>,
+                   transport: @escaping LiveUsageStore.Transport) -> LiveUsageStore {
+        LiveUsageStore(file: { _ in token }, keychain: { _ in XCTFail("Keychain read on a poll"); return .failure(.noLogin("")) },
+                       transport: transport)
+    }
+
     func testFetchSuccessSendsTokenAndKeepsReading() throws {
         let now = Date(timeIntervalSince1970: 1_796_466_000)
         let body = try fixture("api-usage")
         var sent: URLRequest?
-        let store = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "tok", expiresAt: now.addingTimeInterval(3600),
-                                                                      scopes: ["user:profile"])) },
-                                   transport: { req in sent = req; return self.http(200, body) })
-        let s = store.fetchNow(dir2, now: now)
+        let store = fileStore(.success(OAuthToken(accessToken: "tok", expiresAt: now.addingTimeInterval(3600),
+                                                  scopes: ["user:profile"])),
+                              transport: { req in sent = req; return self.http(200, body) })
+        let s = store.fetchNow(dir2, access: .onRequest, now: now)
         XCTAssertEqual(sent?.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
         XCTAssertEqual(sent?.value(forHTTPHeaderField: "anthropic-beta"), "oauth-2025-04-20")
         XCTAssertEqual(sent?.url, UsageAPI.url)
@@ -127,12 +134,9 @@ final class LiveUsageTests: XCTestCase {
         XCTAssertEqual(s.nextFetch, now.addingTimeInterval(300))
 
         // A later 401 keeps the last reading and says why.
-        let store2 = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "tok")) },
-                                    transport: { _ in self.http(200, body) })
-        store2.fetchNow(dir2, now: now)
-        let failing = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "tok")) },
-                                     transport: { _ in self.http(401, Data(#"{"error":{"message":"Invalid bearer token"}}"#.utf8)) })
-        let f = failing.fetchNow(dir2, now: now)
+        let failing = fileStore(.success(OAuthToken(accessToken: "tok")),
+                                transport: { _ in self.http(401, Data(#"{"error":{"message":"Invalid bearer token"}}"#.utf8)) })
+        let f = failing.fetchNow(dir2, access: .onRequest, now: now)
         XCTAssertEqual(f.error, .http(401, "Invalid bearer token"))
         XCTAssertEqual("\(f.error!)", "HTTP 401 token rejected: Invalid bearer token")
     }
@@ -140,41 +144,169 @@ final class LiveUsageTests: XCTestCase {
     func testFetchFailureReasons() {
         let now = Date(timeIntervalSince1970: 1_796_466_000)
         var calls = 0
-        let expired = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "t", expiresAt: now.addingTimeInterval(-7200))) },
-                                     transport: { _ in calls += 1; return self.http(200, Data()) })
-        XCTAssertEqual(expired.fetchNow(dir2, now: now).error, .tokenExpired(now.addingTimeInterval(-7200)))
+        let expired = fileStore(.success(OAuthToken(accessToken: "t", expiresAt: now.addingTimeInterval(-7200))),
+                                transport: { _ in calls += 1; return self.http(200, Data()) })
+        XCTAssertEqual(expired.fetchNow(dir2, access: .onRequest, now: now).error, .needsLogin)
         XCTAssertEqual(calls, 0, "an expired token is never sent")
 
-        let noScope = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "t", scopes: ["user:inference"])) },
-                                     transport: { _ in calls += 1; return self.http(200, Data()) })
-        XCTAssertEqual(noScope.fetchNow(dir2, now: now).error, .missingScope("user:profile"))
+        let noScope = fileStore(.success(OAuthToken(accessToken: "t", scopes: ["user:inference"])),
+                                transport: { _ in calls += 1; return self.http(200, Data()) })
+        XCTAssertEqual(noScope.fetchNow(dir2, access: .onRequest, now: now).error, .missingScope("user:profile"))
         XCTAssertEqual(calls, 0)
 
-        let denied = LiveUsageStore(tokens: { _ in .failure(.keychainDenied(-128)) }, transport: { _ in self.http(200, Data()) })
-        let d = denied.fetchNow(dir2, now: now)
-        XCTAssertEqual(d.error, .keychainDenied(-128))
-        XCTAssertEqual(d.nextFetch, now.addingTimeInterval(6 * 3600), "don't keep prompting after a refusal")
-
-        let limited = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "t")) },
-                                     transport: { _ in self.http(429, Data(), headers: ["Retry-After": "600"]) })
-        let l = limited.fetchNow(dir2, now: now)
+        let limited = fileStore(.success(OAuthToken(accessToken: "t")),
+                                transport: { _ in self.http(429, Data(), headers: ["Retry-After": "600"]) })
+        let l = limited.fetchNow(dir2, access: .onRequest, now: now)
         XCTAssertEqual(l.error, .rateLimited(now.addingTimeInterval(600)))
         XCTAssertEqual(l.nextFetch, now.addingTimeInterval(600))
 
-        let offline = LiveUsageStore(tokens: { _ in .success(OAuthToken(accessToken: "t")) },
-                                     transport: { _ in .failure(URLError(.notConnectedToInternet)) })
-        guard case .network = offline.fetchNow(dir2, now: now).error else { return XCTFail("expected network error") }
+        let offline = fileStore(.success(OAuthToken(accessToken: "t")),
+                                transport: { _ in .failure(URLError(.notConnectedToInternet)) })
+        guard case .network = offline.fetchNow(dir2, access: .onRequest, now: now).error else { return XCTFail("expected network error") }
     }
 
     func testStatusStartsOneBackgroundFetch() {
         let done = expectation(description: "fetched")
-        let store = LiveUsageStore(tokens: { _ in .failure(.noLogin("none")) },
-                                   transport: { _ in self.http(200, Data()) })
+        let store = fileStore(.failure(.noLogin("none")), transport: { _ in self.http(200, Data()) })
         store.interval = 300
-        XCTAssertNil(store.status(for: dir2).error)
+        XCTAssertNil(store.status(for: dir2, access: .onRequest).error)
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { done.fulfill() }
         wait(for: [done], timeout: 2)
-        XCTAssertEqual(store.status(for: dir2).error, .noLogin("none"))
+        XCTAssertEqual(store.status(for: dir2, access: .onRequest).error, .needsLogin)
+    }
+
+    // MARK: When Claude Code's Keychain item may be read
+
+    func testPolicyReadsTheKeychainOnlyOnAClickWhenOptedIn() {
+        let now = Date(timeIntervalSince1970: 1_796_466_000)
+        let valid = OAuthToken(accessToken: "t", expiresAt: now.addingTimeInterval(3600))
+        let expired = OAuthToken(accessToken: "t", expiresAt: now.addingTimeInterval(-60))
+        func steps(_ a: UsageAccess, _ t: UsageLoginPolicy.Trigger, _ held: OAuthToken?, sideBySide: Bool = false) -> [UsageLoginPolicy.Step] {
+            UsageLoginPolicy.steps(access: a, trigger: t, held: held, now: now, sideBySide: sideBySide)
+        }
+        // Off: nothing, whatever happens.
+        for t in [UsageLoginPolicy.Trigger.poll, .userAction] {
+            for h in [nil, valid, expired] { XCTAssertEqual(steps(.off, t, h), [.off]) }
+        }
+        // A poll never reads the Keychain: not at first, not after expiry.
+        XCTAssertEqual(steps(.onRequest, .poll, nil), [.readFile])
+        XCTAssertEqual(steps(.onRequest, .poll, expired), [.readFile])
+        XCTAssertEqual(steps(.onRequest, .poll, valid), [.useHeld])
+        // A click does, unless a valid token is held already or this is the side-by-side build.
+        XCTAssertEqual(steps(.onRequest, .userAction, nil), [.readFile, .readKeychain])
+        XCTAssertEqual(steps(.onRequest, .userAction, expired), [.readFile, .readKeychain])
+        XCTAssertEqual(steps(.onRequest, .userAction, valid), [.useHeld])
+        XCTAssertEqual(steps(.onRequest, .userAction, nil, sideBySide: true), [.readFile])
+    }
+
+    func testPollsNeverReadTheKeychainOneClickReadsItOnce() throws {
+        var now = Date(timeIntervalSince1970: 1_796_466_000)
+        var reads = 0, sent = 0
+        let body = try fixture("api-usage")
+        let store = LiveUsageStore(file: { _ in .failure(.noLogin("no file")) },
+                                   keychain: { _ in reads += 1
+                                       return .success(OAuthToken(accessToken: "kc", expiresAt: now.addingTimeInterval(4 * 3600))) },
+                                   transport: { _ in sent += 1; return self.http(200, body) })
+        // Default (off) and on-request polls: no read, no request, and the reason says so.
+        XCTAssertEqual(store.fetchNow(dir2, access: .off, now: now).error, .usageOff)
+        XCTAssertEqual(store.fetchNow(dir2, access: .onRequest, now: now).error, .needsLogin)
+        XCTAssertEqual(reads, 0); XCTAssertEqual(sent, 0)
+
+        // The click: one read, then polls use the held token without reading again.
+        let clicked = store.readLogin(dir2, access: .onRequest, now: now)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(clicked.reading?.fiveHour, 12)
+        XCTAssertEqual(clicked.keychainTokenExpires, now.addingTimeInterval(4 * 3600))
+        for _ in 0..<20 {
+            now = now.addingTimeInterval(600)
+            _ = store.fetchNow(dir2, access: .onRequest, now: now)
+        }
+        XCTAssertEqual(reads, 1, "polls reuse the token read on the click")
+        XCTAssertGreaterThan(sent, 1)
+
+        // Expired: polls stop and say so, still without reading.
+        now = now.addingTimeInterval(4 * 3600)
+        let after = store.fetchNow(dir2, access: .onRequest, now: now)
+        guard case .loginExpired = after.error else { return XCTFail("expected loginExpired, got \(String(describing: after.error))") }
+        _ = store.fetchNow(dir2, access: .onRequest, now: now.addingTimeInterval(3600))
+        XCTAssertEqual(reads, 1)
+        XCTAssertTrue(store.peek(dir2, access: .onRequest).wantsClick(access: .onRequest))
+
+        // Switching off forgets the token.
+        XCTAssertEqual(store.status(for: dir2, access: .off, now: now).error, .usageOff)
+        XCTAssertEqual(store.peek(dir2, access: .onRequest).error, nil)
+    }
+
+    func testADenyIsNeverRetriedOnItsOwn() {
+        let now = Date(timeIntervalSince1970: 1_796_466_000)
+        var reads = 0
+        let store = LiveUsageStore(file: { _ in .failure(.noLogin("no file")) },
+                                   keychain: { _ in reads += 1; return .failure(.keychainDenied(errSecUserCanceled)) },
+                                   transport: { _ in XCTFail("nothing to send"); return self.http(500, Data()) })
+        let d = store.readLogin(dir2, access: .onRequest, now: now)
+        XCTAssertEqual(d.error, .keychainDenied(errSecUserCanceled))
+        for i in 1...50 { _ = store.fetchNow(dir2, access: .onRequest, now: now.addingTimeInterval(Double(i) * 3600)) }
+        XCTAssertEqual(reads, 1, "a Deny stays a Deny until the next click")
+        let later = store.peek(dir2, access: .onRequest)
+        XCTAssertEqual(later.error, .keychainDenied(errSecUserCanceled))
+        XCTAssertTrue(later.wantsClick(access: .onRequest))
+        XCTAssertTrue(later.explain(access: .onRequest).hasPrefix("You chose Deny"))
+        // Another click asks again: that's the user's choice.
+        _ = store.readLogin(dir2, access: .onRequest, now: now)
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testARejectedTokenWaitsForAClick() {
+        let now = Date(timeIntervalSince1970: 1_796_466_000)
+        var reads = 0
+        let store = LiveUsageStore(file: { _ in .failure(.noLogin("no file")) },
+                                   keychain: { _ in reads += 1; return .success(OAuthToken(accessToken: "kc")) },
+                                   transport: { _ in self.http(401, Data()) })
+        XCTAssertEqual(store.readLogin(dir2, access: .onRequest, now: now).error, .http(401, nil))
+        for i in 1...10 { _ = store.fetchNow(dir2, access: .onRequest, now: now.addingTimeInterval(Double(i) * 600)) }
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(store.peek(dir2, access: .onRequest).error, .http(401, nil))
+    }
+
+    func testOffAndOnRequestExplainThemselves() {
+        let off = LiveUsageStore.offStatus
+        XCTAssertTrue(off.explain(access: .off).hasPrefix("Off. Session Watch never reads Claude Code's login"))
+        XCTAssertFalse(off.wantsClick(access: .off))
+        var waiting = LiveUsageStore.Status(); waiting.error = .needsLogin
+        XCTAssertTrue(waiting.explain(access: .onRequest).contains("Click Read Claude Code login"))
+        XCTAssertTrue(waiting.wantsClick(access: .onRequest))
+    }
+
+    func testUsageAccessIsOffUnlessChosen() throws {
+        XCTAssertEqual(Config().usageAccess(for: "terminal:claude-2"), .off)
+        let cfg = try JSONCoder.decoder.decode(Config.self, from: Data(#"{"usageAccess":{"terminal:claude-2":"onRequest"}}"#.utf8))
+        XCTAssertEqual(cfg.usageAccess(for: "terminal:claude-2"), .onRequest)
+        XCTAssertEqual(cfg.usageAccess(for: "terminal"), .off)
+        // An unknown value from a newer build doesn't break the config.
+        let odd = try JSONCoder.decoder.decode(Config.self, from: Data(#"{"usageAccess":{"terminal":"always"},"pollSeconds":20}"#.utf8))
+        XCTAssertEqual(odd.usageAccess(for: "terminal"), .off)
+        XCTAssertEqual(odd.pollSeconds, 20)
+    }
+
+    // MARK: Session Watch's own Keychain items
+
+    func testKeychainMemoAsksOnceAndRemembersADeny() {
+        let memo = KeychainMemo()
+        var reads = 0
+        XCTAssertEqual(memo.read("a") { reads += 1; return .denied(errSecUserCanceled) }, .denied(errSecUserCanceled))
+        XCTAssertEqual(memo.read("a") { reads += 1; return .found(Data("x".utf8)) }, .denied(errSecUserCanceled))
+        XCTAssertEqual(reads, 1)
+        _ = memo.read("b") { reads += 1; return .found(Data("tok".utf8)) }
+        XCTAssertEqual(memo.read("b") { reads += 1; return .notFound }, .found(Data("tok".utf8)))
+        XCTAssertEqual(reads, 2)
+        // A missing item is looked up again (that never prompts); forgetting re-reads.
+        _ = memo.read("c") { reads += 1; return .notFound }
+        _ = memo.read("c") { reads += 1; return .notFound }
+        XCTAssertEqual(reads, 4)
+        memo.forget("a")
+        XCTAssertEqual(memo.read("a") { reads += 1; return .found(Data("y".utf8)) }, .found(Data("y".utf8)))
+        XCTAssertEqual(KeychainRead(status: errSecUserCanceled, data: nil), .denied(errSecUserCanceled))
+        XCTAssertEqual(KeychainRead(status: errSecItemNotFound, data: nil), .notFound)
     }
 
     // MARK: Combining

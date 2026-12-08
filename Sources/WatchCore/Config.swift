@@ -179,6 +179,9 @@ public struct Config: Codable, Sendable, Equatable {
     /// The over-the-air manifest: minimum / latest app version and announcements (relay `GET /app/v1/manifest.json`).
     /// Empty: never checked.
     public var manifestURL: String = AppManifest.defaultURL
+    /// Per CLI config dir (its profile id, e.g. `terminal:claude-2`): whether the usage API may use Claude Code's
+    /// login. Missing: `.off`, so Session Watch never reads Claude Code's Keychain item unless asked to.
+    public var usageAccess: [String: UsageAccess] = [:]
 
     public init() {}
 
@@ -213,7 +216,10 @@ public struct Config: Codable, Sendable, Equatable {
         terminalApp = try? c.decodeIfPresent(TerminalApp.self, forKey: .terminalApp)
         remoteRunCommand = try c.decodeIfPresent(Bool.self, forKey: .remoteRunCommand) ?? d.remoteRunCommand
         manifestURL = try c.decodeIfPresent(String.self, forKey: .manifestURL) ?? d.manifestURL
+        usageAccess = (try? c.decodeIfPresent([String: UsageAccess].self, forKey: .usageAccess)) ?? [:]
     }
+
+    public func usageAccess(for dirProfileId: String) -> UsageAccess { usageAccess[dirProfileId] ?? .off }
 
     /// Hides (or shows again) the account with this `hideKey`.
     public mutating func setAccount(_ key: String, hidden: Bool) {

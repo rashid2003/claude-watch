@@ -5,12 +5,14 @@ import Security
 // Plan usage (5-hour and weekly limits) for a `claude` CLI config dir.
 //
 // The desktop app's `plan-usage-history.json` only grows while that window runs; accounts used from a
-// terminal never get one. So each CLI config dir is asked directly:
-//  1. primary: the usage endpoint Claude Code's `/usage` reads (`/api/oauth/usage`), with the OAuth
-//     token Claude Code keeps for that dir (keychain `Claude Code-credentials[-<sha256(dir)[:8]>]`,
-//     or `<dir>/.credentials.json`);
-//  2. fallback: `<dir>/.usage-cache.json`, the `rate_limits` a status line command saw last.
-// When both fail the reasons are kept, so the UI can say why instead of "no data".
+// terminal never get one. So each CLI config dir is read directly, without ever prompting on its own:
+//  1. always: `<dir>/.usage-cache.json`, the `rate_limits` a status line command saw last (a file read);
+//  2. only for a dir set to `UsageAccess.onRequest`: the usage endpoint Claude Code's `/usage` reads
+//     (`/api/oauth/usage`) with Claude Code's OAuth token, from `<dir>/.credentials.json` or, once per click
+//     on "Read Claude Code login", from its Keychain item (`Claude Code-credentials[-<sha256(dir)[:8]>]`).
+// Claude Code owns that Keychain item and rewrites it whenever it renews its login, which resets any "Always
+// Allow": reading it on a timer meant one password prompt per account every few hours. `UsageLoginPolicy`
+// decides when a read may happen. When every source fails the reasons are kept, so the UI can say why.
 
 /// One reading of an account's plan usage, in percent of each limit.
 public struct UsageReading: Equatable, Sendable {
@@ -50,12 +52,20 @@ public enum UsageFetchError: Error, Equatable, Sendable, CustomStringConvertible
     case badPayload(String)
     case noFile
     case stale(Date)
+    /// The dir is set to `UsageAccess.off`.
+    case usageOff
+    /// `.onRequest`, but the user hasn't clicked "Read Claude Code login" yet (or it found nothing to use).
+    case needsLogin
+    /// The token read from the Keychain on the user's click has expired; reading it again needs another click.
+    case loginExpired(Date)
 
     public var description: String {
         switch self {
         case .skipped(let why): return why
         case .noLogin(let why): return why
-        case .keychainDenied(let s): return "keychain access to Claude Code's login was refused (\(s))"
+        case .keychainDenied(let s):
+            return "Keychain access to Claude Code's login was denied (\(s)); Session Watch won't ask again "
+                + "until you click Read Claude Code login (Settings › Live usage)"
         case .sealedLogin: return "Claude Code keeps this login sealed in its encrypted keychain overflow"
         case .tokenExpired(let d):
             return "Claude Code's token expired \(Self.ago(d)) ago (renews next time `claude` runs in this dir)"
@@ -68,6 +78,11 @@ public enum UsageFetchError: Error, Equatable, Sendable, CustomStringConvertible
         case .badPayload(let m): return "unreadable answer: " + m
         case .noFile: return "none written"
         case .stale(let d): return "last written \(Self.ago(d)) ago"
+        case .usageOff: return "off (Session Watch doesn't read Claude Code's login; Settings › Live usage)"
+        case .needsLogin: return "on request: click Read Claude Code login in Settings › Live usage (macOS asks once)"
+        case .loginExpired(let d):
+            return "the Claude Code token read on your click expired \(Self.ago(d)) ago; "
+                + "click Read Claude Code login (Settings › Live usage) to read it again"
         }
     }
 
@@ -267,13 +282,20 @@ public enum ClaudeCredentials {
         return out
     }
 
-    /// Reads the token from `<dir>/.credentials.json` or the keychain. Can block on a keychain prompt:
-    /// never call it on the main or monitor queue.
-    public static func read(_ dir: CLIConfigDir) -> Result<OAuthToken, UsageFetchError> {
+    /// `<dir>/.credentials.json`, where Claude Code keeps its login when it has no Keychain (a plain file
+    /// read: never a password prompt).
+    public static func readFile(_ dir: CLIConfigDir) -> Result<OAuthToken, UsageFetchError> {
         let file = dir.dir.appendingPathComponent(".credentials.json")
-        if let data = try? Data(contentsOf: file) {
-            if let t = try? parse(data) { return .success(t) }
-        }
+        guard let data = try? Data(contentsOf: file) else { return .failure(.noLogin("no .credentials.json in \(dir.shortName)")) }
+        do { return .success(try parse(data)) } catch let e as UsageFetchError { return .failure(e) }
+        catch { return .failure(.badPayload(error.localizedDescription)) }
+    }
+
+    /// Claude Code's own Keychain item for `dir`. macOS asks for the password here: Claude Code owns the item
+    /// and rewrites it whenever it renews the login, which drops any "Always Allow" given before. So this runs
+    /// only when the user clicks "Read Claude Code login" (`UsageLoginPolicy`), never on a timer, and never on
+    /// the main or monitor queue (it blocks while the prompt is up).
+    public static func readKeychain(_ dir: CLIConfigDir) -> Result<OAuthToken, UsageFetchError> {
         if Paths.isSideBySide {
             return .failure(.skipped("side-by-side build leaves Claude Code's keychain to the installed app"))
         }
@@ -297,7 +319,45 @@ public enum ClaudeCredentials {
                 return .failure(.noLogin("keychain error \(status)"))
             }
         }
-        return .failure(.noLogin("no Claude Code login for \(dir.shortName) (keychain or .credentials.json)"))
+        return .failure(.noLogin("no Claude Code login for \(dir.shortName) in the Keychain"))
+    }
+}
+
+// MARK: - When Claude Code's login may be read
+
+/// How the usage API gets a token for one CLI config dir (`Config.usageAccess`, per dir profile id).
+public enum UsageAccess: String, Codable, CaseIterable, Sendable {
+    /// Never touch Claude Code's login. Numbers come from the status line cache, the desktop app and transcripts.
+    case off
+    /// Also ask the usage API, with Claude Code's login read from the Keychain once each time the user clicks
+    /// "Read Claude Code login" (or from `<dir>/.credentials.json` when Claude Code keeps one).
+    case onRequest
+
+    public var label: String { self == .off ? "Off" : "On request" }
+}
+
+/// The one place that decides whether Claude Code's login may be read, and from where.
+public enum UsageLoginPolicy {
+    public enum Trigger: Sendable { case poll, userAction }
+    public enum Step: Equatable, Sendable {
+        /// The dir is `.off`: read nothing, ask nothing.
+        case off
+        /// A token read earlier is still valid: no read at all.
+        case useHeld
+        /// `<dir>/.credentials.json` (a file read, no prompt).
+        case readFile
+        /// Claude Code's Keychain item (macOS may ask for the password).
+        case readKeychain
+    }
+
+    /// The steps to try, in order. `.readKeychain` appears only for a user action on an `.onRequest` dir with
+    /// no valid token held: a poll, a timer, an expired token or an earlier "Deny" never reads the Keychain.
+    public static func steps(access: UsageAccess, trigger: Trigger, held: OAuthToken?, now: Date,
+                             sideBySide: Bool = Paths.isSideBySide) -> [Step] {
+        guard access == .onRequest else { return [.off] }
+        if let held, !held.isExpired(at: now) { return [.useHeld] }
+        if trigger == .poll || sideBySide { return [.readFile] }
+        return [.readFile, .readKeychain]
     }
 }
 
@@ -312,8 +372,13 @@ public final class LiveUsageStore: @unchecked Sendable {
         public var reading: UsageReading?
         public var error: UsageFetchError?
         public var nextFetch: Date = .distantPast
+        /// When the token in use came from the Keychain (read on the user's click) and when it expires.
+        public var keychainTokenExpires: Date?
+        public var readFromKeychainAt: Date?
         var token: OAuthToken?
+        var tokenFromKeychain = false
         var inFlight = false
+        public init() {}
     }
 
     /// Between successful fetches.
@@ -321,12 +386,15 @@ public final class LiveUsageStore: @unchecked Sendable {
     private var states: [String: Status] = [:]
     private let lock = NSLock()
     private let work = DispatchQueue(label: "claude-watch.usage", qos: .utility)
-    private let tokens: TokenSource
+    private let file: TokenSource
+    private let keychain: TokenSource
     private let transport: Transport
 
-    public init(tokens: @escaping TokenSource = ClaudeCredentials.read,
+    /// `keychain` runs only through `readLogin` (a user action); polls use `file` and tokens already held.
+    public init(file: @escaping TokenSource = ClaudeCredentials.readFile,
+                keychain: @escaping TokenSource = ClaudeCredentials.readKeychain,
                 transport: @escaping Transport = LiveUsageStore.urlSession) {
-        self.tokens = tokens; self.transport = transport
+        self.file = file; self.keychain = keychain; self.transport = transport
     }
 
     public static func urlSession(_ req: URLRequest) -> Result<(Data, HTTPURLResponse), Error> {
@@ -344,22 +412,36 @@ public final class LiveUsageStore: @unchecked Sendable {
 
     private static func key(_ dir: CLIConfigDir) -> String { dir.dir.standardizedFileURL.path }
 
-    /// The latest reading / error for `dir`; starts a background fetch when one is due.
-    public func status(for dir: CLIConfigDir, now: Date = Date()) -> Status {
+    /// The latest reading / error for `dir` (no I/O). An `.off` dir forgets any token it held.
+    public func peek(_ dir: CLIConfigDir, access: UsageAccess) -> Status {
+        lock.withLock {
+            if access == .off { return Self.offStatus }
+            return states[Self.key(dir)] ?? Status()
+        }
+    }
+
+    static var offStatus: Status { var s = Status(); s.error = .usageOff; return s }
+
+    /// The latest reading / error for `dir`; starts a background fetch when one is due. Never reads the Keychain.
+    public func status(for dir: CLIConfigDir, access: UsageAccess, now: Date = Date()) -> Status {
         let (s, start) = lock.withLock { () -> (Status, Bool) in
+            if access == .off {
+                states[Self.key(dir)] = nil
+                return (Self.offStatus, false)
+            }
             var s = states[Self.key(dir)] ?? Status()
             let due = !s.inFlight && now >= s.nextFetch
             if due { s.inFlight = true; states[Self.key(dir)] = s }
             return (s, due)
         }
-        if start { work.async { [self] in fetchNow(dir) } }
+        if start { work.async { [self] in fetchNow(dir, access: access, trigger: .poll) } }
         return s
     }
 
-    /// Fetches every due dir now and waits (for one-shot `claude-watch status`).
-    public func prefetch(_ dirs: [CLIConfigDir], timeout: TimeInterval = 10) {
+    /// Fetches every due dir now and waits (for one-shot `claude-watch status`). Never reads the Keychain.
+    public func prefetch(_ dirs: [CLIConfigDir], access: (CLIConfigDir) -> UsageAccess, timeout: TimeInterval = 10) {
         let group = DispatchGroup()
-        for d in dirs {
+        for d in dirs where access(d) != .off {
             let due = lock.withLock { () -> Bool in
                 var s = states[Self.key(d)] ?? Status()
                 guard !s.inFlight, Date() >= s.nextFetch else { return false }
@@ -368,39 +450,90 @@ public final class LiveUsageStore: @unchecked Sendable {
             }
             guard due else { continue }
             group.enter()
-            DispatchQueue.global(qos: .utility).async { [self] in fetchNow(d); group.leave() }
+            let a = access(d)
+            DispatchQueue.global(qos: .utility).async { [self] in fetchNow(d, access: a, trigger: .poll); group.leave() }
         }
         _ = group.wait(timeout: .now() + timeout)
     }
 
-    /// One fetch for `dir`, synchronously (the work queue, tests).
+    /// The user clicked "Read Claude Code login": read it once (macOS may ask for the password), then fetch.
+    /// Blocks while a Keychain prompt is up: call it off the main queue.
+    /// Runs on the polling queue, so a poll in flight can't overwrite what the click read.
     @discardableResult
-    public func fetchNow(_ dir: CLIConfigDir, now: Date = Date()) -> Status {
+    public func readLogin(_ dir: CLIConfigDir, access: UsageAccess, now: Date = Date()) -> Status {
+        work.sync {
+            lock.withLock {
+                var s = states[Self.key(dir)] ?? Status()
+                // A click always re-reads: drop what's held (it may be the token the server just rejected).
+                s.token = nil; s.tokenFromKeychain = false
+                states[Self.key(dir)] = s
+            }
+            return fetchNow(dir, access: access, trigger: .userAction, now: now)
+        }
+    }
+
+    /// One fetch for `dir`, synchronously (the work queue, `readLogin`, tests).
+    @discardableResult
+    public func fetchNow(_ dir: CLIConfigDir, access: UsageAccess, trigger: UsageLoginPolicy.Trigger = .poll,
+                         now: Date = Date()) -> Status {
         let k = Self.key(dir)
         var s = lock.withLock { states[k] ?? Status() }
-        defer { s.inFlight = false; lock.withLock { states[k] = s } }
+        defer { s.inFlight = false; lock.withLock { states[k] = access == .off ? nil : s } }
 
-        var token = s.token
-        if token == nil || token!.isExpired(at: now) {
-            switch tokens(dir) {
-            case .success(let t): token = t
-            case .failure(let e):
-                s.token = nil; s.error = e
-                if case .keychainDenied = e { s.nextFetch = now.addingTimeInterval(6 * 3600) }
-                else { s.nextFetch = now.addingTimeInterval(600) }
+        var token: OAuthToken?
+        var tried: [UsageFetchError] = []
+        for step in UsageLoginPolicy.steps(access: access, trigger: trigger, held: s.token, now: now) {
+            switch step {
+            case .off:
+                s = Self.offStatus
                 return s
+            case .useHeld:
+                token = s.token
+            case .readFile:
+                switch file(dir) {
+                case .success(let t) where !t.isExpired(at: now): token = t; s.tokenFromKeychain = false
+                case .success(let t): tried.append(.tokenExpired(t.expiresAt ?? now))
+                case .failure(let e): tried.append(e)
+                }
+            case .readKeychain:
+                s.readFromKeychainAt = now
+                switch keychain(dir) {
+                case .success(let t): token = t; s.tokenFromKeychain = true
+                case .failure(let e): tried.append(e)
+                }
             }
+            if token != nil { break }
         }
-        guard let token else { return s }
-        if let exp = token.expiresAt, token.isExpired(at: now) {
-            s.token = nil; s.error = .tokenExpired(exp); s.nextFetch = now.addingTimeInterval(300)
+
+        guard let token else {
+            // Nothing usable. On a click, say what the read gave; on a poll, keep the reason the user last
+            // saw (a Deny stays a Deny) and wait for the next click. Polls only re-check the file.
+            let held = s.token
+            s.token = nil
+            if trigger == .userAction {
+                s.error = tried.first { if case .keychainDenied = $0 { return true }; return false }
+                    ?? tried.last ?? .needsLogin
+                s.keychainTokenExpires = nil
+            } else if s.tokenFromKeychain, let exp = held?.expiresAt {
+                s.error = .loginExpired(exp)
+            } else if s.error == nil || s.error == .usageOff {
+                s.error = .needsLogin
+            }
+            s.tokenFromKeychain = false
+            s.nextFetch = now.addingTimeInterval(600)
             return s
         }
         if let scopes = token.scopes, !scopes.contains(ClaudeCredentials.scope) {
             s.token = nil; s.error = .missingScope(ClaudeCredentials.scope); s.nextFetch = now.addingTimeInterval(3600)
             return s
         }
+        if let exp = token.expiresAt, token.isExpired(at: now) {
+            s.token = nil; s.error = s.tokenFromKeychain ? .loginExpired(exp) : .tokenExpired(exp)
+            s.nextFetch = now.addingTimeInterval(600)
+            return s
+        }
         s.token = token
+        s.keychainTokenExpires = s.tokenFromKeychain ? token.expiresAt : nil
         switch transport(UsageAPI.request(token: token.accessToken)) {
         case .failure(let e):
             s.error = .network((e as? URLError).map { "\($0.code.rawValue) " + $0.localizedDescription } ?? e.localizedDescription)
@@ -421,7 +554,8 @@ public final class LiveUsageStore: @unchecked Sendable {
                 s.nextFetch = now.addingTimeInterval(wait)
                 s.error = .rateLimited(s.nextFetch)
             default:
-                if http.statusCode == 401 || http.statusCode == 403 { s.token = nil }
+                // A rejected token is dropped; the Keychain isn't read again until the next click.
+                if http.statusCode == 401 || http.statusCode == 403 { s.token = nil; s.keychainTokenExpires = nil }
                 s.error = .http(http.statusCode, Self.message(data))
                 s.nextFetch = now.addingTimeInterval(300)
             }
@@ -492,5 +626,52 @@ public struct AccountUsage {
             if desktop.isEmpty { out.failures.append(live.isEmpty ? "desktop app hasn't recorded usage" : "no desktop app samples") }
         }
         return out
+    }
+}
+
+// MARK: - Saying where live usage comes from
+
+extension LiveUsageStore.Status {
+    /// True while an `.onRequest` dir waits for the user's click: never read, expired, denied or rejected.
+    public func wantsClick(access: UsageAccess) -> Bool {
+        guard access == .onRequest, token == nil else { return false }
+        switch error {
+        case .needsLogin?, .loginExpired?, .keychainDenied?, .tokenExpired?, .http(401, _)?, .http(403, _)?: return true
+        default: return reading == nil && error == nil
+        }
+    }
+
+    /// One or two plain sentences for Settings and the account card: where this dir's live usage comes from,
+    /// and why. Says nothing technical that the user can't act on.
+    public func explain(access: UsageAccess, now: Date = Date()) -> String {
+        let fallback = "Until then the numbers come from the status line cache, the desktop app and transcripts."
+        if access == .off {
+            return "Off. Session Watch never reads Claude Code's login for this account; the numbers come from the "
+                + "status line cache, the desktop app and transcripts."
+        }
+        if token != nil {
+            let from = tokenFromKeychain
+                ? "Claude Code's login, read from the Keychain on your click"
+                    + (readFromKeychainAt.map { " at " + Fmt.time($0) } ?? "")
+                : "Claude Code's .credentials.json (no Keychain)"
+            let until = keychainTokenExpires.map { "; it works until \(Fmt.time($0)), then Session Watch stops and waits for your next click" } ?? ""
+            let issue = error.map { " Last try: \($0)." } ?? ""
+            return "Live from the usage API with " + from + until + "." + issue
+        }
+        switch error {
+        case .keychainDenied?:
+            return "You chose Deny, so Session Watch won't ask again until you click Read Claude Code login. " + fallback
+        case .loginExpired(let d)?:
+            return "The token read on your click expired at \(Fmt.time(d)). Click Read Claude Code login to read it "
+                + "again (macOS asks for your password once). " + fallback
+        case .http(let code, _)? where code == 401 || code == 403:
+            return "The usage API rejected Claude Code's token (HTTP \(code)). Click Read Claude Code login to read "
+                + "a fresh one. " + fallback
+        case nil, .needsLogin?, .usageOff?:
+            return "On request. Click Read Claude Code login: macOS asks for your password once, then the usage API "
+                + "gives exact percentages until that token expires (a few hours). " + fallback
+        case let e?:
+            return "Usage API: \(e). " + fallback
+        }
     }
 }
