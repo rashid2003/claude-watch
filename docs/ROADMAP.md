@@ -3,7 +3,7 @@
 The aim is for the phone to feel like the Claude app itself. You see what every chat is doing, answer it from anywhere, and never lose what you typed.
 
 Status: ✅ shipped · 🧪 on `next`, being tested in Session Watch Next · 🚧 in progress · 📋 planned.
-Last updated: 2026-12-05.
+Last updated: 2026-12-09.
 
 ## How work lands
 
@@ -82,6 +82,10 @@ Last updated: 2026-12-05.
 - **Mac release**: commit `scripts/MAC_VERSION` after a release ("Release the Mac app as x.y.z"); the script doesn't
 
 ## Later
+
+| | Item | Notes |
+|---|---|---|
+| 📋 | **Best account by usage AND reset time** | Same rule as the CLI picker (`~/.claude/scripts/claude-pick-profile.py`, used by `claude`, `/archive` → fresh chat and failover moves): **roomy** (weekly ≤ 90%, 5h ≤ 70%; a 5h window resetting within 30 min counts as fresh) before **tight** before **spent** (5h or weekly ≥ 99%). Roomy/tight: the account whose **weekly resets soonest** first, in 12 h buckets (use it or lose it: weekly left-over is gone at the reset), then max(5h, weekly). Spent: whichever frees up first. Where it shows: (1) a new chat from the phone or Mac defaults to that account, with the reason ("weekly resets Thu 18:30, 40% left"); (2) the accounts list is sorted by it and marks "use next"; (3) when a chat's account passes 95%, suggest moving it to the best one (one tap, via the chat-mover/failover copy); (4) every account spent → "claude-2 frees up Thu 18:30" on the Lock Screen and in the Live Activity instead of only the busiest. Port the rule into `WatchCore` (unit tests from the picker's cases) so phone and CLI never disagree; `LiveLimits.headline` keeps "limited first, soonest back" |
 
 
 ## Decisions
