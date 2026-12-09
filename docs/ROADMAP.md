@@ -23,9 +23,12 @@ Last updated: 2026-12-09.
 | ✅ | Fold tool calls | Two or more in a row fold into one row. Menu: hide tool calls / collapse all |
 | ✅ | Recover from a dead relay listener; no reconnect storms | Phone build 202610080636. Pull to refresh only skips the backoff wait |
 
-## ✅ On `main`, not released yet (`release/0.11.0`, merged 2026-12-09)
+## ✅ Released: Mac 0.11.0 · iPhone build 202612090521 (2026-12-09)
 
-Built, 659 unit tests pass, iOS Simulator build passes. The Mac app and TestFlight are built later from the latest `main`.
+PR #21 (`release/0.11.0`) + PR #22 (version). Mac 0.11.0 (build 202612090518) is notarized, stapled and installed. iPhone
+build 202612090521 was uploaded to TestFlight; Apple's processing wasn't checked. Tests were skipped for the release build at
+the user's request; the merge into `main` had 659 passing. Every release is listed in [CHANGELOG.md](CHANGELOG.md), and the
+asks behind this one are in [plans/2026-12-09-iphone-asks-and-fixes.md](plans/2026-12-09-iphone-asks-and-fixes.md).
 
 | | Item | Branch | Notes |
 |---|---|---|---|
@@ -45,6 +48,12 @@ Built, 659 unit tests pass, iOS Simulator build passes. The Mac app and TestFlig
 - Notification answers that take over 25 s (background task limit) are not reported back
 - "Always" from a notification action is ignored
 - The attach button with an older Mac (one that takes no attachments) is not checked
+- Terminal sessions: output is cleaned text, so vim, top and the claude TUI don't render; no Tab / arrow / Esc keys yet; last 400 lines only
+- After installing 0.11.0, the CLI token and APNs key stored by the old build may prompt once more ("Always Allow" ends it)
+- Run `swift test` on the 0.11.0 code (skipped for the release build)
+- Check that TestFlight build 202612090521 finished processing and installs on the phone
+- The iPhone marketing version is still 1.0; give releases real versions (match the Mac's)
+- The notarytool keychain profile `session-watch-notary` that `release-mac.sh` expects is missing; 0.11.0 was notarized with the App Store Connect key instead
 
 ## 🚧 Mac 0.5.0 + iPhone — answer everywhere (`feat/answer-everywhere`, in TestFlight testing)
 
@@ -101,13 +110,16 @@ Built, 659 unit tests pass, iOS Simulator build passes. The Mac app and TestFlig
 
 ## Needs you
 
-- **Relay metrics**: after `feat/release-tooling` is merged and the relay deployed, set the token once: `cd relay && npx wrangler secret put METRICS_TOKEN` (a long random value, e.g. `openssl rand -hex 24`). Until then `/v1/metrics` answers 404. Read: `curl -H "Authorization: Bearer <token>" https://relay.sessionwatch.lajward.co/v1/metrics`
-- **Mac release**: commit `scripts/MAC_VERSION` after a release ("Release the Mac app as x.y.z"); the script doesn't
+- **Relay metrics**: after `feat/release-tooling` is merged and the relay deployed, set the token once: `cd relay && npx wrangler secret put METRICS_TOKEN` (a long random value, e.g. `openssl rand -hex 24`). Until then `/v1/metrics` answers 404. Read: `curl -H "Authorization: Bearer <token>" https://relay.swatch.lajward.dev/v1/metrics`
+- **Mac release**: commit `scripts/MAC_VERSION` after a release ("Release the Mac app as x.y.z"); the script doesn't. For 0.11.0 it was done in PR #22
+- **Notarization profile**: create it once so `release-mac.sh` stops falling back: `xcrun notarytool store-credentials session-watch-notary --key <AuthKey .p8> --key-id <id> --issuer <issuer>`
+- **Desktop rename / archive / delete in an open window**: sign in to one Claude desktop window (Claude 2 and Claude 3 were signed out and "out of date"), so the Accessibility path can be mapped and checked against the real app
 
 ## Later
 
 | | Item | Notes |
 |---|---|---|
+| 📋 | **Version history page** | The user asked for a page that shows how far the apps have come. It goes in the Mac app (Settings › About › Versions), the iPhone app (Mac tab › versions, and "what's new" after an update) and the website (`/changelog`). Each release shows its date, its Mac version and iPhone build, and what came in. Source: [CHANGELOG.md](CHANGELOG.md), served with the OTA manifest (`/app/v1/manifest.json` or a sibling `changelog.json`), so the apps show new entries without an app update. The release scripts add the entry |
 | 📋 | **Best account by usage AND reset time** | Same rule as the CLI picker (`~/.claude/scripts/claude-pick-profile.py`, used by `claude`, `/archive` → fresh chat and failover moves): **roomy** (weekly ≤ 90%, 5h ≤ 70%; a 5h window resetting within 30 min counts as fresh) before **tight** before **spent** (5h or weekly ≥ 99%). Roomy/tight: the account whose **weekly resets soonest** first, in 12 h buckets (use it or lose it: weekly left-over is gone at the reset), then max(5h, weekly). Spent: whichever frees up first. Where it shows: (1) a new chat from the phone or Mac defaults to that account, with the reason ("weekly resets Thu 18:30, 40% left"); (2) the accounts list is sorted by it and marks "use next"; (3) when a chat's account passes 95%, suggest moving it to the best one (one tap, via the chat-mover/failover copy); (4) every account spent → "claude-2 frees up Thu 18:30" on the Lock Screen and in the Live Activity instead of only the busiest. Port the rule into `WatchCore` (unit tests from the picker's cases) so phone and CLI never disagree; `LiveLimits.headline` keeps "limited first, soonest back" |
 
 
