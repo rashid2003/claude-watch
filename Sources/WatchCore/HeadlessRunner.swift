@@ -37,7 +37,9 @@ public final class HeadlessRunner: @unchecked Sendable {
         if session.isTerminalChat, !profile.isTerminal || profile.id != session.profileId {
             return .failure(RetryError(message: "This terminal chat's CLI config dir wasn't found", permanent: true))
         }
-        let tok = session.isTerminalChat ? nil : token(profile.id)
+        // A terminal dir's stored token (`claude-watch set-token terminal:<dir>`) is used when there is one;
+        // without it the CLI runs with the login it keeps for that dir.
+        let tok = token(profile.id)
         if tok == nil, !session.isTerminalChat {
             return .failure(RetryError(message: "No CLI token for \(profile.name). On the Mac run: claude-watch set-token \(profile.id)",
                                        permanent: true, blocked: true))
@@ -59,7 +61,7 @@ public final class HeadlessRunner: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: cwd) else {
             return .failure(RetryError(message: "No such folder on the Mac: \(cwd)", permanent: true))
         }
-        let tok: String? = profile.isTerminal ? nil : token(profile.id)
+        let tok = token(profile.id)   // optional for a terminal dir: see `reply`
         if !profile.isTerminal, tok == nil {
             return .failure(RetryError(message: "No CLI token for \(profile.name). On the Mac run: claude-watch set-token \(profile.id)",
                                        permanent: true, blocked: true))
@@ -99,8 +101,8 @@ public final class HeadlessRunner: @unchecked Sendable {
         return .success(p.processIdentifier)
     }
 
-    /// The run's environment: no inherited Claude Code session or API key, the account's token for desktop
-    /// chats, and for a terminal chat the `CLAUDE_CONFIG_DIR` of the dir it lives in (unset for `~/.claude`,
+    /// The run's environment: no inherited Claude Code session or API key, the stored token (always for desktop
+    /// chats, when one is set for a terminal dir), and for a terminal chat the `CLAUDE_CONFIG_DIR` of the dir it lives in (unset for `~/.claude`,
     /// the default dir when the app has none), so it runs with that dir's own login and never another's.
     static func environment(base: [String: String], session: SessionInfo, profile: Profile, token: String?,
                             home: URL = Paths.home) -> [String: String] {

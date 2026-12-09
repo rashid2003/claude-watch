@@ -7,6 +7,23 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     var message: String
     var isError: Bool
+    /// Other ways to get it done, offered as buttons (a failure the Mac explained: `DeliveryIssue`).
+    var offer: FallbackOffer? = nil
+}
+
+/// The fallbacks a failure leaves, for one chat. `text`: what a take-over sends as the background run's message.
+struct FallbackOffer: Equatable {
+    var chatId: String
+    var fallbacks: [DeliveryFallback]
+    var text: String?
+    /// The failed command, for `retry`.
+    var cid: String?
+    /// A new chat the Claude window couldn't start, for `startInBackground`.
+    var newChat: NewChatAgain? = nil
+
+    struct NewChatAgain: Equatable {
+        var profileId: String, cwd: String, prompt: String, attachments: [String]
+    }
 }
 
 enum DeepLink: Equatable {
@@ -89,7 +106,9 @@ final class RemoteStore {
 
     // The chat on screen.
     private(set) var openChatId: String?
-    private(set) var messages: [ChatMessage] = []
+    private(set) var messages: [ChatMessage] = [] { didSet { messagesRevision &+= 1 } }
+    /// Goes up on every change to `messages`: the chat screen rebuilds its rows only when this moves.
+    private(set) var messagesRevision = 0
     /// Where the page before `messages` starts; nil at the start of the chat.
     private(set) var olderCursor: OlderCursor?
     private(set) var loadingOlder = false
@@ -698,20 +717,49 @@ final class RemoteStore {
         mac(for: id)?.subscribe(chat: nil)
     }
 
-    func loadOlder() async {
-        guard let id = openChatId, let cursor = olderCursor, !loadingOlder, let client = mac(for: id)?.client else { return }
+    /// Pages "load earlier" put in front of the transcript, newest first-loaded last: each with the cursor that fetched
+    /// it, so the oldest can be let go again (`trimLoadedPages`) and fetched once more if scrolled back to.
+    @ObservationIgnored private var olderPages: [(firstId: String, count: Int, cursor: OlderCursor)] = []
+
+    /// Loads the page before the first message; returns how many messages it added in front.
+    @discardableResult
+    func loadOlder() async -> Int {
+        if isPreview { return await loadOlderPreview() }
+        guard let id = openChatId, let cursor = olderCursor, !loadingOlder, let client = mac(for: id)?.client else { return 0 }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
             let page = try await client.messages(chatId: MacScope.raw(id), older: cursor, limit: 50)
-            guard id == openChatId else { return }
+            guard id == openChatId else { return 0 }
             let fresh = page.messages.filter { messageIndex[$0.id] == nil }
+            if let first = fresh.first { olderPages.append((first.id, fresh.count, cursor)) }
             messages.insert(contentsOf: fresh, at: 0)
             olderCursor = page.older
             rebuildIndex()
+            return fresh.count
         } catch {
             show(error)
+            return 0
         }
+    }
+
+    /// Lets go of pages loaded by "load earlier" while more than `count` messages would stay (back at the end of a long
+    /// chat): the transcript in memory, on disk and on screen stays about one page long. They load again on scroll up.
+    func trimLoadedPages(keeping count: Int) {
+        var drop = 0
+        var cursor: OlderCursor?
+        while let p = olderPages.last, messages.count - drop - p.count >= count {
+            guard drop < messages.count, messages[drop].id == p.firstId else { olderPages = []; break }   // replaced since
+            drop += p.count
+            cursor = p.cursor
+            olderPages.removeLast()
+        }
+        guard drop > 0, let cursor else { return }
+        if isPreview { previewOlder += messages.prefix(drop) }
+        messages.removeFirst(drop)
+        olderCursor = cursor
+        rebuildIndex()
+        saveOpenChat(after: 2)
     }
 
     /// Writes the open chat's transcript to the disk cache, `after` seconds from now (coalesced).
@@ -753,6 +801,37 @@ final class RemoteStore {
                 messages.append(m)
             }
         }
+    }
+
+    /// Demo only (`-demoReply <seconds>`, `-demoStream`): a reply arriving, or growing, while the chat is open.
+    func demoAppend(_ m: ChatMessage) {
+        guard isPreview else { return }
+        upsert([m])
+    }
+
+    /// Demo only (`-demoLong <n>`): a long transcript, its latest page shown and the rest loaded by "load earlier".
+    @ObservationIgnored private var previewOlder: [ChatMessage] = []
+
+    func demoLoad(_ all: [ChatMessage], page: Int = 200) {
+        guard isPreview else { return }
+        messages = Array(all.suffix(page))
+        previewOlder = Array(all.dropLast(page))
+        olderCursor = previewOlder.isEmpty ? nil : .index(previewOlder.count)
+        rebuildIndex()
+    }
+
+    private func loadOlderPreview() async -> Int {
+        guard !previewOlder.isEmpty, !loadingOlder, let cursor = olderCursor else { return 0 }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        try? await Task.sleep(for: .milliseconds(400))
+        let page = previewOlder.suffix(50)
+        previewOlder.removeLast(page.count)
+        if let first = page.first { olderPages.append((first.id, page.count, cursor)) }
+        messages.insert(contentsOf: page, at: 0)
+        olderCursor = previewOlder.isEmpty ? nil : .index(previewOlder.count)
+        rebuildIndex()
+        return page.count
     }
 
     private func rebuildIndex() {
@@ -842,6 +921,13 @@ final class RemoteStore {
         Task { await simulate(c) }
     }
 
+    /// Renames / archives / deletes / ends a chat (`ChatAction`), or restarts / cancels its waiting change, and says
+    /// what the Mac did: done, or queued until its window closes (and why). Failures toast on their own.
+    func manage(_ c: RemoteCommand) async {
+        guard let j = await perform(c), j.status == .done else { return }
+        toast = Toast(message: j.reason ?? c.label, isError: false)
+    }
+
     /// Writes what waits in the outbox for this Mac: over the socket (live), or as REST posts (older Macs).
     private func flush(_ m: MacLink) {
         guard m.canSend, let client = m.client else { return }
@@ -914,10 +1000,17 @@ final class RemoteStore {
         }
         var box = outbox
         for e in box.entries where e.state == .failed && Self.toastsFailure(e.effect) {
-            if toasted.insert(e.cid).inserted {
-                toast = Toast(message: e.reason ?? "That didn't go through.", isError: true)
-            }
+            if toasted.insert(e.cid).inserted { toast = failureToast(e) }
             box.dismiss(e.cid)
+        }
+        // A reply a terminal couldn't take keeps its red bubble; the toast offers to send it another way.
+        for e in box.entries where e.state == .failed {
+            guard case .reply(let chat, let text) = e.effect, let m = mac(key: e.mac),
+                  m.snapshot?.sessions.first(where: { $0.id == chat })?.info.isTerminalChat == true,
+                  toasted.insert(e.cid).inserted else { continue }
+            toast = Toast(message: (e.reason ?? "That message didn't go through.") + " It can go as a background run instead.",
+                          isError: true,
+                          offer: FallbackOffer(chatId: MacScope.scope(chat, tag(m)), fallbacks: [.takeOver], text: text, cid: nil))
         }
         var tombs = tombstones
         for m in macs {
@@ -933,6 +1026,65 @@ final class RemoteStore {
         if box != outbox { outbox = box }
         saveOutbox(now: false)
         ensureTicker()
+    }
+
+    /// A failed command's toast: the Mac's explained issue (what, why, what now) with its fallbacks, or its text.
+    private func failureToast(_ e: OutboxEntry) -> Toast {
+        let why = e.reason ?? "That didn't go through."
+        guard let issue = DeliveryIssue(reason: why) else { return Toast(message: why, isError: true) }
+        var chat: String?
+        if case .stop(let c) = e.effect { chat = c }
+        let m = mac(key: e.mac)
+        let terminal = chat.flatMap { c in m?.snapshot?.sessions.first { $0.id == c }?.info.isTerminalChat } ?? false
+        let offer = chat.map { FallbackOffer(chatId: MacScope.scope($0, m.flatMap(tag)), fallbacks: issue.fallbacks(terminal: terminal).filter { $0 != .retry },
+                                             text: nil, cid: nil) }
+        return Toast(message: issue.fullText, isError: true, offer: offer?.fallbacks.isEmpty == false ? offer : nil)
+    }
+
+    // MARK: Fallbacks
+
+    /// Does one of a failure's other ways (`DeliveryFallback`). `prompt`: the prompt a take-over answers.
+    func runFallback(_ f: DeliveryFallback, chatId: String, text: String? = nil, cid: String? = nil, offer: FallbackOffer? = nil) {
+        switch f {
+        case .retry:
+            if let cid { retry(cid) }
+        case .takeOver:
+            Task { await report(RemoteCommand.takeOver(chatId: chatId, text: text ?? "continue")) }
+        case .endInTerminal:
+            Task { await report(RemoteCommand.takeOver(chatId: chatId, text: nil)) }
+        case .openOnMac:
+            Task { await report(RemoteCommand.openOnMac(chatId: chatId)) }
+        case .startInBackground:
+            guard let n = offer?.newChat else { return }
+            Task { await report(RemoteCommand.newChat(profileId: n.profileId, cwd: n.cwd, prompt: n.prompt, trust: false,
+                                                      target: .terminal, attachments: n.attachments)) }
+        }
+    }
+
+    /// Answers a prompt another way: ends the terminal's claude and continues in the background with the answer
+    /// in words. Dismisses a failed key answer to it.
+    func takeOver(_ p: PendingPrompt, decision: PromptDecision, answers: [String: String]? = nil) {
+        if case .failed(_, let old) = card(for: p) { dismiss(old) }
+        let text = TakeOverMessage.text(for: Self.raw(p), decision: decision, answers: answers)
+        Task { await report(RemoteCommand.takeOver(chatId: p.chatId, text: text)) }
+    }
+
+    /// The decision and answers of a failed answer command (for a take-over of the same answer).
+    func failedAnswer(_ cid: String) -> (decision: PromptDecision, answers: [String: String]?)? {
+        guard let e = outbox[cid], let data = try? e.command.bodyData(),
+              let b = try? WireCoder.decoder.decode(PromptAnswerBody.self, from: data) else { return nil }
+        return (b.decision, b.answers)
+    }
+
+    /// Runs a command and toasts how it went (its job's text).
+    private func report(_ c: RemoteCommand) async {
+        guard let job = await perform(c) else { return }
+        toast = job.status == .done ? Toast(message: job.reason ?? "\(c.label): done", isError: false)
+                                    : failureToast(job.reason ?? "\(c.label) didn't go through.")
+    }
+
+    private func failureToast(_ why: String) -> Toast {
+        Toast(message: DeliveryIssue(reason: why)?.fullText ?? why, isError: true)
     }
 
     /// A failed command with nothing drawn for it (or only "stopping…") says so in a toast and goes.
@@ -965,7 +1117,7 @@ final class RemoteStore {
         }
     }
 
-    /// Timeouts (no ack in 30 s, a prompt still open 10 s after its answer was taken), re-reads of older Macs' jobs, and
+    /// Timeouts (no ack in 30 s, a prompt still open 45 s after its answer was taken), re-reads of older Macs' jobs, and
     /// expiry of tombstones and pushed prompts. False once there is nothing left to watch.
     private func tick(now: Date = Date()) -> Bool {
         var box = outbox

@@ -124,6 +124,9 @@ public struct PendingPrompt: Codable, Hashable, Sendable, Identifiable {
     /// Why the phone can't answer it, in a sentence the phone shows as is ("This chat started before …").
     /// Nil when it can, and from older Macs.
     public var viewOnlyReason: String? = nil
+    /// The sub-agent asking ("Explore: Map the parser"), when the prompt comes from inside one rather than from
+    /// the chat itself. Nil for the chat's own prompts, and from older Macs.
+    public var agent: String? = nil
 
     public init(id: String, chatId: String, profileId: String, chatTitle: String, toolName: String,
                 summary: String, detail: String? = nil, source: Source, kind: Kind = .permission,

@@ -52,6 +52,8 @@ struct SettingsView: View {
 
             accountsSection
 
+            liveUsageSection
+
             Section {
                 Picker("Default retry mode", selection: bind(\.defaultRetryMode)) {
                     ForEach(RetryMode.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
@@ -155,7 +157,7 @@ struct SettingsView: View {
                 }
                 Toggle("Run commands from iPhone", isOn: bind(\.remoteRunCommand))
                 Text(cfg.remoteRunCommand
-                     ? "A paired iPhone can open a terminal here and run any command in it. Every one is written to the remote log."
+                     ? "A paired iPhone can open terminal sessions here and run any command in them. Every command is written to the remote log."
                      : "Off: the iPhone can start claude in a new terminal, but not run other commands.")
                     .font(Theme.monoSmall).foregroundStyle(cfg.remoteRunCommand ? Theme.yellow : .secondary)
                 if bridgeNeedsRestart {
@@ -226,6 +228,38 @@ struct SettingsView: View {
     }
 
     /// Every account, in the order the lists use, with a way to hide it; hidden ones below with "Show again".
+    /// Per CLI config dir: whether Session Watch may read Claude Code's login for exact usage, and what it uses now.
+    @ViewBuilder var liveUsageSection: some View {
+        let rows = model.usageLogins()
+        Section {
+            ForEach(rows, id: \.dir.profileId) { r in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(r.dir.account?.email ?? r.dir.shortName).fontWeight(.semibold)
+                        Text(r.dir.shortName).foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("", selection: Binding(get: { r.access }, set: { model.setUsageAccess($0, for: r.dir.profileId) })) {
+                            ForEach(UsageAccess.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    Text(r.status.explain(access: r.access))
+                        .font(Theme.monoSmall).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if r.access == .onRequest {
+                        ReadLoginButton(dirProfileId: r.dir.profileId)
+                    }
+                }
+            }
+            if rows.isEmpty { note("No signed-in claude CLI config dirs found.") }
+        } header: { header("live usage") } footer: {
+            note("Off (the default): Session Watch never touches Claude Code's login, so macOS never asks for your "
+                 + "password because of it. Usage then comes from the status line cache (.usage-cache.json, written "
+                 + "while claude runs), the desktop app and transcript estimates. On request: each click on Read Claude "
+                 + "Code login reads that login from the Keychain once; macOS asks every time, because Claude Code "
+                 + "rewrites the item when it renews its login. Nothing is read on a timer.")
+        }
+    }
+
     @ViewBuilder var accountsSection: some View {
         let shown = model.snapshot?.accounts ?? []
         let hidden = model.snapshot?.hiddenAccounts ?? []
@@ -344,13 +378,14 @@ struct TerminalHookItem {
     static let choiceKey = "promptHook.choice"
 
     /// On by default: adds the hook to every CLI config dir that lacks it (new `~/.claude-N` dirs
-    /// included), unless it was turned off in Settings. Runs at launch, off the main thread.
+    /// included) and brings older entries up to date (the longer hold), unless it was turned off in Settings. Runs at
+    /// launch, off the main thread.
     static func applyDefault() {
         guard UserDefaults.standard.string(forKey: choiceKey) != "off", let cli = Self.cli else { return }
         UserDefaults.standard.set("on", forKey: choiceKey)   // turned off later in Settings, it stays off
         let command = PromptHookInstaller.command(cli: cli, socket: Paths.bridgeSocket)
         for file in PromptHookInstaller.files(CLIConfigDir.discover().map(\.settings))
-        where !PromptHookInstaller.isInstalled(settings: file) {
+        where !PromptHookInstaller.isCurrent(settings: file, command: command) {   // missing, or an older entry
             try? PromptHookInstaller.install(settings: file, command: command)
         }
     }
@@ -415,5 +450,18 @@ struct LoginItem {
             self.error = (on ? "Couldn't turn on: " : "Couldn't turn off: ") + error.localizedDescription
         }
         refresh()
+    }
+}
+
+/// "Read Claude Code login" for one CLI dir: the only way Session Watch reads Claude Code's Keychain item.
+struct ReadLoginButton: View {
+    let dirProfileId: String
+    @EnvironmentObject var model: WatchModel
+    var body: some View {
+        let busy = model.readingLogin.contains(dirProfileId)
+        Button(busy ? "Reading… (answer the macOS prompt)" : "Read Claude Code login") { model.readClaudeLogin(dirProfileId) }
+            .disabled(busy)
+            .help("Reads this account's Claude Code login from the Keychain once, for exact 5h / 7d usage. "
+                  + "macOS asks for your password: Claude Code owns that item.")
     }
 }

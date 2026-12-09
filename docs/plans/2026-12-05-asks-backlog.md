@@ -135,6 +135,13 @@ collapse id per chat) with Allow/Deny, Approve/Keep planning, or per-option butt
     revenue, versions in the wild (feeds the forced-update threshold). Needs anonymous opt-out
     telemetry from the apps — counts only, never chat content. Builds on W3 admin panel + D1 schema.
 
+## Batch 7 — on `main` 2026-12-09 (`release/0.11.0`, not released yet)
+
+Merged: terminal sessions that stay open, no recurring Keychain prompts (live usage off by default / on request;
+replaces the timed login reads from batch 2), rename / archive / delete per agent kind with iPhone swipes and queued
+edits, answer reliability with explained failures and fallbacks ([ANSWER-DELIVERY.md](../ANSWER-DELIVERY.md)), the long-chat
+screen, sub-agents. Still open: listed under "Still open from this batch" in [ROADMAP.md](../ROADMAP.md).
+
 ## Later
 
 13. Work with all coding agents, not Claude only (in rashid's todo list).

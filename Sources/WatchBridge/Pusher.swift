@@ -25,14 +25,16 @@ public struct APNsKey: Codable, Sendable, Equatable {
         return try? JSONDecoder().decode(APNsKey.self, from: d)
     }
 
+    /// `access`: who may read the item without a prompt (the CLI writes it, the app reads it at launch).
     @discardableResult
-    public func save() -> Bool {
+    public func save(access: SecAccess? = nil) -> Bool {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
                                    kSecAttrAccount as String: "key"]
         SecItemDelete(base as CFDictionary)
         var add = base
         add[kSecValueData as String] = try? JSONEncoder().encode(self)
         add[kSecAttrLabel as String] = "claude-watch APNs key \(keyId)"
+        if let access { add[kSecAttrAccess as String] = access }
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
@@ -73,7 +75,7 @@ public struct PushNote: Sendable {
     /// `liveEpoch` and `liveSeq`, so the phone shows it before its socket is back and drops it once caught up.
     public static func prompt(_ p: PendingPrompt, account: String, live: (epoch: String, seq: UInt64)? = nil) -> PushNote {
         let category = PushCategory.of(p)
-        let body: String
+        var body: String
         if p.kind == .permission {
             body = "\(p.toolName): \(p.summary)" + (p.viewOnly == true ? " · answer in the terminal" : "")
         } else if p.isPlan {
@@ -81,6 +83,8 @@ public struct PushNote: Sendable {
         } else {
             body = p.summary
         }
+        // Asked from inside a sub-agent: say which one ("Explore: Map the parser asks · Bash: …").
+        if let agent = p.agent { body = agent + " asks · " + body }
         var info = ["chatId": p.chatId, "promptId": p.id, "profileId": p.profileId]
         if category == PushCategory.choice, let c = p.singleChoice {
             info["question"] = c.question

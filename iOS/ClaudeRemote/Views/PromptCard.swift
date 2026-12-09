@@ -14,16 +14,17 @@ struct PromptCard: View {
     @State private var showDetail = false
     @State private var picked: [String: [String]] = [:]   // question → chosen labels
     @State private var typed: [String: String] = [:]      // question → own answer
+    @State private var showOtherWays = false
 
     var body: some View {
         switch store.card(for: prompt) {
         case .sent(let label, let denied, let state):
             collapsed(label, denied: denied, state: state)
                 .transition(.opacity)
-        case .failed(let reason, _):
-            full(failure: reason)
+        case .failed(let reason, let cid):
+            full(failure: reason, cid: cid)
         case .normal:
-            full(failure: nil)
+            full(failure: nil, cid: nil)
         }
     }
 
@@ -45,13 +46,18 @@ struct PromptCard: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func full(failure: String?) -> some View {
+    private func full(failure: String?, cid: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let failure {
                 Text("✕ didn't go through · " + failure)
                     .font(Theme.monoSmall)
                     .foregroundStyle(Theme.red)
                     .fixedSize(horizontal: false, vertical: true)
+                if let issue = DeliveryIssue(reason: failure) {
+                    Text(issue.advice.lowercased()).font(Theme.monoSmall).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    failureWays(issue, cid: cid)
+                }
             }
             HStack(spacing: 6) {
                 Text("◆").foregroundStyle(Theme.clay).fixedSize()
@@ -64,6 +70,9 @@ struct PromptCard: View {
                 }
             }
             .font(Theme.monoSmall)
+            if let agent = prompt.agent {   // asked from inside a sub-agent of this chat
+                Text("└ sub-agent · " + agent).font(Theme.monoSmall).foregroundStyle(.secondary).lineLimit(1)
+            }
 
             if prompt.kind == .permission {
                 code(prompt.summary, lines: showDetail ? nil : 3)
@@ -97,10 +106,84 @@ struct PromptCard: View {
             } else {
                 questionBody
             }
+            otherWays
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.background))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(failure == nil ? Theme.clay : Theme.red, lineWidth: 1))
+    }
+
+    // MARK: Other ways (no hands on the Mac)
+
+    /// The chat runs in a terminal and this prompt is answered by a key there (not through the hook).
+    private var keyAnswered: Bool {
+        prompt.source != .headless && store.session(prompt.chatId)?.info.isTerminalChat == true
+    }
+
+    /// A failed answer's fallbacks: the same answer as a background run, or the chat on the Mac's screen. Retrying
+    /// is the card's own buttons.
+    @ViewBuilder private func failureWays(_ issue: DeliveryIssue, cid: String?) -> some View {
+        let ways = issue.fallbacks(terminal: keyAnswered).filter { $0 != .retry }
+        if !ways.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(ways, id: \.self) { f in
+                    Button(f.label) { runFallback(f, cid: cid) }.buttonStyle(.outline).fixedSize()
+                }
+            }
+            .font(Theme.monoSmall)
+            .disabled(!store.canSend(prompt.chatId))
+        }
+    }
+
+    private func runFallback(_ f: DeliveryFallback, cid: String?) {
+        switch f {
+        case .takeOver:
+            let a = cid.flatMap { store.failedAnswer($0) }
+            store.takeOver(prompt, decision: a?.decision ?? .allow, answers: a?.answers)
+        default:
+            store.runFallback(f, chatId: prompt.chatId, cid: cid)
+        }
+    }
+
+    /// Picked on purpose: answer from here without the terminal's keys (a background run), or bring the chat up on
+    /// the Mac. For terminal prompts only: the ones a locked or sleeping Mac can't take by key.
+    @ViewBuilder private var otherWays: some View {
+        if keyAnswered {
+            Button {
+                withAnimation(.snappy) { showOtherWays.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("▸").rotationEffect(.degrees(showOtherWays ? 90 : 0)).fixedSize()
+                    Text(prompt.isAnswerable ? "other ways" : "answer from here instead")
+                }
+            }
+            .buttonStyle(LinkButtonStyle(color: .secondary))
+            if showOtherWays {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(DeliveryFallback.takeOver.explanation.lowercased()).font(Theme.monoTiny).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if prompt.kind == .question, !prompt.isPlan {
+                            Button("answer in background") { store.takeOver(prompt, decision: .allow, answers: answers(prompt.questions ?? [])) }
+                                .buttonStyle(.outline).fixedSize()
+                                .disabled(answers(prompt.questions ?? []) == nil)
+                        } else {
+                            Button(prompt.isPlan ? "approve in background" : "allow in background") { store.takeOver(prompt, decision: .allow) }
+                                .buttonStyle(.outline).fixedSize()
+                        }
+                        Button(prompt.isPlan ? "keep planning" : prompt.kind == .question ? "skip" : "deny") {
+                            store.takeOver(prompt, decision: .deny)
+                        }
+                        .buttonStyle(LinkButtonStyle(color: Theme.red, font: Theme.monoSmall)).fixedSize()
+                    }
+                    Button(DeliveryFallback.openOnMac.label) { store.runFallback(.openOnMac, chatId: prompt.chatId) }
+                        .buttonStyle(LinkButtonStyle(color: .secondary)).fixedSize()
+                }
+                .font(Theme.monoSmall)
+                .disabled(!store.canSend(prompt.chatId))
+                .transition(.opacity)
+            }
+        }
     }
 
     private func code(_ text: String, lines: Int?) -> some View {

@@ -60,6 +60,10 @@ public enum Paths {
     public static var uploads: URL { support.appendingPathComponent("uploads") }
     /// Commands run from the phone in a terminal window: what ran, its output and exit status (`CommandRuns`).
     public static var commandRuns: URL { support.appendingPathComponent("commands") }
+    /// Renames / archives / deletes of desktop chats waiting for their window to close, and recent finished ones.
+    public static var chatEdits: URL { support.appendingPathComponent("chat-edits.json") }
+    /// Desktop chats deleted from the phone with their window closed: record + transcripts, one folder each.
+    public static var deletedChats: URL { support.appendingPathComponent("deleted-chats") }
     /// Unix socket for headless approval requests (paths are limited to 104 bytes).
     public static var bridgeSocket: String { support.appendingPathComponent("bridge.sock").path }
     /// The secret `claude-watch hook-event` sends to the bridge's `/v1/hook` (0600).
@@ -179,6 +183,9 @@ public struct Config: Codable, Sendable, Equatable {
     /// The over-the-air manifest: minimum / latest app version and announcements (relay `GET /app/v1/manifest.json`).
     /// Empty: never checked.
     public var manifestURL: String = AppManifest.defaultURL
+    /// Per CLI config dir (its profile id, e.g. `terminal:claude-2`): whether the usage API may use Claude Code's
+    /// login. Missing: `.off`, so Session Watch never reads Claude Code's Keychain item unless asked to.
+    public var usageAccess: [String: UsageAccess] = [:]
 
     public init() {}
 
@@ -213,7 +220,10 @@ public struct Config: Codable, Sendable, Equatable {
         terminalApp = try? c.decodeIfPresent(TerminalApp.self, forKey: .terminalApp)
         remoteRunCommand = try c.decodeIfPresent(Bool.self, forKey: .remoteRunCommand) ?? d.remoteRunCommand
         manifestURL = try c.decodeIfPresent(String.self, forKey: .manifestURL) ?? d.manifestURL
+        usageAccess = (try? c.decodeIfPresent([String: UsageAccess].self, forKey: .usageAccess)) ?? [:]
     }
+
+    public func usageAccess(for dirProfileId: String) -> UsageAccess { usageAccess[dirProfileId] ?? .off }
 
     /// Hides (or shows again) the account with this `hideKey`.
     public mutating func setAccount(_ key: String, hidden: Bool) {

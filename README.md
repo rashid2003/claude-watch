@@ -105,6 +105,12 @@ compares the two modes.
 - Usage % comes from the desktop app's own samples (`plan-usage-history.json`, ~15 min).
   Between samples it's extrapolated from tokens, using a tokens-per-% ratio
   learned for each account.
+- Terminal accounts: **Settings › live usage**, per CLI config dir. **Off** (the default) never reads
+  Claude Code's Keychain login, so macOS never asks for a password because of it. Usage then comes from the status
+  line cache, the desktop app and transcripts. **On request** reads the login once per click on
+  **Read Claude Code login**, then uses the usage API until that token expires. Nothing is read on a timer.
+  Session Watch's own Keychain items (CLI tokens, APNs key) are read at most once per run, and a Deny is
+  remembered, not asked again.
 
 ## Config
 
@@ -135,9 +141,50 @@ ClaudeWatch.app. From the phone you can:
 - read chats live and reply to them;
 - stop a working chat;
 - answer permission and question prompts;
-- start new chats;
+- start new chats, or open a terminal session on the Mac;
+- rename, archive and delete chats;
+- follow sub-agents and answer the prompts inside them;
 - retry now, cancel a retry, switch retry mode;
 - move chats.
+
+**Terminal sessions.** Off until you turn on Settings › **Run commands from iPhone** on the Mac
+(`"remoteRunCommand"`). Then Mac tab › run command: **open shell** (empty) or **open & run**. The session is an
+interactive login shell that stays open: each reply is typed in as the next command, until `exit` or the
+window closes. ^C stops only the foreground job, never the shell. A session counts as working only while it prints, so
+there is no "finished" push after every command. End it from its menu, then remove it from the list.
+
+**Managing chats.** Swipe a chat right for open on Mac / stop, left for what its agent supports. The same items
+are in the row's context menu and the chat's own menu.
+
+| Chat | Can do | How |
+|---|---|---|
+| Claude desktop | rename, archive / unarchive, delete | In the running window's UI. With the window closed, in the app's own storage |
+| Terminal `claude` | rename | What `/rename` writes. The CLI has no archive or delete |
+| Terminal session from the phone | end, then remove | Ends its shell; remove drops it and its output |
+
+When the window's UI can't be used (screen locked, no Accessibility, the window busy), the change is
+**queued** until that window closes. The phone shows it with **restart the window now** or cancel. A delete never erases:
+the record and its transcripts move to `deleted-chats/` in the support folder, and a tombstone takes their place,
+as the app's own delete does. There is no restore button yet.
+
+**Answering from the phone.** Every answer has a usual path, a check that it worked, and fallbacks. Full matrix:
+[docs/ANSWER-DELIVERY.md](docs/ANSWER-DELIVERY.md).
+- An answer is matched to the open copy of the prompt (same tool call), so a prompt seen twice (hook and
+  transcript) is answered once. "Gone" with nothing pending counts as already answered.
+- After a key press the Mac waits up to 15 s, then reads the terminal's screen before it reports a failure.
+- Terminal.app keys need the chat's tab in front and the Mac unlocked. When it's locked, nothing is typed and the
+  phone offers the other ways. The prompt hook holds terminal prompts for up to 4 h while a phone is paired.
+- A failure says **what** happened, **why**, and **what to do**, with buttons for the other ways:
+  **continue in background** (take-over: ends `claude` in the terminal and continues the chat as a background run
+  with your answer, so later prompts come to the phone), **start in background** (a new chat with no window),
+  **open on Mac**, **try again**. The Mac logs the same text in `remote-log.jsonl` (`issue`, `advice`).
+
+**Sub-agents.** A chat stays working while its sub-agents run. Each Agent / Task call shows as its own block
+in the chat, with type, task, timer and current step. Tap it to read that sub-agent's transcript. Prompts fired inside
+a sub-agent reach the phone, and its notification, with the sub-agent's name, and can be answered like any other prompt.
+
+**Long chats.** Replies render as markdown (code boxes with copy). The list shows the last 200 messages and
+**load earlier** pages back. A ↓ button jumps to the end. **select text…** in a reply's menu opens it for selecting any part.
 
 **Reaching the Mac.** The bridge listens on port 7433, but only on the Mac's
 [Tailscale](https://tailscale.com) addresses and `127.0.0.1`. Other peers are
@@ -170,6 +217,7 @@ logged to `remote-log.jsonl`.
 | Reply | Headless `claude --resume <id> -p <text>` with that profile's CLI token (`claude-watch set-token <profile>`). Without a token, it's typed into the desktop window instead. Refused while the chat is working. |
 | Prompts in headless replies | They go to the phone through `--permission-prompt-tool` (the `claude-watch prompt-tool` MCP server). |
 | Prompts in the desktop window | Found from the transcript: an unanswered tool call with no new output. Answered by pressing the window's button through Accessibility. |
+| Prompts in terminal chats | The prompt hook holds the request and gets the answer. Without the hook, the key is written to the session (tmux / iTerm2) or pressed in Terminal.app. Fallbacks: see Answering from the phone. |
 | Stop | SIGINT to the headless run, or the window's Stop button, or Esc |
 | New chat | `claude://code/new?folder=…&q=…` sent to that profile's window |
 

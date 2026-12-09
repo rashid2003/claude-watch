@@ -23,6 +23,29 @@ Last updated: 2026-12-09.
 | ✅ | Fold tool calls | Two or more in a row fold into one row. Menu: hide tool calls / collapse all |
 | ✅ | Recover from a dead relay listener; no reconnect storms | Phone build 202610080636. Pull to refresh only skips the backoff wait |
 
+## ✅ On `main`, not released yet (`release/0.11.0`, merged 2026-12-09)
+
+Built, 659 unit tests pass, iOS Simulator build passes. The Mac app and TestFlight are built later from the latest `main`.
+
+| | Item | Branch | Notes |
+|---|---|---|---|
+| ✅ | **Terminal sessions stay open** | `feat/remote-shell` | Interactive login shell under `script`. Each reply is the next command. ^C goes to the foreground job only. Working only while it prints. Behind `remoteRunCommand` |
+| ✅ | **No recurring Keychain prompts** | `fix/keychain-prompts` | Live usage per CLI dir: off (default) / on request (`UsageLoginPolicy`). Own items read once per run, Deny remembered. `set-token terminal:<dir>` |
+| ✅ | **Rename / archive / delete chats** | `feat/chat-manage` | Per agent kind (`ChatActions`). iPhone swipe + menus. Queued while the window's UI can't be used, with restart now / cancel (`chat-edits.json`). Deletes go to `deleted-chats/` |
+| ✅ | **Answers that arrive, failures that explain** | `fix/answer-reliability` | Matched to the open prompt copy. Terminal screen checked before failing. `DeliveryIssue`: what / why / what to do. Take-over, start in background, open on Mac. [ANSWER-DELIVERY.md](ANSWER-DELIVERY.md) |
+| ✅ | **Chat screen for long chats** | `feat/chat-screen` | One lazy row per markdown block (no blank page). Last 200 messages windowed, load earlier, ↓ jump to end, select-text sheet |
+| ✅ | **Sub-agents** | `feat/subagents` | Keep a chat working. Prompts inside them detected, named and answerable. Blocks in the chat. `GET /v1/chats/<chat>/agents/<agent>/messages` transcript sheet |
+
+**Still open from this batch**
+- Desktop windows: the Accessibility path for rename / archive / delete in an open window is not checked against the real Claude app
+- No restore button for deleted chats (the backup in `deleted-chats/` is there, `ChatEditor.restore` exists)
+- Mac menu bar shows no queued chat edits and no sub-agent list
+- iPhone ChatView stays open after archiving or deleting that chat
+- Take-over and the 4 h hook hold are not tested live
+- Notification answers that take over 25 s (background task limit) are not reported back
+- "Always" from a notification action is ignored
+- The attach button with an older Mac (one that takes no attachments) is not checked
+
 ## 🚧 Mac 0.5.0 + iPhone — answer everywhere (`feat/answer-everywhere`, in TestFlight testing)
 
 | | Item | Notes |

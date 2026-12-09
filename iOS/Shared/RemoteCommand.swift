@@ -118,6 +118,14 @@ struct RemoteCommand: Sendable {
         return .init("/v1/chats/\(seg(chatId))/open", b, requestId: b.requestId, key: Keys.limit(chatId), label: "Open on Mac", ids: [chatId])
     }
 
+    /// Ends the `claude` in the chat's terminal on the Mac and carries the chat on as a background run with `text`
+    /// (nil: only end it). The fallback when keys can't reach the terminal; works with the Mac locked.
+    static func takeOver(chatId: String, text: String?) -> RemoteCommand {
+        let b = TakeOverBody(text: text)
+        return .init("/v1/chats/\(seg(chatId))/take-over", b, requestId: b.requestId, key: Keys.takeOver(chatId),
+                     label: text == nil ? "End claude in the terminal" : "Continue in background", ids: [chatId])
+    }
+
     /// `openWindow` (terminal target): a new terminal window on the Mac running `claude`, instead of a background run.
     /// `attachments`: upload ids (`RemoteStore.upload`) of files the chat starts with.
     static func newChat(profileId: String, cwd: String, prompt: String, trust: Bool,
@@ -195,6 +203,27 @@ struct RemoteCommand: Sendable {
         return .init("/v1/system/auto", b, requestId: b.requestId, key: Keys.autoAct, label: "Auto-act")
     }
 
+    /// Rename / archive / unarchive / delete a chat, or end / remove a terminal session, as its agent supports
+    /// (`SessionInfo.chatActions`).
+    static func manageChat(chatId: String, action: ChatAction, title: String? = nil) -> RemoteCommand {
+        let b = ManageChatBody(action: action, title: title)
+        return .init("/v1/chats/\(seg(chatId))/manage", b, requestId: b.requestId, key: Keys.manage(chatId),
+                     label: action.label.capitalized, ids: [chatId])
+    }
+
+    /// Restarts the Claude window a chat's waiting change (`ChatEditNote`) is for, so it runs now.
+    static func restartEdit(id: String, chatId: String) -> RemoteCommand {
+        let b = PlainCommand()
+        return .init("/v1/edits/\(seg(id))/restart", b, requestId: b.requestId, key: Keys.manage(chatId),
+                     label: "Restart window", ids: [chatId])
+    }
+
+    static func cancelEdit(id: String, chatId: String) -> RemoteCommand {
+        let b = PlainCommand()
+        return .init("/v1/edits/\(seg(id))/cancel", b, requestId: b.requestId, key: Keys.manage(chatId),
+                     label: "Cancel change", ids: [chatId])
+    }
+
     static func restartMoves() -> RemoteCommand {
         let b = PlainCommand()
         return .init("/v1/moves/restart", b, requestId: b.requestId, key: Keys.restart, label: "Restart windows")
@@ -206,6 +235,7 @@ enum Keys {
     static func reply(_ chat: String) -> String { "reply:" + chat }
     static func stop(_ chat: String) -> String { "stop:" + chat }
     static func limit(_ chat: String) -> String { "limit:" + chat }
+    static func takeOver(_ chat: String) -> String { "takeover:" + chat }
     static func queued(_ id: String) -> String { "queued:" + id }
     static func prompt(_ id: String) -> String { "prompt:" + id }
     static func queue(_ id: String) -> String { "queue:" + id }
@@ -213,6 +243,7 @@ enum Keys {
     static func account(_ hideKey: String) -> String { "account:" + hideKey }
     static func moveChat(_ session: String) -> String { "movechat:" + session }
     static func move(_ id: String) -> String { "move:" + id }
+    static func manage(_ chat: String) -> String { "manage:" + chat }
     static let newChat = "newchat"
     static let runCommand = "runcommand"
     static let restart = "restart"

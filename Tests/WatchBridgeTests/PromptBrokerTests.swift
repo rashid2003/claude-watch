@@ -71,7 +71,7 @@ final class PromptBrokerTests: XCTestCase {
         XCTAssertEqual(H.decide(paired: false, reachable: false, terminalChat: true), .release, "nothing paired: defer at once")
         XCTAssertEqual(H.decide(paired: false, reachable: false, terminalChat: nil), .release)
         XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: true), .hold)
-        XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: true), .grace, "paired, out of reach for now")
+        XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: true), .hold, "paired, out of reach for now: the push reaches it, and only a held request takes its answer without keys")
         XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: nil), .grace, "chat not listed yet")
         XCTAssertEqual(H.decide(paired: true, reachable: false, terminalChat: nil), .grace)
         XCTAssertEqual(H.decide(paired: true, reachable: true, terminalChat: false), .release, "desktop chats ask in their window")
@@ -182,6 +182,28 @@ final class PromptBrokerTests: XCTestCase {
         XCTAssertEqual(broker.prompts.first?.chatTitle, "claude-watch")
         XCTAssertTrue(broker.release(id: try XCTUnwrap(broker.prompts.first).id))
         wait(for: [done], timeout: 3)
+    }
+
+    /// A permission asked inside a sub-agent: shown on the parent chat, named after the sub-agent, answerable as usual.
+    func testSubagentPromptIsLabelledAndAnswerable() throws {
+        let (broker, path) = try startBroker(hold: true)
+        broker.describe = { _ in (title: "watch", profileId: "cli") }
+        defer { broker.stop() }
+        let appeared = expectation(description: "prompt shown")
+        broker.onChange = { list in if !list.isEmpty { appeared.fulfill() } }
+        let input = Data(#"{"hook_event_name":"PermissionRequest","session_id":"term-9","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"rm -rf build"},"agent_id":"a1","agent_type":"Explore"}"#.utf8)
+        let done = expectation(description: "hook returned")
+        var out: Data?
+        runHook(path, input: input, done: done) { out = $0 }
+        wait(for: [appeared], timeout: 3)
+        broker.onChange = nil
+        let p = try XCTUnwrap(broker.prompts.first)
+        XCTAssertEqual(p.chatId, "term-9")
+        XCTAssertEqual(p.agent, "Explore")
+        XCTAssertTrue(p.isAnswerable)
+        XCTAssertTrue(broker.answer(id: p.id, allow: true))
+        wait(for: [done], timeout: 3)
+        XCTAssertTrue(String(decoding: out ?? Data(), as: UTF8.self).contains("allow"))
     }
 
     // MARK: Why a transcript copy can't be answered

@@ -33,6 +33,12 @@ final class FakeHandler: BridgeHandler {
         let initial = (0..<250).map { ChatMessage(id: "m\($0)", kind: .assistant, at: Date(), text: "\($0)") }
         return (source, initial)
     }
+    func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
+        guard chatId == "local_1" else { return .failure(PageRefusal(404, "No such chat")) }
+        guard agent == "toolu_A1" else { return .failure(PageRefusal(404, "This sub-agent has no transcript on the Mac yet")) }
+        return .success(MessagesPage(messages: [ChatMessage(id: "s", kind: .user, at: Date(), text: "sub-agent prompt \(cursor ?? "newest")")],
+                                     before: nil, cursor: cursor == nil ? "3" : nil))
+    }
     func folders(profileId: String) -> [FolderSuggestion] { [FolderSuggestion(cwd: "/tmp", lastUsedAt: Date())] }
     func usage(profileId: String) -> [UsageSample] { [] }
     var health: SystemHealth?
@@ -107,6 +113,23 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(s2, 401)
     }
 
+    func testSubagentMessages() async throws {
+        let token = try await pair()
+        let (s, data) = try await request("GET", "/v1/chats/local_1/agents/toolu_A1/messages?limit=10&cursor=", token: token)
+        XCTAssertEqual(s, 200)
+        let page = try WireCoder.decoder.decode(MessagesPage.self, from: data)
+        XCTAssertEqual(page.messages.first?.text, "sub-agent prompt newest")
+        XCTAssertEqual(page.cursor, "3")
+        let (_, older) = try await request("GET", "/v1/chats/local_1/agents/toolu_A1/messages?cursor=3", token: token)
+        XCTAssertEqual(try WireCoder.decoder.decode(MessagesPage.self, from: older).messages.first?.text, "sub-agent prompt 3")
+        // Unknown sub-agent: a 404 with a sentence the phone shows.
+        let (missing, body) = try await request("GET", "/v1/chats/local_1/agents/nope/messages", token: token)
+        XCTAssertEqual(missing, 404)
+        XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("no transcript on the Mac"))
+        let (unauth, _) = try await request("GET", "/v1/chats/local_1/agents/toolu_A1/messages")
+        XCTAssertEqual(unauth, 401)
+    }
+
     func testPairingThenReads() async throws {
         let (bad, _) = try await request("POST", "/pair", body: PairRequest(code: "123", deviceName: "x"))
         XCTAssertEqual(bad, 403)
@@ -162,6 +185,27 @@ final class ServerTests: XCTestCase {
                        "terminal:claude-2|continue")
         let (bad, _) = try await request("POST", "/v1/chats/local_1/continue-elsewhere", token: token, body: ["nope": 1])
         XCTAssertEqual(bad, 400)
+    }
+
+    func testChatManageRoutes() async throws {
+        let token = try await pair()
+        let (a, _) = try await request("POST", "/v1/chats/local_1/manage", token: token,
+                                       body: ManageChatBody(action: .rename, title: "  New\nname  "))
+        let (b, _) = try await request("POST", "/v1/chats/local_1/manage", token: token, body: ManageChatBody(action: .archive))
+        let (c, _) = try await request("POST", "/v1/chats/cmd-1-ab/manage", token: token, body: ManageChatBody(action: .end))
+        let (d, _) = try await request("POST", "/v1/edits/ed-1-ab/restart", token: token, body: PlainCommand())
+        let (e, _) = try await request("POST", "/v1/edits/ed-1-ab/cancel", token: token, body: PlainCommand())
+        XCTAssertEqual([a, b, c, d, e], [202, 202, 202, 202, 202])
+        XCTAssertEqual(handler.performed, ["chat-rename", "chat-archive", "chat-end", "restart-edit", "cancel-edit"])
+        guard case .manageChat(let id, .rename, let title) = handler.commands[0] else { return XCTFail("not a rename") }
+        XCTAssertEqual(id, "local_1")
+        XCTAssertEqual(title, "New name", "one line, trimmed")
+        guard case .manageChat(_, .archive, nil) = handler.commands[1] else { return XCTFail("archive carries no title") }
+        XCTAssertEqual(handler.commands[0].target, "local_1 → New name")
+        // A rename with no name, or an action this Mac doesn't know, is a bad body.
+        let (blank, _) = try await request("POST", "/v1/chats/local_1/manage", token: token, body: ManageChatBody(action: .rename, title: "  "))
+        let (unknown, _) = try await request("POST", "/v1/chats/local_1/manage", token: token, body: ["requestId": "x", "action": "pin"])
+        XCTAssertEqual([blank, unknown], [400, 400])
     }
 
     func testDraftsAreStoredWithoutAJob() async throws {
@@ -320,9 +364,16 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual([cwd, command], ["/tmp", "make test"])
         XCTAssertEqual(handler.commands.last?.target, "/tmp $ make test", "the audit log keeps what was run")
 
+        // No command: just the shell (a terminal session that stays open).
         let (e, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "/tmp", command: "  "))
+        XCTAssertEqual(e, 202)
+        guard case .runCommand(_, let none)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual(none, "")
         let (f, _) = try await request("POST", "/v1/terminal/run", token: token, body: RunCommandBody(cwd: "", command: "ls"))
-        XCTAssertEqual([e, f], [400, 400])
+        XCTAssertEqual(f, 400)
+        // A line typed into a session is a command too: the audit log keeps it; a chat reply keeps only the chat.
+        XCTAssertEqual(BridgeCommand.reply(chatId: "cmd-abc", text: "rm -rf build").target, "cmd-abc $ rm -rf build")
+        XCTAssertEqual(BridgeCommand.reply(chatId: "local_1", text: "secret plans").target, "local_1")
     }
 
     func upload(_ data: Data, name: String?, token: String?) async throws -> (Int, Data) {

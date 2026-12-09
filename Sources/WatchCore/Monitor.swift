@@ -7,6 +7,8 @@ public enum WatchEvent: Sendable {
     case limited(Profile, LimitKind?, Date?)
     case retry(RetryItem, String)   // item, human-readable message
     case moved(PendingMove)
+    /// A desktop chat's waiting rename / archive / delete ran (its window closed), done or failed.
+    case edited(ChatEdit)
 }
 
 /// Weighted-token time series for one account, with O(log n) range sums.
@@ -69,6 +71,8 @@ public final class Monitor {
     private var capWarned: [String: Date] = [:]   // "profile/kind" -> window reset it was warned for
     private var firstPoll = true
     public let moves = MoveStore()
+    /// Desktop-chat renames / archives / deletes waiting for their window to close.
+    public let edits = ChatEditStore()
     private var locations: [ChatLocation] = []
     /// Chats whose CLI process is running: session id -> pid (updated every poll). Terminal chats
     /// count while their `claude` process runs.
@@ -235,6 +239,7 @@ public final class Monitor {
 
     /// The transcript of a chat (monitor queue only: use from `perform` / `sync`).
     public func transcriptURL(cliSessionId: String) -> URL? { scanner.transcriptURL(cliSessionId: cliSessionId) }
+    public func transcriptURLs(cliSessionId: String) -> [URL] { scanner.transcriptURLs(cliSessionId: cliSessionId) }
 
     /// A main transcript's live work from the scanner's full read, and how far it read (monitor queue only).
     public func workSeed(transcript url: URL) -> WorkSeed? { scanner.workSeed(for: url) }
@@ -245,9 +250,32 @@ public final class Monitor {
         scanner.save(); engine.saveState()
     }
 
+    /// The user clicked "Read Claude Code login" for this CLI dir: reads it once (macOS may ask for the password,
+    /// naming Session Watch), fetches usage with it and polls. Never call it from a timer. `done` runs on a
+    /// background queue.
+    public func readClaudeLogin(dirProfileId: String, done: ((LiveUsageStore.Status?) -> Void)? = nil) {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            guard let d = cliDirs().first(where: { $0.profileId == dirProfileId }) else { done?(nil); return }
+            let access = queue.sync { config.usageAccess(for: dirProfileId) }
+            let s = liveUsage.readLogin(d, access: access)
+            done?(s)
+            refreshNow()
+        }
+    }
+
+    /// Each CLI config dir with how its live usage is obtained (no I/O beyond finding the dirs; never the Keychain).
+    /// `cfg`: the caller's copy of the config (the app's mirror), so the main thread never waits on the monitor queue.
+    public func usageLogins(_ cfg: Config) -> [(dir: CLIConfigDir, access: UsageAccess, status: LiveUsageStore.Status)] {
+        cliDirs().filter { $0.account != nil }.map { d in
+            let a = cfg.usageAccess(for: d.profileId)
+            return (d, a, liveUsage.peek(d, access: a))
+        }
+    }
+
     /// Runs one poll synchronously (for `claude-watch status`).
     public func pollOnce() -> Snapshot {
-        liveUsage.prefetch(cliDirs().filter { $0.account != nil })
+        let cfg = config
+        liveUsage.prefetch(cliDirs().filter { $0.account != nil }, access: { cfg.usageAccess(for: $0.profileId) })
         return queue.sync { autoreleasepool { poll() }; scanner.save(); return snapshot! } }
 
     public func setRetryMode(_ mode: RetryMode, for profileId: String) {
@@ -296,6 +324,48 @@ public final class Monitor {
         return (stuck, finished, waiting)
     }
 
+    /// The desktop profiles (windows) found on the Mac. Blocking; never call it from `perform`.
+    public var desktopProfiles: [Profile] { queue.sync { profiles } }
+
+    /// Queues a desktop-chat change for when its window closes, folded into what already waits for the chat.
+    public func requestEdit(_ e: ChatEdit) -> ChatEditStore.AddResult {
+        let r = edits.add(e)
+        refreshNow()
+        return r
+    }
+
+    @discardableResult
+    public func cancelEdit(_ id: String) -> ChatEdit? {
+        let e = edits.cancel(id: id)
+        refreshNow()
+        return e
+    }
+
+    /// Quits the windows of the waiting changes in `editIds`, runs every change waiting for those windows, and opens
+    /// the windows again. `waiting`: the asked-for changes still pending afterwards (a window didn't quit).
+    /// Blocking; call it off the main thread and never from `perform`.
+    public func restartAndRunEdits(only editIds: Set<String>) -> (stuck: [Profile], finished: [ChatEdit], waiting: [ChatEdit]) {
+        let (pending, profs) = queue.sync { (edits.pending.filter { editIds.contains($0.id) }, profiles) }
+        guard !pending.isEmpty else { return ([], [], []) }
+        let ids = Set(pending.map(\.profileId))
+        let (quit, stuck) = WindowControl.quit(profs.filter { ids.contains($0.id) })
+        let (finished, waiting) = queue.sync {
+            (runDueEdits(instances: ClaudeProcesses.list(), now: Date()), edits.pending.filter { editIds.contains($0.id) })
+        }
+        WindowControl.relaunch(quit)
+        refreshNow()
+        return (stuck, finished, waiting)
+    }
+
+    private func runDueEdits(instances: [ClaudeProcesses.Instance], now: Date) -> [ChatEdit] {
+        let waiting = edits.pending
+        guard !waiting.isEmpty else { return [] }
+        let running = Set(profiles.filter { p in waiting.contains { $0.profileId == p.id } && ClaudeProcesses.pid(for: p, in: instances) != nil }.map(\.id))
+        let finished = edits.runDue(profiles: profiles, running: running, now: now)
+        for e in finished { onEvent?(.edited(e)) }
+        return finished
+    }
+
     private func runDueMoves(instances: [ClaudeProcesses.Instance], runners: [Runner], now: Date,
                              only: Set<String>? = nil) -> [PendingMove] {
         guard !moves.pending.isEmpty else { return [] }
@@ -322,7 +392,7 @@ public final class Monitor {
 
     /// Desktop samples plus what the account's CLI dirs report live (monitor queue only).
     private func liveAccountUsage(desktop: [UsageSample], org: String?, dirs: [CLIConfigDir], now: Date) -> AccountUsage {
-        let live = dirs.map { d in (dir: d, api: Optional(liveUsage.status(for: d, now: now)),
+        let live = dirs.map { d in (dir: d, api: Optional(liveUsage.status(for: d, access: config.usageAccess(for: d.profileId), now: now)),
                                     statusline: StatuslineCache.read(d, now: now)) }
         let orgId = org ?? dirs.first?.account?.orgUuid ?? ""
         let history = dirs.flatMap { liveHistory[$0.dir.path] ?? [] }
@@ -357,7 +427,10 @@ public final class Monitor {
         }
         let instances = ClaudeProcesses.list()
         let runners = Runners.list()
-        if engine.owner { _ = runDueMoves(instances: instances, runners: runners, now: now) }
+        if engine.owner {
+            _ = runDueMoves(instances: instances, runners: runners, now: now)
+            _ = runDueEdits(instances: instances, now: now)
+        }
         locations = SessionMover.locations(profiles: profiles, config: config)
         let std: (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path }
         let profileByDir = Dictionary(profiles.map { (std($0.dataDir.path), $0) }, uniquingKeysWith: { a, _ in a })
@@ -442,6 +515,12 @@ public final class Monitor {
         }
         all += terminal + commands
         all.sort { $0.lastActivityAt > $1.lastActivityAt }
+        // What the phone may do to each chat (by its agent), and any change waiting for its window to close.
+        let waitingEdits = Dictionary(edits.pending.map { ($0.sessionId, $0) }, uniquingKeysWith: { _, b in b })
+        for i in all.indices {
+            all[i].actions = ChatActions.supported(all[i]).map(\.rawValue)
+            all[i].pendingEdit = waitingEdits[all[i].id]?.phoneNote
+        }
         attribution.save()
 
         var byAccount: [String: [SessionInfo]] = [:]
@@ -489,28 +568,35 @@ public final class Monitor {
 
             var statuses: [SessionStatus] = []
             for s in accountSessions where !s.isArchived && memberIds.contains(s.profileId) {
-                if s.isCommand == true {   // no transcript: working while it runs
-                    statuses.append(SessionStatus(info: s, activity: s.openInTerminal == true ? .working : .idle,
+                if s.isCommand == true {   // no transcript: working while it runs (a shell: while it prints)
+                    statuses.append(SessionStatus(info: s, activity: CommandRuns.isWorking(s, now: now) ? .working : .idle,
                                                   tail: TranscriptTail(), tasks: [], tokens5h: 0, tokens7d: 0))
                     continue
                 }
                 let tail = scanner.tail(for: s)
-                let transcriptMtime = s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime)
-                var activity = Self.activity(session: s, tail: tail, transcriptMtime: transcriptMtime, now: now)
+                let mainMtime = s.cliSessionId.flatMap(scanner.transcriptURL).flatMap(Self.mtime)
+                // A turn waiting on a foreground sub-agent: the sub-agent's transcript moves, the chat's doesn't.
+                let agentWrite = scanner.agentWrite(for: s, now: now)
+                let transcriptMtime = [mainMtime, agentWrite].compactMap { $0 }.max()
+                var activity = Self.activity(session: s, tail: tail, transcriptMtime: transcriptMtime,
+                                             agentWrite: agentWrite, now: now)
                 activity = Self.liveActivity(activity, tail: tail, live: live.contains(s.id),
                                              registryIdle: terminalIdle.contains(s.id),
                                              registryBusy: terminalBusy.contains(s.id), now: now)
                 // A Stop / UserPromptSubmit hook is the authoritative turn end / start (chats with the hooks).
                 activity = HookSignal.activity(activity, hook: s.cliSessionId.flatMap { hookSignals[$0] }, tail: tail, now: now)
                 deadlines += Self.deadlines(tail: tail, transcriptMtime: transcriptMtime, live: liveRunners[s.id] != nil, now: now)
+                if let w = agentWrite, now.timeIntervalSince(w) < Self.agentQuiet { deadlines.append(w.addingTimeInterval(Self.agentQuiet + 0.05)) }
                 // A running tool call with no result, a quiet transcript and no process for it: waiting on you.
                 if let pid = liveRunners[s.id], tail.last == .assistantTool, activity != .failed,
                    let url = s.cliSessionId.flatMap(scanner.transcriptURL), let mtime = Self.mtime(url),
-                   now.timeIntervalSince(mtime) >= 1, let open = PromptDetector.openToolUse(url: url) {
+                   now.timeIntervalSince(mtime) >= 1, case let opens = PromptDetector.openToolUses(url: url), !opens.isEmpty {
                     if procs == nil { procs = ProcessTree.all() }
                     let kids = ProcessTree.childStarts(of: [pid], in: procs!)[pid] ?? []
-                    if PromptDetector.isWaiting(open, transcriptMtime: mtime, childStarts: kids, now: now) {
-                        var prompt = PromptDetector.prompt(for: s, tool: open)
+                    // The chat's own call, or a prompt inside a foreground sub-agent (shown with its name).
+                    if let w = PromptDetector.waiting(opens, transcript: url, transcriptMtime: mtime, childStarts: kids, now: now) {
+                        var prompt = PromptDetector.prompt(for: s, tool: w.tool)
+                        prompt.agent = w.agent?.label
                         prompt.viewOnly = PromptDetector.viewOnly(prompt, session: s)
                         prompt.viewOnlyReason = PromptDetector.viewOnlyReason(prompt, session: s)
                         // Row 2 isn't always "don't ask again" in a terminal: "always" only through the hook.
@@ -645,10 +731,16 @@ public final class Monitor {
         return tail.reduce(url.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
     }
 
-    static func activity(session s: SessionInfo, tail: TranscriptTail, transcriptMtime: Date?, now: Date) -> SessionStatus.Activity {
+    /// How long a foreground sub-agent's quiet transcript still counts as working (it may sit on a long tool).
+    static let agentQuiet: TimeInterval = 600
+
+    static func activity(session s: SessionInfo, tail: TranscriptTail, transcriptMtime: Date?, agentWrite: Date? = nil,
+                         now: Date) -> SessionStatus.Activity {
         if tail.last == .rateLimited { return .failed }
         if s.hasPendingPermission { return .waiting }
         if let m = transcriptMtime, now.timeIntervalSince(m) < 30 { return .working }
+        // The turn waits on a foreground sub-agent that wrote lately: still working, however old the turn is.
+        if let w = agentWrite, now.timeIntervalSince(w) < agentQuiet { return .working }
         switch tail.last {
         case .userPrompt, .toolResult, .assistantTool:
             if let at = tail.lastAt, now.timeIntervalSince(at) < 600 { return .working }

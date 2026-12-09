@@ -143,6 +143,13 @@ actor RemoteClient {
         return try await get("v1/chats/\(chatId)/messages", query: q)
     }
 
+    /// A page of one sub-agent's transcript, read-only (`agent`: the chat's Agent tool_use id or the sub-agent's id).
+    /// `cursor` nil = the newest page. Macs without sub-agent support answer 404 "Not found".
+    func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int = 100) async throws -> MessagesPage {
+        try await get("v1/chats/\(chatId)/agents/\(agent)/messages",
+                      query: [URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "cursor", value: cursor ?? "")])
+    }
+
     func folders(profileId: String) async throws -> [FolderSuggestion] {
         try await get("v1/folders", query: [URLQueryItem(name: "profile", value: profileId)])
     }

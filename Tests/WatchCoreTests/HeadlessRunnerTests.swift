@@ -32,8 +32,11 @@ final class HeadlessRunnerTests: XCTestCase {
     }
     let profile = Profile(id: "p", name: "Work", dataDir: URL(fileURLWithPath: "/tmp"))
 
-    func runner(token: String? = "tok") -> HeadlessRunner {
-        HeadlessRunner(binary: { [stub] _ in stub!.path }, token: { _ in token },
+    func runner(token: String? = "tok") -> HeadlessRunner { runner(tokens: token.map { ["p": $0] } ?? [:]) }
+
+    /// Tokens by profile id, as the Keychain holds them.
+    func runner(tokens: [String: String]) -> HeadlessRunner {
+        HeadlessRunner(binary: { [stub] _ in stub!.path }, token: { tokens[$0] },
                        promptTool: { ["/usr/local/bin/claude-watch", "prompt-tool", "--session", $0] })
     }
 
@@ -93,7 +96,7 @@ final class HeadlessRunnerTests: XCTestCase {
     }
 
     func testTerminalChatRunsWithTheCLIsOwnLogin() throws {
-        // Even with a desktop token around, a terminal chat runs as whoever `claude` is signed into.
+        // Even with a desktop token around, a terminal chat without its own runs as whoever `claude` is signed into.
         let r = runner(token: "desktop-token")
         let s = terminalSession(open: false)
         guard case .success = r.reply("go on", session: s, profile: .terminal, activity: .idle) else {
@@ -106,6 +109,20 @@ final class HeadlessRunnerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: argsFile.path + ".tokenset"), encoding: .utf8), "",
                        "CLAUDE_CODE_OAUTH_TOKEN is left unset")
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: argsFile.path + ".headless"), encoding: .utf8), "1")
+        r.stop(sessionId: s.id)
+    }
+
+    func testTerminalChatUsesItsDirsStoredToken() throws {
+        // With a token stored for the dir, the CLI never reads its Keychain login (no password prompt).
+        let r = runner(tokens: ["p": "desktop-token", "terminal:claude-1": "dir-token"])
+        var s = terminalSession(open: false)
+        s.profileId = "terminal:claude-1"
+        let other = Profile(id: "terminal:claude-1", name: "Terminal (claude-1)", dataDir: dir.appendingPathComponent(".claude-1"))
+        guard case .success = r.reply("go on", session: s, profile: other, activity: .idle) else { return XCTFail("should start") }
+        waitForFile(URL(fileURLWithPath: argsFile.path + ".headless"))
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: argsFile.path + ".token"), encoding: .utf8), "dir-token")
+        XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: argsFile.path + ".configdir"), encoding: .utf8),
+                       other.dataDir.path)
         r.stop(sessionId: s.id)
     }
 

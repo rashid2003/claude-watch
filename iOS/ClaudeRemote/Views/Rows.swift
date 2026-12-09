@@ -1,7 +1,7 @@
 import SwiftUI
 import WatchProtocol
 
-/// A chat line in the menu-bar style: "▸ title · folder   ☑2 ◐1 ☐3 working", then account/time and status.
+/// A chat line in the menu-bar style: "▸ title   working", then project · account · time · tasks, and status.
 struct SessionRowView: View {
     @Environment(RemoteStore.self) private var store
     /// The chat as the list had it; the row draws the chat's own model (`RemoteStore.chat`), so this chat's changes
@@ -23,9 +23,6 @@ struct SessionRowView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
-                Text("· " + Fmt.folderName(session.info.cwd))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 Spacer(minLength: 4)
                 let act = activity(prompt: prompt)
                 Text(act.0).foregroundStyle(act.1).lineLimit(1).fixedSize()
@@ -33,6 +30,12 @@ struct SessionRowView: View {
                     .animation(.snappy, value: act.0)
             }
             HStack(spacing: 6) {
+                // The project always shows: it is what tells two chats with similar titles apart.
+                Label(Fmt.folderName(session.info.cwd), systemImage: "folder")
+                    .labelStyle(ProjectLabelStyle())
+                    .foregroundStyle(Theme.clay.opacity(0.9))
+                    .layoutPriority(2)
+                Text("·").foregroundStyle(.tertiary)
                 if showAccount {
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(AccountColor.color(for: session.info.profileId))
@@ -55,6 +58,12 @@ struct SessionRowView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .padding(.leading, 14)
+            if let note = session.info.pendingEdit {   // a rename / archive / delete waiting for its window to close
+                Text("⧗ " + note.text)
+                    .foregroundStyle(Theme.yellow)
+                    .lineLimit(1)
+                    .padding(.leading, 14)
+            }
             if let d = detail(prompt: prompt) {
                 Text(d.0)
                     .foregroundStyle(d.1)
@@ -237,4 +246,14 @@ struct AccountRowView: View {
     }
     .environment(RemoteStore(preview: Fixtures.snapshot))
     .tint(Theme.clay)
+}
+
+/// "▱ project": a small folder glyph tight against the folder name.
+struct ProjectLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.imageScale(.small)
+            configuration.title.truncationMode(.middle)
+        }
+    }
 }

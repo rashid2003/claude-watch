@@ -33,8 +33,17 @@ public enum BridgeCommand: Sendable {
     case cancelScheduledContinue(chatId: String)
     /// Bring the chat up where it runs on the Mac: its terminal (a new one if none is open) or its Claude window.
     case openOnMac(chatId: String)
+    /// End the `claude` in the chat's terminal and continue it as a background run with `text` (nil: only end it).
+    /// The fallback when keys can't reach the terminal (locked or sleeping Mac, no Accessibility, closed window).
+    case takeOver(chatId: String, text: String?)
     /// Open a new terminal window in `cwd` and type `command` (only when the Mac's Settings allow it).
     case runCommand(cwd: String, command: String)
+    /// Rename / archive / unarchive / delete / end / remove a chat, the way its agent supports (`ChatActions`).
+    case manageChat(chatId: String, action: ChatAction, title: String?)
+    /// Restart the Claude window a waiting chat change (`ChatEdit`) is for, so it runs now.
+    case restartEdit(id: String)
+    /// Drop a waiting chat change.
+    case cancelEdit(id: String)
 
     public var name: String {
         switch self {
@@ -61,14 +70,21 @@ public enum BridgeCommand: Sendable {
         case .scheduleContinue: "schedule-continue"
         case .cancelScheduledContinue: "schedule-cancel"
         case .openOnMac: "open"
+        case .takeOver: "take-over"
         case .runCommand: "run-command"
+        case .manageChat(_, let action, _): "chat-" + action.rawValue
+        case .restartEdit: "restart-edit"
+        case .cancelEdit: "cancel-edit"
         }
     }
 
     public var target: String? {
         switch self {
+        // A line typed into a terminal session (`CommandRuns` ids) is a command run on the Mac: kept like `runCommand`.
+        case .reply(let c, let text) where c.hasPrefix("cmd-"): c + " $ " + String(text.prefix(500))
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
-        case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c): c
+        case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c),
+             .takeOver(let c, _): c
         case .newChat(let p, _, _, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
@@ -81,6 +97,8 @@ public enum BridgeCommand: Sendable {
         case .setAccountHidden(let key, _): key
         // The audit log keeps what was run, and where.
         case .runCommand(let cwd, let command): cwd + " $ " + String(command.prefix(500))
+        case .manageChat(let c, _, let title): title.map { c + " → " + String($0.prefix(200)) } ?? c
+        case .restartEdit(let i), .cancelEdit(let i): i
         }
     }
 }
@@ -114,6 +132,8 @@ public protocol BridgeHandler: AnyObject {
     func subscribe(chatId: String) -> (source: MessageSource, initial: [ChatMessage])?
     /// A feed for a chat plus its newest `limit` messages, paged by cursor.
     func subscribe(chatId: String, limit: Int) -> (source: MessageSource, page: MessagesPage)?
+    /// A page of one sub-agent's transcript (read-only). `agent`: the sub-agent's id or the chat's Agent tool_use id.
+    func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal>
     func folders(profileId: String) -> [FolderSuggestion]
     /// Whether a folder exists and Claude Code trusts it; nil when the handler can't tell.
     func checkFolder(_ path: String) -> FolderCheck?
@@ -127,7 +147,18 @@ public protocol BridgeHandler: AnyObject {
     func setDraft(chatId: String, text: String, device: Device) -> Bool
 }
 
+/// Why a page can't be read: an HTTP status and a sentence the phone shows (what happened, why, what to do).
+public struct PageRefusal: Error, Equatable, Sendable {
+    public var status: Int
+    public var message: String
+    public init(_ status: Int, _ message: String) { self.status = status; self.message = message }
+}
+
 extension BridgeHandler {
+    public func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
+        .failure(PageRefusal(404, "This Mac can't show sub-agents. Update Session Watch on the Mac."))
+    }
+
     public func setDraft(chatId: String, text: String, device: Device) -> Bool { false }
     public func checkFolder(_ path: String) -> FolderCheck? { nil }
 
@@ -766,6 +797,14 @@ public final class BridgeServer: @unchecked Sendable {
                 handler.messages(chatId: p[1], before: req.query["before"].flatMap(Int.init), limit: limit)
             }
             return page.map { .json($0) } ?? .error(404, "No such chat")
+        case ("GET", 5, "chats") where p[2] == "agents" && p[4] == "messages":
+            // One sub-agent's transcript: /v1/chats/<chat>/agents/<agent id or Agent tool_use id>/messages?cursor=
+            let limit = min(500, req.query["limit"].flatMap(Int.init) ?? 50)
+            let c = req.query["cursor"] ?? ""
+            switch handler.agentMessages(chatId: p[1], agent: p[3], cursor: c.isEmpty ? nil : c, limit: limit) {
+            case .success(let page): return .json(page)
+            case .failure(let r): return .error(r.status, r.message)
+            }
         case ("GET", 1, "folders"):
             return .json(handler.folders(profileId: req.query["profile"] ?? ""))
         case ("GET", 2, "folders") where p[1] == "check":
@@ -824,7 +863,7 @@ public final class BridgeServer: @unchecked Sendable {
         case ("terminal", 2, "run"):
             cmd = req.decode(RunCommandBody.self).flatMap { b in
                 let c = b.command.trimmingCharacters(in: .whitespacesAndNewlines)
-                return c.isEmpty || b.cwd.isEmpty ? nil : .runCommand(cwd: b.cwd, command: c)
+                return b.cwd.isEmpty ? nil : .runCommand(cwd: b.cwd, command: c)   // no command: just the shell
             }
         case ("chats", 3, "reply"):
             guard let b = req.decode(ReplyBody.self) else { cmd = nil; break }
@@ -850,6 +889,14 @@ public final class BridgeServer: @unchecked Sendable {
         case ("chats", 3, "schedule-continue"): cmd = req.decode(ScheduleContinueBody.self).map { .scheduleContinue(chatId: p[1], at: $0.at) }
         case ("chats", 3, "schedule-cancel"): cmd = .cancelScheduledContinue(chatId: p[1])
         case ("chats", 3, "open"): cmd = .openOnMac(chatId: p[1])
+        case ("chats", 3, "manage"):
+            cmd = req.decode(ManageChatBody.self).flatMap { b in
+                if b.action == .rename, ChatActions.cleanTitle(b.title) == nil { return nil }   // no name: bad body
+                return .manageChat(chatId: p[1], action: b.action, title: b.action == .rename ? ChatActions.cleanTitle(b.title) : nil)
+            }
+        case ("edits", 3, "restart"): cmd = .restartEdit(id: p[1])
+        case ("edits", 3, "cancel"): cmd = .cancelEdit(id: p[1])
+        case ("chats", 3, "take-over"): cmd = req.decode(TakeOverBody.self).map { .takeOver(chatId: p[1], text: $0.text) }
         case ("replies", 3, "cancel"): cmd = .cancelReply(id: p[1])
         case ("replies", 3, "send-now"): cmd = .sendNow(id: p[1])
         case ("queue", 3, "retry"): cmd = .retry(itemId: p[1])

@@ -432,8 +432,18 @@ struct NewChatView: View {
             defer { starting = false }
             guard let ids = await store.upload(attachments, profileId: c.id) else { return }   // failures show as a toast
             guard let job = await store.perform(.newChat(profileId: c.id, cwd: path, prompt: text, trust: trust, target: target,
-                                                         openWindow: window, attachments: ids)),
-                  job.status == .done else { return }   // failures show as a toast on this sheet
+                                                         openWindow: window, attachments: ids)) else { return }
+            guard job.status == .done else {
+                // Failures show as a toast on this sheet. One the Claude window caused can still start without it.
+                if target == .desktop, !text.isEmpty {
+                    let why = job.reason ?? "The Claude window couldn't start it."
+                    let advice = DeliveryIssue(reason: why).map { " " + $0.advice } ?? " Start it in background instead: no window needed."
+                    store.toast = Toast(message: why + advice, isError: true,
+                                        offer: FallbackOffer(chatId: c.id, fallbacks: [.startInBackground], text: nil, cid: nil,
+                                                             newChat: .init(profileId: c.id, cwd: path, prompt: text, attachments: ids)))
+                }
+                return
+            }
             Haptics.send()
             prompt = ""
             attachments = []

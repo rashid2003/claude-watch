@@ -154,6 +154,9 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
             case .done: c.title = "Moved “\(m.title)”"; c.body = "Now in \(m.to.label)."
             default: c.title = "Couldn't move “\(m.title)”"; c.body = m.note ?? m.status.rawValue
             }
+        case .edited(let e):
+            c.title = e.status == .done ? "\(e.action.done) “\(e.title)”" : "Couldn't \(e.action.label) “\(e.title)”"
+            c.body = e.outcome
         }
         c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
@@ -222,6 +225,35 @@ final class WatchModel: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     func setMode(_ mode: RetryMode, _ profileId: String) { monitor.setRetryMode(mode, for: profileId) }
+
+    // MARK: Live usage (Claude Code's login)
+
+    /// CLI dirs whose "Read Claude Code login" is running (the Keychain prompt may be up).
+    @Published var readingLogin: Set<String> = []
+
+    /// How each CLI dir gets its live usage, for Settings and the account cards.
+    /// Cached for a second: every account card asks while the view renders.
+    func usageLogins() -> [(dir: CLIConfigDir, access: UsageAccess, status: LiveUsageStore.Status)] {
+        let now = Date()
+        if let c = loginsCache, now.timeIntervalSince(c.at) < 1, c.config == config { return c.rows }
+        let rows = monitor.usageLogins(config)
+        loginsCache = (now, config, rows)
+        return rows
+    }
+    private var loginsCache: (at: Date, config: Config, rows: [(dir: CLIConfigDir, access: UsageAccess, status: LiveUsageStore.Status)])?
+
+    func setUsageAccess(_ a: UsageAccess, for dirProfileId: String) {
+        updateConfig { $0.usageAccess[dirProfileId] = a == .off ? nil : a }
+    }
+
+    /// The user's click: reads Claude Code's login once (macOS may ask for the password), then refreshes.
+    func readClaudeLogin(_ dirProfileId: String) {
+        guard !readingLogin.contains(dirProfileId) else { return }
+        readingLogin.insert(dirProfileId)
+        monitor.readClaudeLogin(dirProfileId: dirProfileId) { [weak self] _ in
+            DispatchQueue.main.async { self?.readingLogin.remove(dirProfileId) }
+        }
+    }
 
     /// Hides an account from every list (its chats, transcripts and settings stay), or shows it again.
     func setAccount(_ key: String, hidden: Bool) { updateConfig { $0.setAccount(key, hidden: hidden) } }
@@ -697,6 +729,16 @@ struct AccountCard: View {
             .contextMenu { HideAccountButton(a: a) }
             LimitRow(label: "5h", f: a.fiveHour, pace: a.tokensPerHourNow, now: now)
             LimitRow(label: "7d", f: a.weekly, pace: a.tokensPerHourNow, now: now)
+            ForEach(model.usageLogins().filter { a.memberProfileIds.contains($0.dir.profileId) && $0.status.wantsClick(access: $0.access) },
+                    id: \.dir.profileId) { r in
+                HStack(spacing: 6) {
+                    Text("live usage (\(r.dir.shortName)) waits for your click")
+                        .foregroundStyle(.secondary).lineLimit(1)
+                        .help(r.status.explain(access: r.access))
+                    ReadLoginButton(dirProfileId: r.dir.profileId).buttonStyle(.link)
+                }
+                .font(Theme.monoSmall)
+            }
             HStack {
                 Text("tok 5h \(Fmt.tokens(a.tokens5h)) · 7d \(Fmt.tokens(a.tokens7d))"
                      + (a.tokensPerHourNow > 0 ? " · \(Fmt.tokens(a.tokensPerHourNow))/h" : ""))

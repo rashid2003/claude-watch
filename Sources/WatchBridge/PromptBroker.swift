@@ -11,8 +11,8 @@ import WatchProtocol
 public final class PromptBroker: @unchecked Sendable {
     public let path: String
     public static let timeout: TimeInterval = 600
-    /// Longest a terminal hook request is held, whatever it asks for.
-    public static let hookMaxWait: TimeInterval = 600
+    /// Longest a terminal hook request is held, whatever it asks for (`PromptHook.holdWait` plus room).
+    public static let hookMaxWait: TimeInterval = 5 * 3600
     private let lock = NSLock()
     private var pending: [String: Entry] = [:]
 
@@ -32,7 +32,7 @@ public final class PromptBroker: @unchecked Sendable {
     private var tombstones: [Tombstone] = []
     /// How long a tombstone lasts. Tool use ids are unique, so a long life only costs memory; it covers a tool
     /// that runs a while after it was allowed (its `tool_result` lands only when it finishes).
-    public static let tombstoneLife: TimeInterval = 600
+    public static let tombstoneLife: TimeInterval = 3600
     /// Chat title and profile for a desktop session id.
     public var describe: ((String) -> (title: String, profileId: String)?)?
     /// What to do with a terminal hook request (see `HookHold`). Unset: the hook is told to defer at once.
@@ -60,13 +60,22 @@ public final class PromptBroker: @unchecked Sendable {
 
         /// The answer for a terminal chat's request. `terminalChat`: nil while the chat isn't listed yet (it started
         /// seconds ago); the hook itself leaves desktop and scripted runs alone, so it is most likely one.
+        /// A listed terminal chat is held whenever a phone is paired, reachable or not: one out of reach gets the push
+        /// and answers from it (or from the app once back), and only a held request takes that answer without keys.
+        /// Handing it back after a 10 s grace left every later answer to System Events in Terminal, which a locked or
+        /// sleeping Mac swallows. `reachable` is kept for callers; it no longer changes the answer.
         public static func decide(paired: Bool, reachable: Bool, terminalChat: Bool?) -> HookHold {
             guard paired, terminalChat != false else { return .release }
-            return reachable && terminalChat == true ? .hold : .grace
+            return terminalChat == true ? .hold : .grace
         }
     }
 
     public var prompts: [PendingPrompt] { lock.withLock { pending.values.map(\.prompt).sorted { $0.at < $1.at } } }
+
+    /// The tool call a prompt held now or earlier was for (nil: unknown, or the request named none). Kept after the
+    /// prompt is gone, so an answer that arrives for a handed-back hook prompt finds the transcript's copy.
+    public func toolUseId(promptId: String) -> String? { lock.withLock { pending[promptId]?.toolUseId ?? heldToolUse[promptId] } }
+    private var heldToolUse: [String: String] = [:]
 
     /// An answered prompt: its chat, its tool call (when known) and when it was answered.
     public struct Tombstone: Sendable, Equatable {
@@ -231,7 +240,7 @@ public final class PromptBroker: @unchecked Sendable {
         let answerable = !question || (input != nil && (tool != "AskUserQuestion" || questions != nil))
         // A chat the Mac hasn't listed yet goes by its folder until it is.
         let folder = (obj["cwd"] as? String).map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
-        let prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
+        var prompt = PendingPrompt(id: (hook ? Self.hookPrefix : "h-") + UUID().uuidString.prefix(8).lowercased(), chatId: sessionId,
                                    profileId: d?.profileId ?? "", chatTitle: d?.title ?? folder ?? "Chat",
                                    toolName: tool,
                                    summary: obj["summary"] as? String ?? "Run a tool", detail: detail,
@@ -239,8 +248,13 @@ public final class PromptBroker: @unchecked Sendable {
                                    canAllowAlways: hook && !question && suggestions != nil,
                                    viewOnly: question ? !answerable : nil, questions: questions,
                                    viewOnlyReason: answerable ? nil : ViewOnlyReason.unreadQuestion)
+        prompt.agent = (obj["agent"] as? String).flatMap { $0.isEmpty ? nil : $0 }   // asked inside a sub-agent
         lock.withLock {
             pending[prompt.id] = Entry(prompt: prompt, fd: fd, input: input, suggestions: suggestions, toolUseId: toolUseId)
+            if let toolUseId {
+                if heldToolUse.count > 512 { heldToolUse.removeAll() }
+                heldToolUse[prompt.id] = toolUseId
+            }
             if hook { log(chatId: sessionId, toolUseId: toolUseId, .held) }
         }
         onChange?(prompts)
@@ -348,6 +362,15 @@ public final class PromptBroker: @unchecked Sendable {
             var r: [String: Any] = ["decision": "allow"]
             if decision == .allowAlways, let suggestions { r["updatedPermissions"] = suggestions }
             return .success(r)
+        }
+    }
+
+    /// Marks a chat's transcript prompts up to now as answered (the phone answered by key and the dialog left the
+    /// terminal, or the chat was taken over): their copies stay hidden while the tool runs. `toolUseId`: just that one.
+    public func tombstone(chatId: String, toolUseId: String?, now: Date = Date()) {
+        lock.withLock {
+            tombstones.append(Tombstone(chatId: chatId, toolUseId: toolUseId, at: now, promptId: "key-" + (toolUseId ?? chatId)))
+            if tombstones.count > 256 { tombstones.removeFirst(tombstones.count - 256) }
         }
     }
 
