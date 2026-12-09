@@ -1,7 +1,8 @@
 # iPhone asks and fixes (2026-12-08 / 09)
 
-The user's asks from one long chat, and where each one stands. The work continued in the failover copy of that
-chat (profile claude-3), which owns the branches below. Branch states are as of the hand-off on 2026-12-09.
+The user's asks from one long chat, and where each one stands. All of them were released in **Mac 0.11.0 and iPhone build
+202612090521** (PR #21, 2026-12-09), except the version history page, which is planned. What's still open is listed in
+[ROADMAP.md](../ROADMAP.md) under the 0.11.0 release.
 
 ## Rules the user set
 
@@ -16,15 +17,16 @@ chat (profile claude-3), which owns the branches below. Branch states are as of 
 | Ask | Status | Branch | Notes |
 |---|---|---|---|
 | Turn on terminal access from the iPhone on the user's Mac | ✅ done | — | `remoteRunCommand: true` in `config.json` (Settings › Run commands from iPhone) |
-| Terminal session stays open between commands | ✅ committed | `feat/remote-shell` | See [terminal sessions](#terminal-sessions) |
-| Rename / archive / delete chats from the iPhone, per agent | 🚧 | `feat/chat-manage` | Mac side committed as WIP; iPhone side still to do. See [chat actions](#chat-actions-per-agent) |
-| Swipe a chat left / right to show its actions | 🚧 | `feat/chat-manage` | Chat list is a `ScrollView` + `LazyVStack`, so it needs a custom swipe row (`.swipeActions` only works in `List`) |
-| Scroll-to-bottom button in a chat | 🚧 | `feat/chat-screen` | Main tracks `atBottom` but never draws a button. Earlier work-in-progress was in `claude-watch-ios-chat` (on an old branch, never committed) |
-| Blank black page when a chat gets long | 🚧 | `feat/chat-screen` | Suspected: one huge `Text` per long reply with `.textSelection`; older pages inserted at index 0 under `.defaultScrollAnchor(.bottom)`; no cap on how many messages stay loaded |
-| iPhone performance | 🚧 | `feat/chat-screen` | Grouping recomputed on every redraw; one `messages` array re-renders the whole list; the markdown cache is keyed by full text, so streamed text is parsed again on every change |
-| Attachments in existing chats (replies) | ✅ merged | PR #19 | New chats already had them (PR #17) |
-| Mac keeps asking for the password (Keychain) | ✅ committed | `fix/keychain-prompts` | See [Keychain prompts](#keychain-prompts) |
-| "Did not go through, the question is still open on the Mac" | 🚧 | `fix/answer-reliability` | Find every way an answer is delivered and every way it fails. Give a clear cause on every failure, add fallbacks, and document them in `docs/ANSWER-DELIVERY.md` |
+| Terminal session stays open between commands | ✅ released | `feat/remote-shell` | See [terminal sessions](#terminal-sessions) |
+| Rename / archive / delete chats from the iPhone, per agent | ✅ released | `feat/chat-manage` | See [chat actions](#chat-actions-per-agent). The path for an open desktop window isn't checked against the real app yet |
+| Swipe a chat left / right to show its actions | ✅ released | `feat/chat-manage` | Chat list is a `ScrollView` + `LazyVStack`, so it needs a custom swipe row (`.swipeActions` only works in `List`) |
+| Scroll-to-bottom button in a chat | ✅ released | `feat/chat-screen` | Main tracks `atBottom` but never draws a button. Earlier work-in-progress was in `claude-watch-ios-chat` (on an old branch, never committed) |
+| Blank black page when a chat gets long | ✅ released | `feat/chat-screen` | Suspected: one huge `Text` per long reply with `.textSelection`; older pages inserted at index 0 under `.defaultScrollAnchor(.bottom)`; no cap on how many messages stay loaded |
+| iPhone performance | ✅ released | `feat/chat-screen` | Grouping recomputed on every redraw; one `messages` array re-renders the whole list; the markdown cache is keyed by full text, so streamed text is parsed again on every change |
+| Attachments in existing chats (replies) | ✅ released | PR #19 | New chats already had them (PR #17) |
+| A version history page, to show how far the apps have come | 📋 planned | — | Roadmap "Later"; [CHANGELOG.md](../CHANGELOG.md) is its source and is written now |
+| Mac keeps asking for the password (Keychain) | ✅ released | `fix/keychain-prompts` | See [Keychain prompts](#keychain-prompts) |
+| "Did not go through, the question is still open on the Mac" | ✅ released | `fix/answer-reliability` | Find every way an answer is delivered and every way it fails. Give a clear cause on every failure, add fallbacks, and document them in `docs/ANSWER-DELIVERY.md` |
 
 ## Terminal sessions
 
