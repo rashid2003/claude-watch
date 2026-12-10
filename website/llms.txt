@@ -18,7 +18,7 @@ Session Watch is made by Lajward, an independent developer. It is not affiliated
 ## Pages
 
 - [Home](https://swatch.lajward.dev/): what Session Watch does, with screenshots of the Mac and iPhone apps, and a short FAQ.
-- [Download](https://swatch.lajward.dev/download): the Mac app (version 0.9.0), the iPhone app's status, install steps and requirements.
+- [Download](https://swatch.lajward.dev/download): the Mac app (version 0.11.0), the iPhone app's status, install steps and requirements.
 - [Docs](https://swatch.lajward.dev/docs): getting started, pairing, relay or Tailscale, terminal sessions, the Claude desktop app, macOS permissions, several Macs, troubleshooting and uninstalling.
 - [Support](https://swatch.lajward.dev/support): contact, security reporting and the full FAQ.
 - [Privacy](https://swatch.lajward.dev/privacy): what the apps, the relay and the website read, store and send.

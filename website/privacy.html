@@ -40,7 +40,7 @@
 <header class="page-head">
   <span class="crumb"><a href="index.html">Home</a> / Privacy</span>
   <h1>Privacy.</h1>
-  <p class="dim">Updated 7 December 2026. This covers the Session Watch Mac app (0.9.0), the iPhone app (1.0), the relay and this website.</p>
+  <p class="dim">Updated 10 December 2026. This covers the Session Watch Mac app (0.11.0), the iPhone app (1.0), the relay and this website.</p>
 </header>
 
 <section>
@@ -67,17 +67,17 @@
       <li>There is no Session Watch account, and no analytics, tracking, advertising or crash reporting in the apps or on this site.</li>
       <li>Your chats are read on your Mac and sent to your iPhone end-to-end encrypted. The relay forwards ciphertext it cannot read.</li>
       <li>Notifications go through Apple's push service and carry a short summary of what needs you. They are encrypted on the way, but not end to end.</li>
-      <li>To show your usage figures, the Mac app asks Anthropic for them with the sign-in Claude Code already stored on your Mac.</li>
+      <li>Usage figures come from files Claude Code already writes on your Mac. Only if you turn it on for an account does the Mac app ask Anthropic for them, with the sign-in Claude Code stored.</li>
     </ul>
     <p>Session Watch is published by Lajward ("we"). Questions: <a href="mailto:hello@lajward.dev">hello@lajward.dev</a>.</p>
 
     <h2 id="mac">The Mac app</h2>
     <p><b>What it reads, on your Mac:</b> Claude Code's transcripts, session and settings files in <code>~/.claude</code>, in folders set with <code>CLAUDE_CONFIG_DIR</code> and in <code>~/.claude-*</code> folders; the Claude desktop app's files in <code>~/Library/Application Support/Claude</code> and <code>~/Claude-Profiles</code>; and a few environment variables of running Claude processes, to tell which window runs which chat. With your permission it reads the text of terminal tabs and desktop app windows to answer prompts. It does not record your screen.</p>
-    <p><b>What it writes, on your Mac:</b> its settings, the list of paired phones (with only a hash of each phone's token, and their push tokens), a log of actions taken from the phone, and logs of runs started from the phone, which include their output. All of this stays in <code>~/Library/Application Support/claude-watch</code>. It also adds hooks to Claude Code's <code>settings.json</code>, after saving a backup, so prompts reach your phone (<a href="docs.html#permissions">details</a>).</p>
+    <p><b>What it writes, on your Mac:</b> its settings, the list of paired phones (with only a hash of each phone's token, and their push tokens), a log of actions taken from the phone, logs of runs and commands started from the phone, which include their output, and photos and files you attach from the phone, which are deleted after 7 days. Chats you delete from the phone are moved to a folder there, not erased. All of this stays in <code>~/Library/Application Support/claude-watch</code>. It also adds hooks to Claude Code's <code>settings.json</code>, after saving a backup, so prompts reach your phone (<a href="docs.html#permissions">details</a>).</p>
     <p><b>What it sends:</b> nothing to us. It connects to the relay (if you use it), to Apple's push service (for notifications), to Anthropic (for usage figures, below), and to this website at launch and every six hours, to check for a newer version. That check sends no identifiers.</p>
 
     <h2 id="usage">Usage figures</h2>
-    <p>The Mac app shows the usage your Claude plan reports. To get it, it reads the sign-in token Claude Code stored on your Mac (in the Keychain or Claude Code's credentials file) and asks Anthropic's usage endpoint, about every five minutes per account. The token is sent only to Anthropic, never to us or the relay. Session Watch never sees or stores your password. Anthropic's own privacy policy covers that request.</p>
+    <p>The Mac app shows the usage your Claude plan reports. By default it reads the figures Claude Code itself last saw, from files on your Mac, and sends nothing. For an account where you choose <b>on request</b>, it also asks Anthropic's usage endpoint with the sign-in token Claude Code stored: from Claude Code's credentials file about every five minutes, or from the Keychain only once each time you click to read it. The token is sent only to Anthropic, never to us or the relay. Session Watch never sees or stores your password. Anthropic's own privacy policy covers that request.</p>
 
     <h2 id="relay">The relay</h2>
     <p>The relay (<code>relay.swatch.lajward.dev</code>) passes messages between your Mac and your phone when they are not on the same Tailscale network. It runs on Cloudflare.</p>

@@ -16,7 +16,8 @@ Date: 2026-12-07. Branch: `feat/website-design-b`. Builds on `2026-12-05-landing
 - iPhone: live chat stream, reply, stop, answer permission prompts and questions, approve plans; start a new chat (desktop window, background run, or new terminal); several Macs from one phone; home + lock screen widgets; Live Activity with Allow/Deny; actionable notifications; Face ID lock.
 - Connection: end-to-end encrypted relay (X25519 + ChaCha20-Poly1305, key pinned at pairing via QR + 6-digit code), or direct over Tailscale/local network. Mac opens no ports.
 - Mac extras: usage per account as the plan reports it, system health (memory, CPU, disk; quit/close idle windows), Buddy.
-- Not shipped (don't claim): attachments, Linux/server agent, Codex/Gemini/Cursor, Windows/Android, team plans.
+- Shipped since (0.10.0–0.11.0, claimable): photo/file attachments, terminal sessions that stay open, rename/archive/delete, sub-agent prompts.
+- Not shipped (don't claim): Linux/server agent, Codex/Gemini/Cursor, Windows/Android, team plans.
 
 ## Compliance rules (from vendor docs, 2026-12-07)
 - Never use Claude/Anthropic/OpenAI/Codex/Gemini/Google names or logos as part of our name or to imply affiliation; plain-text compatibility only ("works with Claude Code").

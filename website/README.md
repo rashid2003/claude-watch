@@ -28,13 +28,13 @@ assets/         site.css · landing.js · buddy.js (+ buddy/ sprite sheets) · c
 npx wrangler pages deploy website --project-name sessionwatch
 ```
 
-The site's domain is `https://swatch.lajward.dev/` (canonical links and `og:url` on every page). **Not deployed yet**.
+The site's domain is `https://swatch.lajward.dev/` (canonical links and `og:url` on every page). Live since 2026-12-10. The DMG is not in git: copy `website/` to a temp folder, put the notarized DMG at `downloads/SessionWatch.dmg`, and deploy that folder.
 
 ## Before launch
 
 | Where | What |
 |---|---|
-| `download.html` (`#dmg-link`) | Upload the notarized 0.9.0 DMG to `/downloads/SessionWatch.dmg`, and check the SHA-256 on the page against it. |
+| `download.html` (`#dmg-link`) | Each release: deploy the new notarized DMG as `/downloads/SessionWatch.dmg` and update the version, size and SHA-256 on the page. |
 | `download.html` (`#iphone`) | `TODO(go-live)`: App Store URL and Apple's official badge, once the app is live. No badge before that. |
 | `terms.html` (`#law`) | Governing law and venue: to be confirmed. |
 | Pro | The site says Pro is an in-app subscription in the iPhone app, priced in the App Store. Make sure that is true at launch; never put a price on the site. |

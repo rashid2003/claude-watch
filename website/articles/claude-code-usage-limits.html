@@ -133,13 +133,13 @@
 </figure>
 
 <h2 id="session-watch">How Session Watch gets the figures</h2>
-<p>Session Watch takes the figures from Anthropic. To show your usage, the Mac app asks Anthropic's usage endpoint, the same source Claude Code uses for <code>/usage</code>, with the sign-in Claude Code already stored on your Mac. It does this about every five minutes per account. The token is sent only to Anthropic, never to us or to the relay, and Session Watch never sees or stores your password. The <a href="../privacy.html#usage">privacy policy</a> describes this in full.</p>
+<p>Session Watch takes the figures from Anthropic. By default the Mac app shows the figures Claude Code itself last saw, read from files on your Mac. For an account you set to <b>on request</b>, it also asks Anthropic's usage endpoint, the same source Claude Code uses for <code>/usage</code>, with the sign-in Claude Code already stored on your Mac. The token is sent only to Anthropic, never to us or to the relay, and Session Watch never sees or stores your password. The <a href="../privacy.html#usage">privacy policy</a> describes this in full.</p>
 <p>The figures are for reading. Session Watch uses the Claude Code you installed, signed in to your own account, and your plan's terms and limits apply as usual. It does not raise or bypass any limit.</p>
 
 <h2 id="differ">Why the numbers can differ</h2>
 <p>If you compare the Mac app, <code>/usage</code> and claude.ai side by side, they won't always match to the percent. The usual reasons:</p>
 <ul>
-  <li><b>Timing.</b> Each place reads the figures at a different moment. Session Watch refreshes about every five minutes, so a busy session can move a few points in between.</li>
+  <li><b>Timing.</b> Each place reads the figures at a different moment. Session Watch shows the latest reading it has, so a busy session can move a few points in between.</li>
   <li><b>Local breakdowns.</b> The breakdown under <code>/usage</code> is computed from session history on that machine, so it doesn't include usage from other devices or claude.ai. The plan bars above it do.</li>
   <li><b>A new window.</b> Right after a reset, one place may still show the previous window until it next refreshes.</li>
 </ul>

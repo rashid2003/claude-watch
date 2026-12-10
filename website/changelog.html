@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Session Watch changelog</title>
-<meta name="description" content="What changed in each version of the Session Watch Mac app, up to 0.9.0.">
+<meta name="description" content="What changed in each version of the Session Watch Mac app, up to 0.11.0.">
 <link rel="canonical" href="https://swatch.lajward.dev/changelog">
 <meta property="og:title" content="Session Watch changelog">
-<meta property="og:description" content="What changed in each version of the Session Watch Mac app, up to 0.9.0.">
+<meta property="og:description" content="What changed in each version of the Session Watch Mac app, up to 0.11.0.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://swatch.lajward.dev/changelog">
 <meta property="og:image" content="https://swatch.lajward.dev/assets/og.png">
@@ -40,12 +40,33 @@
 <header class="page-head">
   <span class="crumb"><a href="index.html">Home</a> / Changelog</span>
   <h1>Changelog.</h1>
-  <p class="dim">What changed in each version of the Mac app. The latest is 0.9.0; the iPhone app is 1.0. <a href="download.html">Download</a>.</p>
+  <p class="dim">What changed in each version of the Mac app. The latest is 0.11.0; the iPhone app is 1.0. <a href="download.html">Download</a>.</p>
 </header>
 
 <section style="padding-top:clamp(32px,5vw,56px)">
+  <div class="release" id="v0-11-0">
+    <div class="ver"><b>0.11.0</b><span>9 December 2026</span><span class="badge badge-green" style="width:max-content">Latest</span></div>
+    <ul>
+      <li>Terminal sessions stay open. "Run command" on the phone opens a shell on the Mac: each reply runs the next command, ^C stops only the running job, and <code>exit</code> ends the session.</li>
+      <li>Rename, archive and delete chats from the phone. Swipe a chat left or right to see its actions.</li>
+      <li>When an answer can't be delivered, the phone says what happened and what you can do: take the chat over, continue it in the background, or open it on the Mac.</li>
+      <li>Long chats open without a blank page and scroll faster, with a button to jump to the end and a sheet for selecting text.</li>
+      <li>Sub-agents: their prompts are named and can be answered from the phone, they show as blocks in the chat, and their transcripts can be opened.</li>
+      <li>No more repeated Keychain password prompts on the Mac.</li>
+    </ul>
+  </div>
+
+  <div class="release" id="v0-10-0">
+    <div class="ver"><b>0.10.0</b><span>8 December 2026</span></div>
+    <ul>
+      <li>Attach photos and files from the phone, when starting a new chat or replying in one. The Mac keeps them for 7 days and gives Claude their paths.</li>
+      <li>Commands you run from the phone show in the chat list. Their output streams in, your replies are typed into the window, and ^C stops them.</li>
+      <li>Fewer "answer on the Mac" prompts, and when one appears the phone says why.</li>
+    </ul>
+  </div>
+
   <div class="release" id="v0-9-0">
-    <div class="ver"><b>0.9.0</b><span>6 December 2026</span><span class="badge badge-green" style="width:max-content">Latest</span></div>
+    <div class="ver"><b>0.9.0</b><span>6 December 2026</span></div>
     <ul>
       <li>Live sync: each Mac keeps one live connection to the phone and sends only what changed, so chats update on the phone almost as soon as they change on the Mac.</li>
       <li>Updates are driven by file changes and Claude Code's own hooks instead of polling.</li>
