@@ -1,0 +1,17 @@
+{
+  "blobby-sleeping": {"frames": 60, "fps": 15.0000, "seconds": 4.0000, "size": 200},
+  "blobby-busy": {"frames": 64, "fps": 23.7671, "seconds": 2.6928, "size": 200},
+  "blobby-needsyou": {"frames": 75, "fps": 23.8732, "seconds": 3.1416, "size": 200},
+  "blobby-celebrating": {"frames": 25, "fps": 23.8732, "seconds": 1.0472, "size": 200},
+  "blobby-error": {"frames": 40, "fps": 24.0000, "seconds": 1.6667, "size": 200},
+  "pixel-sleeping": {"frames": 60, "fps": 15.0000, "seconds": 4.0000, "size": 200},
+  "pixel-busy": {"frames": 64, "fps": 23.7671, "seconds": 2.6928, "size": 200},
+  "pixel-needsyou": {"frames": 75, "fps": 23.8732, "seconds": 3.1416, "size": 200},
+  "pixel-celebrating": {"frames": 25, "fps": 23.8732, "seconds": 1.0472, "size": 200},
+  "pixel-error": {"frames": 40, "fps": 24.0000, "seconds": 1.6667, "size": 200},
+  "bolt-sleeping": {"frames": 60, "fps": 15.0000, "seconds": 4.0000, "size": 200},
+  "bolt-busy": {"frames": 64, "fps": 23.7671, "seconds": 2.6928, "size": 200},
+  "bolt-needsyou": {"frames": 75, "fps": 23.8732, "seconds": 3.1416, "size": 200},
+  "bolt-celebrating": {"frames": 25, "fps": 23.8732, "seconds": 1.0472, "size": 200},
+  "bolt-error": {"frames": 40, "fps": 24.0000, "seconds": 1.6667, "size": 200}
+}

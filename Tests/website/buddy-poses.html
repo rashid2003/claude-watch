@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>buddy poses</title>
+<!-- Every character × mood × pose from website/assets/buddy.js. Add ?still to hold frame 0 of each
+     sheet, which is what `render-buddy compare` draws natively for a side-by-side check. -->
+<style>
+  body{margin:0;background:#0d0c10;color:#f5f3f0;font:13px -apple-system,system-ui,sans-serif;padding:20px}
+  .row{display:flex;gap:18px;align-items:end;margin-bottom:18px}
+  .cell{width:110px;text-align:center}.h{width:110px;height:110px}
+  #err{color:#e66666;font-weight:700}
+</style></head><body>
+<div id="err"></div><div id="grid"></div>
+<script src="../../website/assets/buddy.js"></script>
+<script>
+  var grid = document.getElementById("grid"), err = document.getElementById("err");
+  var still = /[?&]still\b/.test(location.search);
+  try {
+    ["blobby", "pixel", "bolt"].forEach(function (c) {
+      var row = document.createElement("div"); row.className = "row";
+      [["busy", null, false], ["busy", null, true], ["busy", "walk", false], ["busy", "sit", false],
+       ["celebrating", "wave", false], ["needsyou", null, false], ["sleeping", null, false], ["error", null, false]]
+      .forEach(function (s) {
+        var cell = document.createElement("div"); cell.className = "cell";
+        var h = document.createElement("div"); h.className = "h"; cell.appendChild(h);
+        if (still) h.setAttribute("data-buddy-still", "");
+        cell.appendChild(document.createTextNode(c + " " + s[0] + (s[1] ? " " + s[1] : "") + (s[2] ? " left" : "")));
+        row.appendChild(cell);
+        Buddy.mount(h, c, s[0]);
+        Buddy.setFacing(h, s[2]);
+        Buddy.setPose(h, s[1]);
+        Buddy.look(h, s[2] ? -1 : 1, 0.5);
+      });
+      grid.appendChild(row);
+    });
+    setTimeout(function () {
+      var missing = [].filter.call(document.querySelectorAll(".b-sprite"), function (s) { return !s.style.backgroundImage; });
+      if (missing.length) err.textContent = "ERROR: " + missing.length + " sprite sheets did not load";
+    }, 400);
+  } catch (e) { err.textContent = "ERROR: " + e.message; }
+</script></body></html>
