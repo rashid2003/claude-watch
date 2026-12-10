@@ -3,9 +3,9 @@
   "platforms": {
     "mac": {
       "minimumVersion": "0.1.0",
-      "latestVersion": "0.9.0",
-      "downloadURL": "https://swatch.lajward.dev/download.html",
-      "releaseNotes": null
+      "latestVersion": "0.11.0",
+      "downloadURL": "https://swatch.lajward.dev/download",
+      "releaseNotes": "Terminal sessions that stay open, rename, archive and delete chats from the iPhone, clearer answer failures, sub-agents, and no more Keychain prompts."
     },
     "ios": {
       "minimumVersion": "1.0",
