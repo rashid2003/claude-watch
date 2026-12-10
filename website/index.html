@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Session Watch: follow and steer Claude Code from your iPhone</title>
+<meta name="description" content="Session Watch for iPhone and Mac streams your Claude Code sessions to your phone. Read along, reply, answer prompts, approve plans and start new chats.">
+<link rel="canonical" href="https://swatch.lajward.dev/">
+<meta property="og:title" content="Session Watch: your coding-agent sessions, on your iPhone">
+<meta property="og:description" content="Follow the Claude Code sessions on your Mac from your iPhone. Reply, answer prompts, approve plans and start new chats, end-to-end encrypted.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://swatch.lajward.dev/">
+<meta property="og:image" content="https://swatch.lajward.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="assets/site.css">
+<script>
+document.documentElement.classList.add("js");
+/* The visitor's Buddy for this visit (companion.js and the hero share it), and its busy sheet: the only one fetched up front. */
+(function () {
+  var all = ["blobby", "pixel", "bolt"], c;
+  try { c = sessionStorage.getItem("sw-buddy-char"); } catch (e) {}
+  if (all.indexOf(c) < 0) { c = all[Math.floor(Math.random() * 3)]; try { sessionStorage.setItem("sw-buddy-char", c); } catch (e) {} }
+  document.documentElement.setAttribute("data-buddy-char", c);
+  var l = document.createElement("link");
+  l.rel = "preload"; l.as = "image"; l.href = "assets/buddy/" + c + "-busy.webp";
+  document.head.appendChild(l);
+})();
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "@id": "https://swatch.lajward.dev/#org",
+  "name": "Lajward",
+  "url": "https://swatch.lajward.dev/",
+  "email": "hello@lajward.dev",
+  "logo": "https://swatch.lajward.dev/assets/icon-512.png"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "@id": "https://swatch.lajward.dev/#site",
+  "name": "Session Watch",
+  "url": "https://swatch.lajward.dev/",
+  "inLanguage": "en",
+  "publisher": {
+    "@id": "https://swatch.lajward.dev/#org"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "@id": "https://swatch.lajward.dev/#app",
+  "name": "Session Watch",
+  "description": "Follow and steer the Claude Code sessions on your Mac from your iPhone: read them as they stream, reply, answer permission prompts, approve plans and start new chats, end-to-end encrypted.",
+  "url": "https://swatch.lajward.dev/",
+  "image": "https://swatch.lajward.dev/assets/icon-512.png",
+  "screenshot": "https://swatch.lajward.dev/assets/shots/mac-chats.png",
+  "operatingSystem": "macOS 14, iOS 18",
+  "applicationCategory": "DeveloperApplication",
+  "softwareVersion": "0.11.0",
+  "publisher": {
+    "@id": "https://swatch.lajward.dev/#org"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What does Session Watch do?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It lets you follow and steer the Claude Code sessions on your Mac from your iPhone. You can read a session as it streams, reply, stop it, answer permission prompts and questions, approve plans and start new chats. The Mac app runs in the menu bar and does the work on your Mac."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which agents does it work with?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Claude Code today, both in the terminal and as Code sessions in the Claude desktop app. Support for Codex and Gemini CLI is planned, with no date yet."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does my code go through your servers?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Only as encrypted messages the relay cannot read. The keys are made on your devices and pinned when you pair, so the relay forwards ciphertext. If you'd rather not use the relay at all, connect directly over Tailscale. Notifications are the exception: they go through Apple's push service and carry a short summary, such as the chat title and the command waiting for you. Privacy in full."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does my Mac have to stay on?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Your sessions run on your Mac, so it needs to be on and online for the phone to reach them. While a chat is working, Session Watch keeps the Mac from going to sleep on its own. A Mac mini at home works well for this."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need an account?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. There is no Session Watch account; you pair your phone with a QR code and a 6-digit code. Claude Code stays signed in to your own account on your Mac, and Session Watch never sees or stores your password."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How much does it cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The Mac app is free to download. Session Watch Pro is an in-app subscription in the iPhone app, billed by Apple; the price is shown in the App Store."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why isn't the Mac app in the Mac App Store?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Because the App Store sandbox would stop it from doing its job. It needs to read Claude Code's files in your home folder and use Accessibility to answer prompts in desktop app windows, which sandboxed apps can't do. It ships as a signed, notarized download instead."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is Session Watch made by Anthropic?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Session Watch is an independent product, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<nav class="nav" id="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="#top"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
+    <div class="nav-links">
+      <a href="#follow">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="articles/">Guides</a>
+      <a href="support.html">Support</a>
+      <a class="btn btn-white btn-sm" href="download.html">Download</a>
+    </div>
+  </div>
+</nav>
+
+<div class="glow-bg" aria-hidden="true"></div>
+
+<main id="top">
+
+<!-- ================= HERO ================= -->
+<header class="hero">
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <span class="kicker reveal">Session Watch for iPhone and Mac</span>
+      <h1 class="reveal">Follow and steer your coding agent from your&nbsp;<em>iPhone.</em></h1>
+      <p class="lede reveal d1">Session Watch streams the Claude Code sessions running on your Mac to your phone. Read along as they work, answer a permission prompt, approve a plan or start a new chat, from wherever you are.</p>
+      <div class="ctas reveal d2">
+        <a class="btn btn-white btn-cta" href="download.html"><svg class="apple" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2.1-.9-3.4-.9C3.5 4.8 1.9 5.8 1 7.4c-1.9 3.2-.5 8 1.3 10.6.9 1.3 1.9 2.7 3.3 2.6 1.3-.1 1.8-.8 3.4-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.9-1.1-2.9-4.4zM11.5 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg>Download for Mac</a>
+        <a class="btn btn-ghost" href="#follow">See how it works <span class="chev" aria-hidden="true">›</span></a>
+      </div>
+      <p class="hero-note reveal d2">Free Mac app · macOS 14+ · iPhone app coming to the App Store</p>
+      <ul class="agents reveal d3" aria-label="Works with">
+        <li class="agent live"><span class="agent-dot" aria-hidden="true"></span>Claude Code + desktop app<em>Supported</em></li>
+        <li class="agent soon">Codex<em>Planned</em></li>
+        <li class="agent soon">Gemini CLI<em>Planned</em></li>
+      </ul>
+    </div>
+
+    <div class="hero-art reveal d2">
+      <figure class="shot shot-mac hero-shot">
+        <picture><source type="image/webp" srcset="assets/shots/mac-chats.webp"><img src="assets/shots/mac-chats.png" width="2080" height="1720" decoding="async" alt="The Session Watch window on the Mac: three accounts across the top, then chats grouped into needs you, working and recent. Tune the relay timeouts, on Labs, needs you."></picture>
+        <picture class="hero-pet"><source type="image/webp" srcset="assets/shots/buddy-pet.webp"><img src="assets/shots/buddy-pet.png" width="420" height="356" decoding="async" alt="Buddy waving under an orange speech bubble: Tune the relay timeouts, npx wrangler deploy --env staging."></picture>
+      </figure>
+
+      <!-- The prompt that "Tune the relay timeouts" (needs you, in the shot) is waiting on, answered
+           from the phone. The markup is the prompt; landing.js plays the tap on Allow (not with reduced motion). -->
+      <div class="prompt-card" id="prompt-card" role="img" aria-label="On the iPhone: Tune the relay timeouts, on Labs, asks to run the Bash command npx wrangler deploy --env staging, with Allow, Always and Deny buttons.">
+        <div class="pc-head">
+          <span class="pc-chat"><b>Tune the relay timeouts</b><span>Labs · relay</span></span>
+          <span class="pc-ago">3m ago</span>
+        </div>
+        <div class="pc-ask"><i aria-hidden="true">◆</i>needs you · Bash</div>
+        <code class="pc-cmd">npx wrangler deploy --env staging</code>
+        <div class="pc-btns">
+          <span class="pc-allow">allow</span><span class="pc-always">always</span><span class="pc-deny">deny</span>
+        </div>
+        <div class="pc-done"><span aria-hidden="true">✓</span> Allowed from iPhone · running</div>
+        <div class="pc-foot"><span class="pc-buddy" data-buddy="current" data-mood="needsyou"></span><span>a chat needs you</span></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ================= FOLLOW ================= -->
+<section class="sec wrap" id="follow">
+  <div class="split">
+    <div class="split-copy reveal">
+      <span class="kicker">Follow along</span>
+      <h2>Every session on your Mac, live on your phone.</h2>
+      <p class="intro">Open a chat and watch it stream: the prompt, each tool call, each edit, and the reply as it is written. Send the next message, queue one for when it finishes, or stop it.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <div class="phones phones-split">
+        <figure class="iphone side">
+          <picture><source type="image/webp" srcset="assets/shots/ios-chats.webp"><img src="assets/shots/ios-chats.png" width="804" height="1748" loading="lazy" decoding="async" alt="The iPhone app's chat list: Buddy says a chat needs you, Tune the relay timeouts, waiting on npx wrangler deploy --env staging. Below, chats grouped into needs you and working."></picture>
+        </figure>
+        <figure class="iphone">
+          <picture><source type="image/webp" srcset="assets/shots/ios-chat.webp"><img src="assets/shots/ios-chat.png" width="804" height="1748" loading="lazy" decoding="async" alt="A chat on the iPhone, iOS pairing flow: the task asks why pairing over the relay drops after a minute; Claude reads relay/src/room.ts, finds the idle timeout and edits the file. A stop button and a message field are at the bottom."></picture>
+        </figure>
+      </div>
+    </div>
+  </div>
+  <div class="feats f3 reveal d2">
+    <div class="feat"><h3><span class="fi">▸</span>Live, as it happens</h3><p>Text, tool calls and edits stream in while the session runs, with its running tasks on top.</p></div>
+    <div class="feat"><h3><span class="fi">↩</span>Reply or queue</h3><p>Send a message now, or queue it to go when the agent finishes its turn.</p></div>
+    <div class="feat"><h3><span class="fi">■</span>Stop</h3><p>Something going the wrong way? Stop the turn from your phone.</p></div>
+  </div>
+</section>
+
+<!-- ================= PROMPTS ================= -->
+<section class="sec wrap" id="prompts">
+  <div class="split split-flip">
+    <div class="split-copy reveal">
+      <span class="kicker">Prompts and plans</span>
+      <h2>Say yes from the lock screen. Or no.</h2>
+      <p class="intro">When a session asks to run a command, asks you a question or has a plan ready, your phone tells you. Answer from the notification, from the Live Activity, or in the chat, and the session carries on.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <div class="phones phones-split">
+        <figure class="iphone">
+          <picture><source type="image/webp" srcset="assets/shots/ios-prompt.webp"><img src="assets/shots/ios-prompt.png" width="804" height="1748" loading="lazy" decoding="async" alt="A chat on the iPhone, Tune the relay timeouts: Claude has found the idle-socket bug and needs permission to run the Bash command npx wrangler deploy --env staging, with allow, always and deny buttons."></picture>
+        </figure>
+      </div>
+    </div>
+  </div>
+  <div class="feats reveal d2">
+    <div class="feat"><h3><span class="fi">✓</span>Permission prompts</h3><p>Allow once, always allow, or deny, with the full command in front of you.</p></div>
+    <div class="feat"><h3><span class="fi">?</span>Questions</h3><p>When the agent asks you to choose, see the options and pick one.</p></div>
+    <div class="feat"><h3><span class="fi">✢</span>Plans</h3><p>Read the plan and approve it, in the chat or straight from the notification.</p></div>
+    <div class="feat"><h3><span class="fi">◐</span>Lock screen</h3><p>Actionable notifications, a Live Activity with Allow and Deny, and home and lock screen widgets.</p></div>
+  </div>
+</section>
+
+<!-- ================= START + MACS ================= -->
+<section class="sec wrap" id="start">
+  <div class="split">
+    <div class="split-copy reveal">
+      <span class="kicker">New chats, any Mac</span>
+      <h2>Start the next task before you get back to your desk.</h2>
+      <p class="intro">Pick a Mac and a folder, type the task, and choose where it runs: in a Claude desktop app window, as a background run, or in a new terminal window. Pair your laptop, your desk Mac and the Mac mini in the closet, and switch between them in the app.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <div class="phones phones-split">
+        <figure class="iphone">
+          <picture><source type="image/webp" srcset="assets/shots/ios-mac.webp"><img src="assets/shots/ios-mac.png" width="804" height="1748" loading="lazy" decoding="async" alt="The Mac tab on the iPhone for a MacBook Pro: memory, swap, CPU and disk with trends, the top apps, and buttons to close idle Claude windows or free up disk. The link shows live."></picture>
+        </figure>
+      </div>
+    </div>
+  </div>
+  <div class="feats f3 reveal d2">
+    <div class="feat"><h3><span class="fi">+</span>Three ways to start</h3><p>A desktop app window, a background run, or a new terminal window on the Mac.</p></div>
+    <div class="feat"><h3><span class="fi">▤</span>Several Macs, one phone</h3><p>Each paired Mac has its own chats and its own status. Switch with a tap.</p></div>
+    <div class="feat"><h3><span class="fi">◍</span>Keep an eye on the Mac</h3><p>Memory, CPU and disk at a glance, and close idle windows when it runs low.</p></div>
+  </div>
+</section>
+
+<!-- ================= PRIVACY ================= -->
+<section class="sec wrap" id="privacy">
+  <div class="center reveal">
+    <svg class="shield" viewBox="0 0 76 76" aria-hidden="true"><defs><linearGradient id="shg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f3c7b4"/><stop offset="1" stop-color="#d97757"/></linearGradient></defs><path d="M38 6l26 10v18c0 17-11 29-26 36C23 63 12 51 12 34V16z" fill="none" stroke="url(#shg)" stroke-width="3" stroke-linejoin="round"/><rect x="29" y="34" width="18" height="14" rx="3" fill="url(#shg)"/><path d="M32 34v-4a6 6 0 0112 0v4" fill="none" stroke="url(#shg)" stroke-width="3"/></svg>
+    <span class="kicker">Private by design</span>
+    <h2>Your chats are encrypted from your Mac to your phone.</h2>
+    <p class="intro">The phone and the Mac talk over an end-to-end encrypted channel. The relay in the middle forwards messages it cannot read, and you can skip it entirely with Tailscale. No analytics, no tracking, no Session Watch account.</p>
+  </div>
+  <div class="priv">
+    <div class="ptile reveal"><strong>E2E</strong><span><code>X25519</code> + <code>ChaCha20-Poly1305</code>, with the Mac's key pinned at pairing.</span></div>
+    <div class="ptile reveal d1"><strong>0 public ports</strong><span>on your Mac. It dials out to the relay.</span></div>
+    <div class="ptile reveal d2"><strong>Direct</strong><span>Over your own Tailscale network, if you'd rather not use the relay.</span></div>
+    <div class="ptile reveal d3"><strong>Face ID</strong><span>Lock the iPhone app so nobody else can read your chats.</span></div>
+  </div>
+</section>
+
+<!-- ================= MAC APP ================= -->
+<section class="sec wrap" id="mac">
+  <div class="split split-flip">
+    <div class="split-copy reveal">
+      <span class="kicker">The Mac app</span>
+      <h2>A quiet menu-bar app that does the listening.</h2>
+      <p class="intro">The Mac app reads your sessions from the files Claude Code already writes on your Mac and keeps the phone in step. It also watches the Mac itself: memory, CPU and disk, with the apps using the most, so a long run doesn't stall on a full disk.</p>
+    </div>
+    <div class="split-shot reveal d1">
+      <figure class="shot shot-mac">
+        <picture><source type="image/webp" srcset="assets/shots/mac-health.webp"><img src="assets/shots/mac-health.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The System view in the Mac app: the Mac is under pressure, with swap at 8 GB of 10 GB. Memory, swap, CPU load and disk are shown as bars with 30-minute trends, then the top apps with Quit buttons, and actions to close idle Claude windows or free up disk."></picture>
+      </figure>
+    </div>
+  </div>
+  <div class="feats f3 reveal d2">
+    <div class="feat"><h3><span class="fi">✻</span>Finds your sessions</h3><p>Claude Code in any terminal and Code sessions in the Claude desktop app, read locally.</p></div>
+    <div class="feat"><h3><span class="fi">◍</span>System health</h3><p>Memory, CPU and disk, with a nudge when it gets tight. Quit apps or close idle windows.</p></div>
+    <div class="feat"><h3><span class="fi">▸</span>Usage, as your plan reports it</h3><p>The usage figures your Claude plan reports, per account, in one place.</p></div>
+  </div>
+</section>
+
+<!-- ================= BUDDY ================= -->
+<section class="sec wrap" id="buddy">
+  <div class="bd">
+    <div class="bd-stage reveal">
+      <figure class="stage" id="stage">
+        <div class="stage-spot"><div class="stage-ghost" aria-hidden="true"></div><div class="stage-host"></div><span class="stage-say" aria-hidden="true">Home!</span></div>
+        <figcaption><b class="stage-name">Blobby</b><span class="stage-desc">The mint blob. Soft, loyal, a little dramatic.</span><em class="stage-away"></em></figcaption>
+      </figure>
+    </div>
+    <div class="bd-copy reveal d1">
+      <span class="kicker">Buddy</span>
+      <h2>A little friend who knows what your chats are doing.</h2>
+      <p class="intro">Buddy lives above your Dock, in the menu bar or on the Dock tile. It walks while chats work, sleeps when all is quiet, and jumps up waving when a chat needs you. Click it and you're in that chat. On iPhone, Buddy sits above your chat list.</p>
+
+      <div class="bd-opt">
+        <h3 class="bd-label" id="bd-char">Character</h3>
+        <div class="pick" role="group" aria-labelledby="bd-char">
+          <button type="button" class="pick-c" data-char="blobby" aria-pressed="false"><span class="pick-av"></span><b>Blobby</b></button>
+          <button type="button" class="pick-c" data-char="pixel" aria-pressed="false"><span class="pick-av"></span><b>Pixel</b></button>
+          <button type="button" class="pick-c" data-char="bolt" aria-pressed="false"><span class="pick-av"></span><b>Bolt</b></button>
+        </div>
+      </div>
+
+      <div class="bd-opt">
+        <h3 class="bd-label" id="bd-mood">Preview a mood</h3>
+        <div class="moods" role="group" aria-labelledby="bd-mood">
+          <button type="button" data-mood="sleeping" aria-pressed="false">Sleeping</button>
+          <button type="button" data-mood="busy" aria-pressed="true">Working</button>
+          <button type="button" data-mood="needsyou" aria-pressed="false">Needs you</button>
+          <button type="button" data-mood="celebrating" aria-pressed="false">Celebrating</button>
+          <button type="button" data-mood="error" aria-pressed="false">Error</button>
+        </div>
+      </div>
+
+      <div class="bd-opt bd-prefs">
+        <h3 class="bd-label">On this page, as in the app's settings</h3>
+        <label class="tgl"><input type="checkbox" role="switch" data-pref="pet" checked><span class="tgl-ui" aria-hidden="true"></span>On the screen</label>
+        <label class="tgl"><input type="checkbox" role="switch" data-pref="walks" checked><span class="tgl-ui" aria-hidden="true"></span>Walks around while chats work</label>
+        <label class="tgl"><input type="checkbox" role="switch" data-pref="bubble" checked><span class="tgl-ui" aria-hidden="true"></span>Speech bubble with the chat name</label>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= WORKS WITH ================= -->
+<section class="sec wrap" id="works">
+  <div class="center reveal">
+    <span class="kicker">Works with</span>
+    <h2>The agent you already use, on the Mac you already own.</h2>
+    <p class="intro">Session Watch uses the agent you installed, signed in to your own account. It never sees or stores your password, and your plan's terms and limits apply as they always do.</p>
+  </div>
+  <ul class="works reveal d1" aria-label="Agents and machines">
+    <li class="live"><b>Claude Code</b><span>in any terminal</span><em>Supported</em></li>
+    <li class="live"><b>Claude desktop app</b><span>Code sessions</span><em>Supported</em></li>
+    <li class="live"><b>Any Mac you own</b><span>laptop, desk Mac, Mac mini</span><em>Supported</em></li>
+    <li class="soon"><b>Codex</b><span>&nbsp;</span><em>Planned</em></li>
+    <li class="soon"><b>Gemini CLI</b><span>&nbsp;</span><em>Planned</em></li>
+    <li class="soon"><b>Linux servers</b><span>&nbsp;</span><em>Planned</em></li>
+  </ul>
+</section>
+
+<!-- ================= FAQ ================= -->
+<section class="sec wrap" id="faq">
+  <div class="center reveal">
+    <span class="kicker">FAQ</span>
+    <h2>Questions people ask.</h2>
+  </div>
+  <div class="faq reveal d1">
+    <details>
+      <summary>What does Session Watch do?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>It lets you follow and steer the Claude Code sessions on your Mac from your iPhone. You can read a session as it streams, reply, stop it, answer permission prompts and questions, approve plans and start new chats. The Mac app runs in the menu bar and does the work on your Mac.</p></div>
+    </details>
+    <details>
+      <summary>Which agents does it work with?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Claude Code today, both in the terminal and as Code sessions in the Claude desktop app. Support for Codex and Gemini CLI is planned, with no date yet.</p></div>
+    </details>
+    <details>
+      <summary>Does my code go through your servers?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Only as encrypted messages the relay cannot read. The keys are made on your devices and pinned when you pair, so the relay forwards ciphertext. If you'd rather not use the relay at all, connect directly over Tailscale. Notifications are the exception: they go through Apple's push service and carry a short summary, such as the chat title and the command waiting for you. <a href="privacy.html">Privacy in full.</a></p></div>
+    </details>
+    <details>
+      <summary>Does my Mac have to stay on?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Yes. Your sessions run on your Mac, so it needs to be on and online for the phone to reach them. While a chat is working, Session Watch keeps the Mac from going to sleep on its own. A Mac mini at home works well for this.</p></div>
+    </details>
+    <details>
+      <summary>Do I need an account?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>No. There is no Session Watch account; you pair your phone with a QR code and a 6-digit code. Claude Code stays signed in to your own account on your Mac, and Session Watch never sees or stores your password.</p></div>
+    </details>
+    <details>
+      <summary>How much does it cost?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>The Mac app is free to download. Session Watch Pro is an in-app subscription in the iPhone app, billed by Apple; the price is shown in the App Store.</p></div>
+    </details>
+    <details>
+      <summary>Why isn't the Mac app in the Mac App Store?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>Because the App Store sandbox would stop it from doing its job. It needs to read Claude Code's files in your home folder and use Accessibility to answer prompts in desktop app windows, which sandboxed apps can't do. It ships as a signed, notarized download instead.</p></div>
+    </details>
+    <details>
+      <summary>Is Session Watch made by Anthropic?<span class="pm" aria-hidden="true"></span></summary>
+      <div class="ans"><p>No. Session Watch is an independent product, not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC.</p></div>
+    </details>
+  </div>
+</section>
+
+<!-- ================= FINAL CTA ================= -->
+<section class="final wrap" id="get">
+  <h2 class="reveal">Leave the desk. Keep the session.</h2>
+  <p class="reveal d1">Free Mac app for macOS 14 or newer, signed and notarized. iPhone app coming to the App Store.</p>
+  <div class="ctas reveal d2">
+    <a class="btn btn-white" href="download.html"><svg class="apple" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2.1-.9-3.4-.9C3.5 4.8 1.9 5.8 1 7.4c-1.9 3.2-.5 8 1.3 10.6.9 1.3 1.9 2.7 3.3 2.6 1.3-.1 1.8-.8 3.4-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.9-1.1-2.9-4.4zM11.5 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg>Download for Mac</a>
+    <a class="btn btn-ghost" href="docs.html">Read the docs <span class="chev" aria-hidden="true">›</span></a>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="download.html">Download</a><a href="docs.html">Docs</a><a href="articles/">Guides</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+      </nav>
+    </div>
+    <p class="legal" id="notice">© 2026 Lajward. Session Watch is an independent product and is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC; Codex is a trademark of OpenAI; Gemini is a trademark of Google LLC. All other marks belong to their owners. Your use of any agent stays under its provider's terms and your plan's limits; Session Watch does not raise or bypass any limit. Apple, iPhone and Mac are trademarks of Apple Inc., registered in the U.S. and other countries.</p>
+  </div>
+</footer>
+
+<script src="assets/landing.js"></script>
+<script src="assets/buddy.js"></script>
+<script src="assets/companion-core.js"></script>
+<script src="assets/companion.js"></script>
+
+</body>
+</html>

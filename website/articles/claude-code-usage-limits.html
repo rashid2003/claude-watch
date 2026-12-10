@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Claude Code usage: the 5-hour and weekly numbers</title>
+<meta name="description" content="What the 5-hour and weekly usage figures for Claude Code mean, where to read them and why they can differ, with links to Anthropic's own help pages.">
+<link rel="canonical" href="https://swatch.lajward.dev/articles/claude-code-usage-limits">
+<meta property="og:site_name" content="Session Watch">
+<meta property="og:title" content="Claude Code usage: the 5-hour and weekly numbers">
+<meta property="og:description" content="What the 5-hour and weekly usage figures for Claude Code mean, where to read them and why they can differ, with links to Anthropic's own help pages.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://swatch.lajward.dev/articles/claude-code-usage-limits">
+<meta property="og:image" content="https://swatch.lajward.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Session Watch: follow and steer your coding agent from your iPhone.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="../assets/icon-180.png">
+<link rel="stylesheet" href="../assets/site.css">
+<script>document.documentElement.classList.add("js");</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "Reading your Claude Code usage: what the 5-hour and weekly numbers mean",
+  "description": "What the 5-hour and weekly usage figures for Claude Code mean, where to read them and why they can differ, with links to Anthropic's own help pages.",
+  "image": [
+    "https://swatch.lajward.dev/assets/og.png"
+  ],
+  "datePublished": "2026-12-07",
+  "dateModified": "2026-12-07",
+  "inLanguage": "en",
+  "mainEntityOfPage": "https://swatch.lajward.dev/articles/claude-code-usage-limits",
+  "author": {
+    "@type": "Organization",
+    "@id": "https://swatch.lajward.dev/#org",
+    "name": "Lajward",
+    "url": "https://swatch.lajward.dev/",
+    "email": "hello@lajward.dev",
+    "logo": "https://swatch.lajward.dev/assets/icon-512.png"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "@id": "https://swatch.lajward.dev/#org",
+    "name": "Lajward",
+    "url": "https://swatch.lajward.dev/",
+    "email": "hello@lajward.dev",
+    "logo": "https://swatch.lajward.dev/assets/icon-512.png"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://swatch.lajward.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Guides",
+      "item": "https://swatch.lajward.dev/articles/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Claude Code usage: the 5-hour and weekly numbers",
+      "item": "https://swatch.lajward.dev/articles/claude-code-usage-limits"
+    }
+  ]
+}
+</script>
+<meta property="article:modified_time" content="2026-12-07">
+</head>
+<body>
+
+<nav class="nav" id="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="../index.html"><img class="brand-icon" src="../assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
+    <div class="nav-links">
+      <a href="../index.html#follow">Features</a>
+      <a href="../docs.html">Docs</a>
+      <a href="index.html" aria-current="page">Guides</a>
+      <a href="../support.html">Support</a>
+      <a class="btn btn-white btn-sm" href="../download.html">Download</a>
+    </div>
+  </div>
+</nav>
+<div class="glow-bg" aria-hidden="true"></div>
+
+<main class="page">
+<div class="wrap">
+<article class="article">
+<header class="page-head">
+  <span class="crumb"><a href="../index.html">Home</a> / <a href="index.html">Guides</a> / Usage numbers</span>
+  <h1>Reading your Claude Code usage: what the 5-hour and weekly numbers mean</h1>
+  <p class="article-meta">Last updated <time datetime="2026-12-07">7 December 2026</time> · 4 min read</p>
+</header>
+
+<div class="prose article-body">
+<p class="answer">On Claude's paid plans, Claude Code usage is measured against two limits: a session limit over a five-hour window, and a weekly limit. Each is shown as the percentage you have used so far, with the time it resets. You can see both with the <code>/usage</code> command in Claude Code or under Settings &gt; Usage on claude.ai, and the Session Watch Mac app shows the same figures as your plan reports them.</p>
+
+<p>This guide explains what the two numbers describe, where to read them and why they can look different in different places. Plans and limits are Anthropic's to set and they change from time to time, so for the current details always check <a href="#sources">Anthropic's own pages</a>, linked below.</p>
+
+<h2 id="five-hour">The 5-hour number</h2>
+<p>The first figure is your session usage. According to Anthropic's help center, a session covers a five-hour window that starts with your first message, and the figure shows how much of your plan's session limit you have used in that window. When the window ends, the figure starts again from zero.</p>
+<p>In practice this is the number that moves quickly. A long task with many tool calls, a large codebase in context or several sessions running side by side all add to it within the same window. Anthropic's pages list what makes a request use more, such as conversation length, tool use, model choice and multi-step tasks.</p>
+
+<h2 id="weekly">The weekly number</h2>
+<p>The second figure is your weekly usage: how much of your plan's weekly limit you have used. Anthropic describes it as resetting once a week, at a time set for your account, which is why the reset time shows a day as well as an hour. On some plans there is also a separate weekly figure for particular models.</p>
+<p>The two limits are separate and both apply. You can have room left in the current five-hour window and still reach the weekly limit, or the other way around. Plans also differ in which limits they have; Anthropic's pages say which apply to yours.</p>
+
+<h2 id="shared">What counts toward them</h2>
+<p>Anthropic's help center says your usage of Claude on the web, the desktop app, the mobile apps and Claude Code all counts toward the same limits. So a long chat on claude.ai in the morning shows up in the numbers you see in Claude Code in the afternoon. Each account has its own figures: if you use Claude Code with two different accounts, each one has its own two numbers.</p>
+
+<h2 id="read">Where to read them</h2>
+<ol>
+  <li><b>In Claude Code.</b> Run <code>/usage</code> at the Claude Code prompt. On a subscription plan it shows your plan usage bars, along with a breakdown of recent usage on that machine.</li>
+  <li><b>On claude.ai.</b> Go to Settings &gt; Usage. It shows the current session, the weekly figure and when each resets.</li>
+  <li><b>In Session Watch.</b> The Mac app shows each Claude Code account signed in on your Mac with a <b>5h</b> and a <b>7d</b> bar, the percentage used and the reset time.</li>
+</ol>
+
+<figure class="art-fig art-mac">
+  <div class="shot-mac"><picture><source type="image/webp" srcset="../assets/shots/mac-chats.webp"><img src="../assets/shots/mac-chats.png" width="2080" height="1720" loading="lazy" decoding="async" alt="The Session Watch window on the Mac: three accounts across the top, each with a 5h and a 7d usage bar and its percentage, then chats grouped into needs you, working and recent."></picture></div>
+  <figcaption>The Chats view in the Mac app. Each account shows its 5h and 7d usage across the top.</figcaption>
+</figure>
+
+<h2 id="session-watch">How Session Watch gets the figures</h2>
+<p>Session Watch takes the figures from Anthropic. By default the Mac app shows the figures Claude Code itself last saw, read from files on your Mac. For an account you set to <b>on request</b>, it also asks Anthropic's usage endpoint, the same source Claude Code uses for <code>/usage</code>, with the sign-in Claude Code already stored on your Mac. The token is sent only to Anthropic, never to us or to the relay, and Session Watch never sees or stores your password. The <a href="../privacy.html#usage">privacy policy</a> describes this in full.</p>
+<p>The figures are for reading. Session Watch uses the Claude Code you installed, signed in to your own account, and your plan's terms and limits apply as usual. It does not raise or bypass any limit.</p>
+
+<h2 id="differ">Why the numbers can differ</h2>
+<p>If you compare the Mac app, <code>/usage</code> and claude.ai side by side, they won't always match to the percent. The usual reasons:</p>
+<ul>
+  <li><b>Timing.</b> Each place reads the figures at a different moment. Session Watch shows the latest reading it has, so a busy session can move a few points in between.</li>
+  <li><b>Local breakdowns.</b> The breakdown under <code>/usage</code> is computed from session history on that machine, so it doesn't include usage from other devices or claude.ai. The plan bars above it do.</li>
+  <li><b>A new window.</b> Right after a reset, one place may still show the previous window until it next refreshes.</li>
+</ul>
+<p>When in doubt, the figures in Claude Code and on claude.ai are the reference.</p>
+
+<h2 id="reached">When you reach a limit</h2>
+<p>Claude Code tells you when you reach a limit and shows when it resets. Anthropic's help page on using Claude Code with your plan describes what happens at that point and the options for each plan. In Session Watch, a chat that stopped this way shows the reason in the chat list on the Mac and on the phone, so you can tell why it is idle.</p>
+
+<h2 id="sources">Anthropic's pages on usage</h2>
+<ul>
+  <li><a href="https://support.claude.com/en/articles/11647753">How do usage and length limits work?</a> on the Claude Help Center</li>
+  <li><a href="https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan">Use Claude Code with your Pro, Max or Ultra plan</a></li>
+  <li><a href="https://support.claude.com/en/articles/9797557-usage-limit-best-practices">Usage limit best practices</a>, including the Settings &gt; Usage page</li>
+  <li><a href="https://code.claude.com/docs/en/costs">Manage costs effectively</a> in the Claude Code docs, which covers <code>/usage</code></li>
+</ul>
+
+<h2 id="faq">FAQ</h2>
+<h3>What is the 5-hour limit in Claude Code?</h3>
+<p>It is the session limit on Claude's paid plans: how much you can use within a five-hour window that starts with your first message. The 5-hour figure shows how much of it you have used.</p>
+<h3>Are the 5-hour and weekly limits separate?</h3>
+<p>Yes. Both apply at the same time, and each has its own reset time.</p>
+<h3>Does using Claude on the web count toward my Claude Code usage?</h3>
+<p>Yes. Anthropic says usage on claude.ai, the desktop and mobile apps and Claude Code counts toward the same limits.</p>
+<h3>Does Session Watch change how much I can use Claude?</h3>
+<p>No. It shows the usage your plan reports and nothing more. Your plan's terms and limits apply as usual.</p>
+
+<p class="article-end">More guides: <a href="check-claude-code-from-iphone.html">Check on Claude Code</a> · <a href="approve-permission-prompts-from-phone.html">Permission prompts</a> · <a href="claude-code-mac-mini.html">Mac mini</a> · <a href="end-to-end-encrypted-relay.html">Privacy and the relay</a>. Setup details are in the <a href="../docs.html">docs</a>.</p>
+</div>
+</article>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a class="brand" href="../index.html"><img class="brand-icon" src="../assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="../download.html">Download</a><a href="../docs.html">Docs</a><a href="index.html">Guides</a><a href="../changelog.html">Changelog</a><a href="../support.html">Support</a><a href="../privacy.html">Privacy</a><a href="../terms.html">Terms</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+      </nav>
+    </div>
+    <p class="legal" id="notice">© 2026 Lajward. Session Watch is an independent product and is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC; Codex is a trademark of OpenAI; Gemini is a trademark of Google LLC. All other marks belong to their owners. Your use of any agent stays under its provider's terms and your plan's limits; Session Watch does not raise or bypass any limit. Apple, iPhone and Mac are trademarks of Apple Inc., registered in the U.S. and other countries.</p>
+  </div>
+</footer>
+
+</body>
+</html>

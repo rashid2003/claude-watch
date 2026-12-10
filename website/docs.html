@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Session Watch docs: setup, pairing, terminal sessions</title>
+<meta name="description" content="How to install Session Watch, pair your iPhone, use it with tmux, iTerm2 and Terminal, which macOS permissions it needs, and how to fix common problems.">
+<link rel="canonical" href="https://swatch.lajward.dev/docs">
+<meta property="og:title" content="Session Watch docs: set up, pair your iPhone, terminal sessions">
+<meta property="og:description" content="How to install Session Watch, pair your iPhone, use it with tmux, iTerm2 and Terminal, which macOS permissions it needs, and how to fix common problems.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://swatch.lajward.dev/docs">
+<meta property="og:image" content="https://swatch.lajward.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="assets/site.css">
+<script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+
+<nav class="nav" id="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
+    <div class="nav-links">
+      <a href="index.html#follow">Features</a>
+      <a href="docs.html" aria-current="page">Docs</a>
+      <a href="articles/">Guides</a>
+      <a href="support.html">Support</a>
+      <a class="btn btn-white btn-sm" href="download.html">Download</a>
+    </div>
+  </div>
+</nav>
+<div class="glow-bg" aria-hidden="true"></div>
+
+<main class="page">
+<div class="wrap">
+<header class="page-head">
+  <span class="crumb"><a href="index.html">Home</a> / Docs</span>
+  <h1>Docs.</h1>
+  <p class="dim">How to set up Session Watch, pair your iPhone and get the most out of it. For Mac 0.11.0 and iPhone 1.0.</p>
+</header>
+
+<section>
+<div class="doc-grid">
+
+  <nav class="toc" aria-label="On this page">
+    <span class="group-label">On this page</span>
+    <a href="#start">Getting started</a>
+    <a href="#pair">Pair your iPhone</a>
+    <a href="#connect">Relay or Tailscale</a>
+    <a href="#using">Using the iPhone app</a>
+    <a href="#terminal">Terminal sessions</a>
+    <a href="#desktop">Claude desktop app</a>
+    <a href="#permissions">Permissions</a>
+    <a href="#macs">Several Macs</a>
+    <a href="#troubleshooting">Troubleshooting</a>
+    <a href="#uninstall">Uninstall</a>
+  </nav>
+
+  <div class="prose">
+
+    <h2 id="start">Getting started</h2>
+    <ol>
+      <li><a href="download.html">Download the Mac app</a>, drag it to Applications and open it. It lives in the menu bar and starts at login.</li>
+      <li>Allow notifications and turn on Accessibility when asked (see <a href="#permissions">Permissions</a>).</li>
+      <li>Open the window from the menu bar. The <b>Chats</b> view lists your sessions, grouped into <b>needs you</b>, <b>working</b> and <b>recent</b>.</li>
+      <li>Install the iPhone app and <a href="#pair">pair it</a>.</li>
+    </ol>
+    <p>Session Watch finds Claude Code sessions in <code>~/.claude</code>, in any folder set with <code>CLAUDE_CONFIG_DIR</code>, and in signed-in <code>~/.claude-*</code> folders. It also finds Code sessions in the Claude desktop app, including extra profiles in <code>~/Claude-Profiles/</code>. It reads them on your Mac; you don't need to change how you start Claude Code.</p>
+
+    <h2 id="pair">Pair your iPhone</h2>
+    <ol>
+      <li>On the Mac, open the menu bar menu and choose <b>iPhone…</b>. It shows a QR code and a 6-digit code.</li>
+      <li>On the iPhone, open Session Watch, tap <b>Pair</b> and scan the QR code. Allow the camera when asked.</li>
+      <li>That's it. Your chats appear on the phone.</li>
+    </ol>
+    <p>The code works once, for two minutes, and five wrong tries close it; choose <b>iPhone…</b> again for a fresh one. The QR code also carries the Mac's public key, so the phone knows it is talking to that Mac and no other. You can see and revoke paired phones in the same window.</p>
+
+    <h2 id="connect">Relay or Tailscale</h2>
+    <p>The phone reaches the Mac in one of two ways.</p>
+    <ul>
+      <li><b>Relay</b> (the default). Both the Mac and the phone dial out to the Session Watch relay, so nothing has to be opened on your network. Messages are end-to-end encrypted with X25519 and ChaCha20-Poly1305; the relay passes on ciphertext it cannot read. On the Mac this is <b>Settings → Connect through relay</b>.</li>
+      <li><b>Tailscale</b> (optional). With Tailscale on the Mac and the iPhone, signed in to the same tailnet, the phone can connect to the Mac directly. The Mac only accepts connections from its own Tailscale addresses, and refuses devices signed in to a different Tailscale account.</li>
+    </ul>
+    <p>On the phone, the Mac's connection can be set to <b>auto</b> (Tailscale first, then the relay), <b>direct</b> or <b>relay</b>.</p>
+
+    <h2 id="using">Using the iPhone app</h2>
+    <ul>
+      <li><b>Follow a chat.</b> Open it to see the prompt, tool calls, edits and replies as they stream in.</li>
+      <li><b>Reply, queue or stop.</b> Send a message, queue one that goes when the agent finishes its turn, or stop the turn.</li>
+      <li><b>Answer.</b> Permission prompts (allow, always, deny), questions and plans show up in the chat and as notifications you can act on without opening the app.</li>
+      <li><b>Start a new chat.</b> Tap <b>+</b>, pick the Mac and folder, write the task and choose where it runs: a Claude desktop app window, a background run, or a new terminal window.</li>
+      <li><b>Attach files.</b> Add photos and files to a new chat or a reply. The Mac keeps them for 7 days (up to 20 MB each) and gives the agent their paths.</li>
+      <li><b>Run commands.</b> Choose <b>Run command</b> to open a shell on the Mac. It stays open: each reply runs the next command, ^C stops only the running job, and <code>exit</code> ends it. These sessions show in the chat list.</li>
+      <li><b>Rename, archive, delete.</b> Swipe a chat left or right, or use its menu. Deleted chats are moved aside on the Mac, not erased.</li>
+      <li><b>Lock screen.</b> Add the widgets to your home or lock screen. When a chat needs you, a Live Activity shows it with Allow and Deny; those buttons ask for Face ID first.</li>
+      <li><b>Face ID.</b> The app locks with Face ID or your passcode by default. You can switch it off on the app's Mac tab.</li>
+    </ul>
+
+    <h2 id="terminal">Terminal sessions</h2>
+    <p>Claude Code sessions running in a terminal show up like any other chat. When you reply or answer a prompt from the phone, Session Watch finds the terminal the session runs in and types into it:</p>
+    <ul>
+      <li><b>tmux</b>: through tmux itself, so it works whichever terminal app the tmux session is attached to.</li>
+      <li><b>iTerm2</b> and <b>Terminal</b>: through AppleScript, to the tab the session runs in. macOS asks once to let Session Watch control that app.</li>
+    </ul>
+    <p>Prompts are answered the way you would answer them at the keyboard, by choosing the option in the terminal. To start a chat in a new terminal window, choose <b>new terminal</b> on the phone; Session Watch opens it in iTerm2 if it is running, otherwise in Terminal. You can pick tmux, iTerm2 or Terminal in the Mac app's settings.</p>
+    <p>Other terminal apps are listed and readable, but Session Watch can't type into them. Running Claude Code inside tmux works with any of them.</p>
+
+    <h2 id="desktop">Claude desktop app</h2>
+    <p>Code sessions in the Claude desktop app are read from the app's own files on your Mac. When you answer a prompt from the phone, Session Watch presses the matching button in that chat's window, using Accessibility. New chats can open in a desktop app window for the account you choose.</p>
+
+    <h2 id="permissions">Permissions</h2>
+    <p>Here is everything the Mac app asks for, and what happens if you say no.</p>
+    <div class="table-scroll">
+      <table class="grid">
+        <thead><tr><th scope="col">Permission</th><th scope="col">What it is for</th><th scope="col">If you say no</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Notifications</th><td>Telling you a chat needs you or finished, and when the Mac is low on memory or disk.</td><td>No alerts on the Mac. Everything still shows in the window.</td></tr>
+          <tr><th scope="row">Accessibility</th><td>Pressing Allow, Deny and similar buttons in Claude desktop app windows when you answer from the phone.</td><td>Answering desktop app prompts from the phone stops working. Terminal sessions are not affected.</td></tr>
+          <tr><th scope="row">Automation (Claude, iTerm2, Terminal, System Events)</th><td>Opening a chat in the right Claude window, and typing replies into the terminal tab a session runs in.</td><td>Session Watch can't open chats in a specific window or type into terminals. Reading and following chats still works.</td></tr>
+          <tr><th scope="row">Login item</th><td>Starting with your Mac, so the phone can reach it after a restart.</td><td>Open it yourself after a restart. You can switch this off in the settings.</td></tr>
+          <tr><th scope="row">Camera (iPhone)</th><td>Scanning the pairing QR code.</td><td>Enter the pairing details by hand.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>It does not ask for Full Disk Access or Screen Recording.</p>
+    <h3>Changes it makes to Claude Code's settings</h3>
+    <p>To pass permission prompts and session events to your phone as they happen, Session Watch adds hooks to the <code>settings.json</code> of each Claude Code folder it finds. It saves a backup next to the file first (<code>settings.json.claude-watch-&lt;time&gt;.bak</code>). You can turn this off in the Mac app's settings (<b>Answer terminal prompts and questions from iPhone</b>); the phone can then still answer terminal prompts by pressing the keys in the terminal.</p>
+    <h3>Keeping the Mac awake</h3>
+    <p>While a chat is working, Session Watch stops the Mac from going to sleep on its own (<b>Settings → Keep awake while Claude works</b>). You can also keep it awake whenever a phone is paired, optionally only on power.</p>
+
+    <h2 id="macs">Several Macs</h2>
+    <p>One iPhone can pair with several Macs: a laptop, a desk Mac, a Mac mini in a closet. Pair each one the same way, from its own <b>iPhone…</b> window. The phone shows the chats of all of them, and each Mac has its own status: connection, memory, CPU and disk.</p>
+    <p>For a Mac you rarely sit at, such as a Mac mini, turn on <b>Always keep awake when paired</b> and leave Claude Code signed in. To remove a Mac, unpair it on the phone. If the Mac can't be reached, <b>Forget anyway</b> removes it from the phone only.</p>
+
+    <h2 id="troubleshooting">Troubleshooting</h2>
+    <h3>The phone can't reach the Mac</h3>
+    <p>Check that the Mac is on, awake and online, and that Session Watch is running in its menu bar. On the phone, set the connection to <b>relay</b>. If the relay works and direct doesn't, the Mac and phone are not on the same tailnet, or are signed in to different Tailscale accounts.</p>
+    <h3>Pairing fails</h3>
+    <p>The 6-digit code works once and for two minutes, and five wrong tries close it. Choose <b>iPhone…</b> on the Mac again for a new one.</p>
+    <h3>A session doesn't show up</h3>
+    <p>Session Watch looks in <code>~/.claude</code>, <code>CLAUDE_CONFIG_DIR</code> and signed-in <code>~/.claude-*</code> folders, and in the Claude desktop app's profiles. If you keep Claude Code's files somewhere else, start it with <code>CLAUDE_CONFIG_DIR</code> pointing there.</p>
+    <h3>Answers don't reach a desktop app chat</h3>
+    <p>Check System Settings → Privacy &amp; Security → Accessibility. macOS sometimes drops the permission after an update; switching it off and on again fixes it.</p>
+    <h3>Replies don't reach a terminal session</h3>
+    <p>Check System Settings → Privacy &amp; Security → Automation, and allow Session Watch to control iTerm2 or Terminal. If you use another terminal app, run Claude Code inside tmux.</p>
+    <h3>Still stuck?</h3>
+    <p>Write to <a href="mailto:hello@lajward.dev">hello@lajward.dev</a> with your macOS and Session Watch versions and what you expected to happen. See <a href="support.html">Support</a>.</p>
+
+    <h2 id="uninstall">Uninstall</h2>
+    <p>Quit Session Watch from its menu and move it from Applications to the Trash. To remove its settings and logs as well, delete <code>~/Library/Application Support/claude-watch</code>. Then remove it from System Settings → Privacy &amp; Security → Accessibility and Automation. Your Claude Code files stay where they are; to remove the hooks, restore the <code>settings.json</code> backup or delete the Session Watch entries from it. On the iPhone, unpair each Mac, then delete the app.</p>
+
+  </div>
+</div>
+</section>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a class="brand" href="index.html"><img class="brand-icon" src="assets/icon-64.png" width="28" height="28" alt="">Session Watch</a>
+      <nav class="foot-links" aria-label="Footer">
+        <a href="download.html">Download</a><a href="docs.html">Docs</a><a href="articles/">Guides</a><a href="changelog.html">Changelog</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="mailto:hello@lajward.dev">hello@lajward.dev</a>
+      </nav>
+    </div>
+    <p class="legal" id="notice">© 2026 Lajward. Session Watch is an independent product and is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC; Codex is a trademark of OpenAI; Gemini is a trademark of Google LLC. All other marks belong to their owners. Your use of any agent stays under its provider's terms and your plan's limits; Session Watch does not raise or bypass any limit. Apple, iPhone and Mac are trademarks of Apple Inc., registered in the U.S. and other countries.</p>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="assets/ui.js"></script>
+</body>
+</html>
