@@ -19,6 +19,8 @@ public struct Device: Codable, Hashable, Sendable, Identifiable {
     public var activityToken: String?
     public var activityStartToken: String?
     public var activityStartedAt: Date?
+    /// When Apple took a remote start whose activity hasn't sent its token yet: no second start meanwhile.
+    public var activityStartSentAt: Date?
     /// The iPhone app's version, build and protocol, as of the last request that carried them (older apps send none).
     public var client: ClientInfo?
 

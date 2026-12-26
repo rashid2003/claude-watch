@@ -48,6 +48,7 @@ final class LiveActivities {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var offlineTimer: Task<Void, Never>?
     @ObservationIgnored private var markedOffline = false
+    @ObservationIgnored private var connected = false
     @ObservationIgnored private var lostAt: Date?        // when the app lost the Mac; nil while connected
     @ObservationIgnored private var activeSince: Date?   // when the app came to the front; nil when it isn't
     /// The pairing driving the activity (the first Mac), named in the attributes of the activities the app starts.
@@ -58,6 +59,26 @@ final class LiveActivities {
     }
 
     private typealias LimitsActivity = Activity<LimitsActivityAttributes>
+
+    /// The activities on the Lock Screen. A `.stale` one (nothing from the Mac before its stale date) is still there
+    /// and still takes updates: counting only `.active` ones made the app start a second next to it.
+    private static var onScreen: [LimitsActivity] {
+        LimitsActivity.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+    }
+
+    /// The one activity to keep: ends any others. `newest`: one that just appeared (the Mac may have started it
+    /// because the last one's token was gone); else the one the Mac is updating, else the one with the latest numbers.
+    @discardableResult
+    private func keepOne(newest: LimitsActivity? = nil) -> LimitsActivity? {
+        let all = Self.onScreen
+        guard all.count > 1 else { return all.first }
+        let keep = all.first { $0.id == newest?.id }
+            ?? all.first { $0.pushToken.map(\.hex) == sentTokens["update"] }
+            ?? all.max { $0.content.state.updated < $1.content.state.updated }
+        for a in all where a.id != keep?.id { Task { await a.end(nil, dismissalPolicy: .immediate) } }
+        if let keep, let token = keep.pushToken { Task { await send(field: "update", token.hex) } }
+        return keep
+    }
 
     /// Starts listening for tokens and for activities the Mac starts. Call once, at launch.
     func start() {
@@ -71,7 +92,10 @@ final class LiveActivities {
             }
         }
         Task {
-            for await activity in LimitsActivity.activityUpdates { watch(activity) }
+            for await activity in LimitsActivity.activityUpdates {
+                watch(activity)
+                keepOne(newest: activity)
+            }
         }
         Task {
             for await info in ActivityAuthorizationInfo().activityEnablementUpdates {
@@ -80,7 +104,7 @@ final class LiveActivities {
             }
         }
         for a in LimitsActivity.activities { watch(a) }
-        running = LimitsActivity.activities.contains { $0.activityState == .active }
+        running = keepOne() != nil
     }
 
     /// Feed every snapshot here.
@@ -97,7 +121,7 @@ final class LiveActivities {
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetShare.kind)
         }
         guard enabled, allowed else { return }
-        if LimitsActivity.activities.contains(where: { $0.activityState == .active }) {
+        if keepOne() != nil {
             // Every change goes, merged over a second (it used to be dropped for 20 s, leaving the activity stale).
             let changed = lastSubmitted.map { $0.comparable != limits.comparable } ?? true
             let old = lastLocal.map { now.timeIntervalSince($0.at) > 600 } ?? true
@@ -110,7 +134,7 @@ final class LiveActivities {
     }
 
     private func pushLocal(_ limits: LiveLimits) {
-        guard enabled, allowed, let current = LimitsActivity.activities.first(where: { $0.activityState == .active }) else { return }
+        guard enabled, allowed, let current = keepOne() else { return }
         let now = Date()
         lastLocal = (limits, now)
         markedOffline = false
@@ -123,12 +147,20 @@ final class LiveActivities {
         if yes {
             lostAt = nil
             armOfflineTimer()
+            if !connected {
+                connected = true
+                // The Mac drops a token Apple refuses, and this phone may have missed a send: hand them all over
+                // again on every connection, or the activity stops following the Mac once the app closes.
+                sentTokens = [:]
+                Task { await resendTokens() }
+            }
             guard markedOffline else { return }
             lastLocal = nil   // the next snapshot clears the mark, without waiting out the throttle
             lastSubmitted = nil
             localUpdates.reset()
             if let latest { update(latest.limits, macName: latest.macName) }
-        } else if lostAt == nil {
+        } else if connected || lostAt == nil {
+            connected = false
             lostAt = Date()
             armOfflineTimer()
         }
@@ -222,7 +254,7 @@ final class LiveActivities {
     private func markOffline() {
         offlineTimer = nil
         guard activeSince != nil, lostAt != nil, enabled, allowed,
-              let current = LimitsActivity.activities.first(where: { $0.activityState == .active }) else { return }
+              let current = keepOne() else { return }
         markedOffline = true
         var state = current.content.state
         state.connected = false
@@ -240,7 +272,8 @@ final class LiveActivities {
             return
         }
         _ = await register?(DeviceRegistration(environment: Self.environment, liveActivity: true))
-        guard LimitsActivity.activities.first(where: { $0.activityState == .active }) == nil, let latest else { return }
+        // Nothing awaits between this check and the request, so two calls can't both start one.
+        guard keepOne() == nil, let latest else { return }
         do {
             let a = try LimitsActivity.request(attributes: LimitsActivityAttributes(macName: latest.macName, deviceId: deviceId),
                                                content: content(latest.limits, Date()), pushType: .token)
@@ -256,12 +289,14 @@ final class LiveActivities {
         guard watched.insert(a.id).inserted else { return }
         running = true
         Task {
-            for await token in a.pushTokenUpdates { await send(field: "update", token.hex) }
+            for await token in a.pushTokenUpdates where Self.onScreen.contains(where: { $0.id == a.id }) {
+                await send(field: "update", token.hex)
+            }
         }
         Task {
             for await state in a.activityStateUpdates where state == .dismissed || state == .ended {
                 watched.remove(a.id)
-                running = LimitsActivity.activities.contains { $0.activityState == .active && $0.id != a.id }
+                running = Self.onScreen.contains { $0.id != a.id }
                 if !running { await send(field: "update", "") }
             }
         }
@@ -276,11 +311,15 @@ final class LiveActivities {
     }
 
     private func resendTokens() async {
-        if let t = LimitsActivity.pushToStartToken { await send(field: "start", t.hex) }
-        for a in LimitsActivity.activities where a.activityState == .active {
-            if let t = a.pushToken { await send(field: "update", t.hex) }
-        }
-        _ = await register?(DeviceRegistration(environment: Self.environment, liveActivity: enabled && allowed))
+        let start = LimitsActivity.pushToStartToken?.hex
+        // "" tells the Mac the activity it knew is gone; nil (one without a token yet) leaves what it has.
+        let current = keepOne()
+        let update = current == nil ? "" : current?.pushToken?.hex
+        let r = DeviceRegistration(environment: Self.environment, liveActivity: enabled && allowed,
+                                   activityToken: update, activityStartToken: start)
+        guard await register?(r) == true else { return }
+        if let start { sentTokens["start"] = start }
+        if let update { sentTokens["update"] = update }
     }
 
     static var environment: String {

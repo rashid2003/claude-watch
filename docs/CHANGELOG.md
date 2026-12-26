@@ -7,6 +7,12 @@ The iPhone app's marketing version is still 1.0, so its builds are listed by bui
 
 ## Unreleased
 
+- **One Live Activity, never two.** An activity that had gone stale (12 min without a push) wasn't counted, so opening
+  the app started a second one. The app now keeps exactly one, and the Mac sends one remote start, not one every 10 min.
+- **The Live Activity keeps updating while the phone is locked.** Activities the Mac starts now ask for an update token
+  (iOS 18+), the phone hands its tokens over again on every connection, and chats starting or finishing go out at high
+  priority. Needs an APNs key on the Mac; the iPhone section of the Mac app now says so when it is missing.
+- **Allow shell commands from the notification** with the app lock on too (the phone must be unlocked).
 - **View files on the iPhone.** Tap a file path in a chat, or a Read / Edit / Write row, to open the file: markdown
   rendered, code with line numbers, PDFs, images, Office files and web pages in Quick Look, folders as a list. In a
   terminal session started from the iPhone, `open <file>` opens it on the phone. Needs the new Mac app too. Secrets

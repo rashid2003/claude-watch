@@ -183,6 +183,30 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertTrue(d.plan(for: dev, limits(), macName: "Mac", now: t0 + 60).isEmpty, "start is retried only every 10 min")
     }
 
+    func testOnlyOneRemoteStartUntilItsActivityReports() {
+        var dev = device(token: nil)
+        dev.activityStartSentAt = t0
+        // A fresh driver, as after the Mac app restarted.
+        XCTAssertTrue(LiveActivityDriver().plan(for: dev, limits(), macName: "Mac", now: t0 + 3600).isEmpty)
+        XCTAssertEqual(LiveActivityDriver().plan(for: dev, limits(), macName: "Mac", now: t0 + 8 * 3600 + 1).map(\.push.event), [.start])
+    }
+
+    func testAStartAsksForAnUpdateTokenAndUpdatesDont() throws {
+        for (event, want) in [(ActivityPush.Event.start, 1), (.update, nil)] {
+            let p = ActivityPush(event: event, state: limits(), macName: "Mac", important: true, now: t0)
+            let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: p.payload()) as? [String: Any])
+            XCTAssertEqual((obj["aps"] as? [String: Any])?["input-push-token"] as? Int, want)
+        }
+    }
+
+    func testChatsStartingOrFinishingGoOutAtHighPriority() {
+        let d = LiveActivityDriver(), dev = device()
+        func working(_ n: Int) -> LiveLimits { var l = limits(); l.working = n; return l }
+        _ = d.plan(for: dev, working(0), macName: "Mac", now: t0)
+        XCTAssertTrue(d.plan(for: dev, working(1), macName: "Mac", now: t0 + 10).isEmpty)
+        XCTAssertEqual(d.plan(for: dev, working(1), macName: "Mac", now: t0 + 31).first?.push.priority, 10)
+    }
+
     func testRemoteStartNamesTheDeviceInItsAttributes() throws {
         let plan = LiveActivityDriver().plan(for: device(token: nil), limits(), macName: "Mac", now: t0)
         let push = try XCTUnwrap(plan.first?.push)
