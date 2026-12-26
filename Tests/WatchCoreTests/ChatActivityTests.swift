@@ -106,4 +106,17 @@ final class ChatActivityTests: XCTestCase {
         XCTAssertEqual(Monitor.liveActivity(.idle, tail: tool, live: false, registryIdle: false, registryBusy: false, now: t0 + 900), .idle)
         XCTAssertEqual(Monitor.liveActivity(.waiting, tail: tool, live: true, registryIdle: false, registryBusy: true, now: t0), .waiting)
     }
+
+    func testLastUsedIsTheNewestMessageNotTheFilesDate() {
+        let opened = Date(timeIntervalSince1970: 10_000), message = Date(timeIntervalSince1970: 1_000)
+        var s = session()
+        s.lastActivityAt = opened
+        s.isTerminal = true
+        XCTAssertEqual(Monitor.lastUsed(s, lastMessageAt: message), message)
+        XCTAssertEqual(Monitor.lastUsed(s, lastMessageAt: nil), opened)
+        // A desktop chat's record says when it was used; a newer turn run from the phone still counts.
+        s.isTerminal = nil
+        XCTAssertEqual(Monitor.lastUsed(s, lastMessageAt: message), opened)
+        XCTAssertEqual(Monitor.lastUsed(s, lastMessageAt: opened + 60), opened + 60)
+    }
 }

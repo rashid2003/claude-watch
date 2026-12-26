@@ -514,6 +514,9 @@ public final class Monitor {
             all.append(chosen)
         }
         all += terminal + commands
+        for i in all.indices where all[i].isCommand != true {
+            all[i].lastActivityAt = Self.lastUsed(all[i], lastMessageAt: scanner.tail(forCli: all[i].cliSessionId).lastAt)
+        }
         all.sort { $0.lastActivityAt > $1.lastActivityAt }
         // What the phone may do to each chat (by its agent), and any change waiting for its window to close.
         let waitingEdits = Dictionary(edits.pending.map { ($0.sessionId, $0) }, uniquingKeysWith: { _, b in b })
@@ -605,7 +608,9 @@ public final class Monitor {
                         activity = .waiting
                     }
                 }
-                let recent = now.timeIntervalSince(s.lastActivityAt) < 24 * 3600
+                // Listed for a day after its last use, or after it was last opened in a terminal.
+                let seen = s.isTerminalChat ? max(s.lastActivityAt, s.recordModifiedAt) : s.lastActivityAt
+                let recent = now.timeIntervalSince(seen) < 24 * 3600
                 guard recent || activity != .idle else { continue }
                 let b = scanner.buckets(for: s.id)
                 statuses.append(SessionStatus(
@@ -733,6 +738,13 @@ public final class Monitor {
 
     /// How long a foreground sub-agent's quiet transcript still counts as working (it may sit on a long tool).
     static let agentQuiet: TimeInterval = 600
+
+    /// When the chat was last used. A terminal chat's file also changes when Claude Code only opens it (it adds its own
+    /// notes), so its newest message counts, not the file's date. A desktop record can miss turns run from the phone.
+    static func lastUsed(_ s: SessionInfo, lastMessageAt: Date?) -> Date {
+        guard let at = lastMessageAt else { return s.lastActivityAt }
+        return s.isTerminalChat ? at : max(at, s.lastActivityAt)
+    }
 
     static func activity(session s: SessionInfo, tail: TranscriptTail, transcriptMtime: Date?, agentWrite: Date? = nil,
                          now: Date) -> SessionStatus.Activity {

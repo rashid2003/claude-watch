@@ -218,12 +218,12 @@ struct SwipeRow<Content: View>: View {
     var body: some View {
         let x = settled + drag
         content
-            .offset(x: x)
             .overlay {
                 if settled != 0 {   // an open row: a tap closes it instead of opening the chat
                     Color.clear.contentShape(Rectangle()).onTapGesture { close() }
                 }
             }
+            .offset(x: x)   // after the overlay, so that slides along and leaves the buttons free to tap
             .background(alignment: .leading) {
                 if x > 0 { buttons(leading).frame(width: max(x, 0), alignment: .leading).clipped() }
             }

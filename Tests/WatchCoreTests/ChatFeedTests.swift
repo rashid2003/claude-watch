@@ -26,6 +26,16 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(Set(m.map(\.id)).count, m.count, "ids are unique")
     }
 
+    func testWhatClaudeWroteForItselfIsLeftOut() {
+        let lines = [
+            #"{"type":"user","uuid":"1","timestamp":"2026-12-27T01:00:00.000Z","message":{"role":"user","content":"fix it"}}"#,
+            #"{"type":"user","uuid":"2","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"timestamp":"2026-12-27T01:01:00.000Z","message":{"role":"user","content":"This session is being continued from a previous conversation"}}"#,
+            #"{"type":"user","uuid":"3","isCompactSummary":true,"timestamp":"2026-12-27T01:01:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Summary: …"}]}}"#,
+            #"{"type":"user","uuid":"4","timestamp":"2026-12-27T01:02:00.000Z","message":{"role":"user","content":"<command-message>ship</command-message>\n<command-name>/ship</command-name>\n<command-args>now</command-args>"}}"#,
+        ]
+        XCTAssertEqual(ChatFeed.messages(fromLines: lines.map { Data($0.utf8) }).map(\.text), ["fix it", "/ship now"])
+    }
+
     func testOneLiners() {
         XCTAssertEqual(ChatFeed.oneLiner(tool: "Read", input: ["file_path": "/a/b/Readers.swift"]), "Read Readers.swift")
         XCTAssertEqual(ChatFeed.oneLiner(tool: "Write", input: ["file_path": "/a/New.swift"]), "Wrote New.swift")

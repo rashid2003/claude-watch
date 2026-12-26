@@ -25,7 +25,9 @@ struct ChatsView: View {
         for s in snap.sessions where !s.info.isArchived {
             if let f = accountFilter, snap.account(for: s)?.id != f, s.info.profileId != f { continue }
             if !q.isEmpty, !s.info.title.lowercased().contains(q), !s.info.cwd.lowercased().contains(q) { continue }
-            if snap.needsYou(s) { g.needsYou.append(s) } else if s.isWorking { g.working.append(s) } else { g.recent.append(s) }
+            // An open shell "works" only while it prints: it stays in one place, or its row would jump under the finger.
+            let openShell = s.info.isShell == true && s.info.openInTerminal == true
+            if snap.needsYou(s) { g.needsYou.append(s) } else if s.isWorking, !openShell { g.working.append(s) } else { g.recent.append(s) }
         }
         return g
     }
