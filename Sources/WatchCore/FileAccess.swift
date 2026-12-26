@@ -2,7 +2,8 @@ import Foundation
 import WatchProtocol
 
 /// Which files of the Mac a paired phone may read from a chat, and finding the one a chat's text names.
-/// Allowed: anything inside the folders the chat worked in, and single files whose path appears in the chat.
+/// Allowed: anything inside the folders the chat worked in, and any file or folder (with what is in it) whose full path
+/// appears in the chat. The home folder, the folders above it and ~/Library never count as such a folder.
 /// Never: secrets (`isSecret`, `holdsPrivateKey`), wherever they are.
 public struct FileAccess {
     public struct Refusal: Error, Equatable, Sendable {
@@ -73,8 +74,9 @@ public struct FileAccess {
         guard stat(real, &st) == 0 else { return no(404, "“\(name)” can't be read on the Mac") }
         let isFolder = st.st_mode & S_IFMT == S_IFDIR
         guard isFolder || st.st_mode & S_IFMT == S_IFREG else { return no(400, "“\(name)” isn't a regular file") }
-        guard inFolders(real) || opened.contains(path) || opened.contains(real) || (!isFolder && isMentioned(path, real)) else {
-            return no(403, "“\(name)” is outside this chat's folder and the chat doesn't name it by its full path. Ask in the chat for its full path, or open it on the Mac.")
+        guard inFolders(real) || opened.contains(path) || opened.contains(real) || (!isFolder && isMentioned(path, real))
+                || inNamedFolder(path, real) else {
+            return no(403, "“\(name)” is outside this chat's folder, and the chat doesn't give its full path or that of a folder it is in. Ask in the chat for the full path, or open it on the Mac.")
         }
         if isFolder { return .success(.folder(list(path))) }
         guard Int(st.st_size) <= maxBytes else {
@@ -106,22 +108,40 @@ public struct FileAccess {
     private func inFolders(_ real: String) -> Bool {
         let realHome = Self.realPath(home) ?? home
         return folders.contains { f in
-            guard let root = Self.realPath(f), root != "/", root != realHome, !realHome.hasPrefix(root + "/") else { return false }
-            return real == root || real.hasPrefix(root + "/")
+            guard let root = Self.realPath(f) else { return false }
+            return Self.holds(root, real, home: realHome)
         }
     }
 
-    private func isMentioned(_ path: String, _ real: String) -> Bool {
+    /// `real` is `root` or in it, and `root` isn't so wide that it would open the whole home folder.
+    private static func holds(_ root: String, _ real: String, home: String) -> Bool {
+        guard root != "/", root != home, !home.hasPrefix(root + "/") else { return false }
+        return real == root || real.hasPrefix(root + "/")
+    }
+
+    /// The chat names this folder, or one it is in, by its full path.
+    private func inNamedFolder(_ path: String, _ real: String) -> Bool {
+        let realHome = Self.realPath(home) ?? home
+        var seen = Set<String>()
+        for start in [path, real] {
+            var p = start
+            while p.count > 1, seen.insert(p).inserted {
+                if let root = Self.realPath(p), root != realHome + "/Library", Self.holds(root, real, home: realHome),
+                   isMentioned(p, root, folder: true) { return true }
+                p = (p as NSString).deletingLastPathComponent
+            }
+        }
+        return false
+    }
+
+    private func isMentioned(_ path: String, _ real: String, folder: Bool = false) -> Bool {
         var forms: [String] = []
         for p in Set([path, real]) {
             forms.append(p)
             if p.hasPrefix(home + "/") { forms.append("~" + p.dropFirst(home.count)) }
         }
-        return forms.contains { f in
-            [f, f.replacingOccurrences(of: " ", with: "\\ ")].contains { form in
-                Set([form, Self.jsonEscaped(form)]).contains { mentions(Data($0.utf8)) }
-            }
-        }
+        let written = forms.flatMap { [$0, $0.replacingOccurrences(of: " ", with: "\\ ")] }.flatMap { [$0, Self.jsonEscaped($0)] }
+        return Set(written).contains { mentions(Data($0.utf8), folder: folder) }
     }
 
     private static let secretFolders: Set<String> = [".ssh", ".gnupg", ".aws", ".kube", ".azure", ".docker", ".password-store", "keychains", "gcloud"]
@@ -154,11 +174,13 @@ public struct FileAccess {
 
     // MARK: The chat's record
 
-    /// The path stands in the record on its own: not as the start or the middle of a longer one.
-    func mentions(_ needle: Data) -> Bool {
+    /// The path stands in the record on its own: not as the start or the middle of a longer one. `folder`: it may end in "/".
+    func mentions(_ needle: Data, folder: Bool = false) -> Bool {
         var hit = false
         Self.scan(record, needle) { bytes, at in
-            hit = Self.startsPath(bytes, at) && Self.endsPath(bytes, at + needle.count)
+            let end = at + needle.count
+            hit = Self.startsPath(bytes, at)
+                && (Self.endsPath(bytes, end) || (folder && bytes[end] == 0x2F && Self.endsPath(bytes, end + 1)))
             return !hit
         }
         return hit
