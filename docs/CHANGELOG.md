@@ -5,7 +5,9 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
-## Unreleased
+## Mac 0.12.1 — 2026-12-27
+
+PR #30. Signed and installed, not notarized. No new iPhone build. 680 tests passed before the merge.
 
 - **Folders named in a chat open on the iPhone**, with what is in them, also outside the chat's own folder. The home folder
   itself, `~/Library` and secrets stay closed. Needs only the new Mac app.
