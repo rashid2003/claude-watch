@@ -5,7 +5,11 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
-## Unreleased
+## Mac 0.12.0 · iPhone 202612261519 — 2026-12-26
+
+PR #27 and PR #28. The Mac app is signed and installed but not notarized (no notary profile on this Mac), so its DMG
+isn't for sharing. The iPhone build was uploaded to TestFlight. 678 tests passed on the merged code; pushes to a locked
+iPhone weren't tested.
 
 - **One Live Activity, never two.** An activity that had gone stale (12 min without a push) wasn't counted, so opening
   the app started a second one. The app now keeps exactly one, and the Mac sends one remote start, not one every 10 min.
