@@ -9,8 +9,9 @@ import WatchProtocol
 ///
 /// Per run, in `Paths.commandRuns`: `<id>.json` (what runs, written before the window opens), `<id>.sh` (the
 /// wrapper the window runs), `<id>.tty` (the window's tty and the wrapper's pid, from the wrapper), `<id>.shell`
-/// (the session shell's own tty and pid, from inside `script`), `<id>.log` (everything the session printed) and
-/// `<id>.exit` (the shell's exit status, once it ends).
+/// (the session shell's own tty and pid, from inside `script`), `<id>.log` (everything the session printed),
+/// `<id>.exit` (the shell's exit status, once it ends), and `<id>.open` (files opened with `open`, for the phone to
+/// show), written by the function in `<id>.zsh`, which the session gets through `<id>.zdot`.
 public enum CommandRuns {
     public static let idPrefix = "cmd-"
     /// Ended runs list this long after their last output.
@@ -22,6 +23,8 @@ public enum CommandRuns {
     /// The output message carries at most this much of the end of the log.
     static let maxOutputBytes = 64 * 1024
     static let maxOutputLines = 400
+    /// The latest files opened with `open` that show as rows.
+    static let maxOpened = 20
     /// A shell session counts as working while it printed something this recently, else it sits idle at its prompt.
     public static let quietAfter: TimeInterval = 4
 
@@ -65,6 +68,7 @@ public enum CommandRuns {
         let run = Run(id: idPrefix + UUID().uuidString.prefix(12).lowercased(),
                       command: command.trimmingCharacters(in: .whitespacesAndNewlines), cwd: cwd, startedAt: now, shell: true)
         try WireCoder.encoder.encode(run).write(to: dir.appendingPathComponent(run.id + ".json"), options: .atomic)
+        try writeOpenFunction(run: run, dir: dir)
         let script = dir.appendingPathComponent(run.id + ".sh")
         try Data(wrapper(run: run, dir: dir).utf8).write(to: script, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
@@ -78,7 +82,9 @@ public enum CommandRuns {
         let q = TerminalLaunch.quote
         let path = dir.appendingPathComponent(run.id).path
         var inner = ["print -r -- \"$(tty) $$\" > " + q(path + ".shell")]
+        inner.append("source " + q(path + ".zsh"))
         if !run.command.isEmpty { inner.append(run.command) }
+        inner.append("if [[ \"${${SHELL:-/bin/zsh}:t}\" == zsh ]]; then export SESSION_WATCH_ZDOTDIR=\"${ZDOTDIR-}\" ZDOTDIR=" + q(path + ".zdot") + "; fi")
         inner.append("exec \"${SHELL:-/bin/zsh}\" -l")
         return """
         #!/bin/zsh
@@ -91,6 +97,64 @@ public enum CommandRuns {
         print -r -- "$s" > "$base.exit"
 
         """
+    }
+
+    /// `open` in the session shows files on the phone. The function reaches the login shell through a `ZDOTDIR` of
+    /// ours: its `.zshenv` puts the user's own back before anything else, so zsh reads all of their files as usual
+    /// (it looks `ZDOTDIR` up again for each one). A function, since a login shell puts /usr/bin first on the PATH.
+    static func writeOpenFunction(run: Run, dir: URL) throws {
+        let q = TerminalLaunch.quote
+        let path = dir.appendingPathComponent(run.id).path
+        try Data("""
+        # Session Watch: `open <file>` shows it on the iPhone. `command open <file>` opens it on this Mac.
+        function open {
+          local f
+          (( $# )) || { command open; return; }
+          for f in "$@"; do
+            if [[ $f == -* || ! -e $f || ${f:a} == *.app || $f == *$'\\n'* ]]; then command open "$@"; return; fi
+          done
+          for f in "$@"; do
+            print -r -- "$(/bin/date +%s) ${f:a}" >> \(q(path + ".open"))
+            print -r -- "Opened on your iPhone: ${f:t}"
+          done
+        }
+
+        """.utf8).write(to: URL(fileURLWithPath: path + ".zsh"), options: .atomic)
+        let zdot = URL(fileURLWithPath: path + ".zdot")
+        try FileManager.default.createDirectory(at: zdot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Data("""
+        if [[ -n $SESSION_WATCH_ZDOTDIR ]]; then export ZDOTDIR=$SESSION_WATCH_ZDOTDIR; else unset ZDOTDIR; fi
+        unset SESSION_WATCH_ZDOTDIR
+        source \(q(path + ".zsh"))
+        [[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && source ${ZDOTDIR:-$HOME}/.zshenv
+
+        """.utf8).write(to: zdot.appendingPathComponent(".zshenv"), options: .atomic)
+    }
+
+    /// Files opened with `open` in the session, oldest first.
+    static func opened(_ id: String, dir: URL = Paths.commandRuns) -> [(at: Date, path: String)] {
+        guard let t = try? String(contentsOf: dir.appendingPathComponent(id + ".open"), encoding: .utf8) else { return [] }
+        return t.split(separator: "\n").compactMap { l in
+            guard let sp = l.firstIndex(of: " "), let s = TimeInterval(l[..<sp]) else { return nil }
+            return (Date(timeIntervalSince1970: s), String(l[l.index(after: sp)...]))
+        }
+    }
+
+    /// What the phone may read from a session: the folder it started in and the one its shell is in now, files opened
+    /// with `open`, and files whose full path it printed.
+    public static func fileAccess(_ id: String, dir: URL = Paths.commandRuns) -> FileAccess {
+        let s = state(id, dir: dir)
+        let now = s?.isRunning == true ? s?.shellPid.flatMap(currentFolder) : nil
+        return FileAccess(folders: [now, s?.run.cwd].compactMap { $0 }, record: isId(id) && !id.contains("/") ? dir.appendingPathComponent(id + ".log") : nil,
+                          opened: opened(id, dir: dir).map(\.path))
+    }
+
+    static func currentFolder(of pid: Int32) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let p = withUnsafeBytes(of: &info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return p.isEmpty ? nil : p
     }
 
     /// Removes the files of runs started before `keep`.
@@ -181,12 +245,17 @@ public enum CommandRuns {
     // MARK: Messages
 
     /// The command (as you sent it), what it printed so far (the end of it), and how it ended.
-    public static func messages(_ s: State, output: String) -> [ChatMessage] {
+    public static func messages(_ s: State, output: String, opened: [(at: Date, path: String)] = []) -> [ChatMessage] {
         let id = s.run.id
         let first = s.run.command.isEmpty ? "_shell in " + s.run.cwd + "_" : "$ " + s.run.command
         var out = [ChatMessage(id: id + ":cmd", kind: .user, at: s.run.startedAt, text: first)]
         let text = output.isEmpty ? (s.isRunning ? "_no output yet_" : "_no output_") : fenced(output)
         out.append(ChatMessage(id: id + ":out", kind: .assistant, at: s.outputAt ?? s.run.startedAt, text: text))
+        // Numbered from the first, so a file keeps its id as more are opened.
+        for (n, f) in opened.enumerated().suffix(maxOpened) {
+            out.append(ChatMessage(id: id + ":open:\(n)", kind: .tool, at: f.at, text: "Opened " + (f.path as NSString).lastPathComponent,
+                                   toolName: FileView.openTool, toolOK: true, path: f.path))
+        }
         if !s.isRunning {
             let at = s.endedAt ?? s.run.startedAt
             switch s.exitStatus {
@@ -201,7 +270,7 @@ public enum CommandRuns {
 
     public static func messages(_ id: String, dir: URL = Paths.commandRuns) -> [ChatMessage]? {
         guard let s = state(id, dir: dir) else { return nil }
-        return messages(s, output: output(id, dir: dir))
+        return messages(s, output: output(id, dir: dir), opened: opened(id, dir: dir))
     }
 
     /// A code block that the output can't close early.
@@ -383,8 +452,10 @@ public final class CommandFeed: @unchecked Sendable {
 
     static func mark(id: String, dir: URL) -> (size: UInt64, running: Bool)? {
         guard let s = CommandRuns.state(id, dir: dir) else { return nil }
-        let size = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(id + ".log").path)[.size] as? UInt64) ?? 0
-        return (size, s.isRunning)
+        func size(_ ext: String) -> UInt64 {
+            (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(id + ext).path)[.size] as? UInt64) ?? 0
+        }
+        return (size(".log") + size(".open"), s.isRunning)
     }
 
     public func poll() -> [ChatMessage] {

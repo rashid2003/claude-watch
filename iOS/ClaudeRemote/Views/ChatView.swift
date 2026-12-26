@@ -42,6 +42,7 @@ struct ChatView: View {
     static let window = 200
     static let revealStep = 50
     @State private var openAgent: SubagentRoute?
+    @State private var openFile: FileRoute?
     @AppStorage("chat.hideTools") private var hideTools = false
     @FocusState private var composerFocused: Bool
 
@@ -113,6 +114,7 @@ struct ChatView: View {
                     menu
                 }
             }
+            .opensFiles(chatId: chatId, $openFile)
             .sheet(item: $openAgent) { SubagentTranscriptView(route: $0) }
             .onAppear { store.open(chat: chatId) }
             .sheet(item: $selecting) { SelectTextSheet(text: $0.text) }
@@ -457,6 +459,12 @@ struct ChatView: View {
         for m in added where m.kind == .assistant && m.at > recent && !m.text.isEmpty
             && m.text.utf16.count <= TranscriptLayout.typeOutLimit {
             typing.insert(m.id)
+        }
+        // `open <file>` typed in this terminal session: show it, unless something else is up.
+        if openFile == nil, openAgent == nil, selecting == nil,
+           let path = added.last(where: { $0.toolName == FileView.openTool && $0.at > recent })?.path {
+            composerFocused = false
+            openFile = FileRoute(chatId: chatId, ref: FileRef(path: path))
         }
     }
 

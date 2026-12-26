@@ -27,11 +27,13 @@ public struct ChatMessage: Codable, Hashable, Sendable, Identifiable {
     public var toolName: String?     // "Bash", "Edit", ...
     public var toolOK: Bool?         // from the matching tool_result; nil while it runs
     public var toolUseId: String?
+    /// The file a file tool worked on, or one opened in a terminal session: its path on the Mac. Nil from older Macs.
+    public var path: String?
 
     public init(id: String, kind: Kind, at: Date, text: String, toolName: String? = nil,
-                toolOK: Bool? = nil, toolUseId: String? = nil) {
+                toolOK: Bool? = nil, toolUseId: String? = nil, path: String? = nil) {
         self.id = id; self.kind = kind; self.at = at; self.text = text
-        self.toolName = toolName; self.toolOK = toolOK; self.toolUseId = toolUseId
+        self.toolName = toolName; self.toolOK = toolOK; self.toolUseId = toolUseId; self.path = path
     }
 }
 

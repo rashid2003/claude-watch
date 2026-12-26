@@ -39,6 +39,13 @@ final class FakeHandler: BridgeHandler {
         return .success(MessagesPage(messages: [ChatMessage(id: "s", kind: .user, at: Date(), text: "sub-agent prompt \(cursor ?? "newest")")],
                                      before: nil, cursor: cursor == nil ? "3" : nil))
     }
+    func file(chatId: String, path: String, base: String?) -> Result<ServedFile, PageRefusal> {
+        switch path {
+        case "/p/گ b.bin": .success(.file(path: path, data: Data(repeating: 7, count: 3 << 20)))
+        case "docs": .success(.folder(FolderListing(path: "/p/docs", entries: [.init(name: "a.md", isFolder: false, size: 1)])))
+        default: .failure(PageRefusal(403, "outside \(base ?? "-")"))
+        }
+    }
     func folders(profileId: String) -> [FolderSuggestion] { [FolderSuggestion(cwd: "/tmp", lastUsedAt: Date())] }
     func usage(profileId: String) -> [UsageSample] { [] }
     var health: SystemHealth?
@@ -104,6 +111,33 @@ final class ServerTests: XCTestCase {
         let r = try WireCoder.decoder.decode(PairResponse.self, from: data)
         XCTAssertEqual(r.macName, "Test Mac")
         return r.token
+    }
+
+    func testServesFiles() async throws {
+        let token = try await pair()
+        func get(_ q: [String: String], token: String?) async throws -> (HTTPURLResponse, Data) {
+            var c = URLComponents(string: "http://127.0.0.1:\(port)/v1/chats/local_1/file")!
+            c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) }
+            var r = URLRequest(url: c.url!)
+            if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            let (d, resp) = try await URLSession.shared.data(for: r)
+            return (resp as! HTTPURLResponse, d)
+        }
+        var (r, d) = try await get(["path": "/p/گ b.bin"], token: token)
+        XCTAssertEqual(r.statusCode, 200)
+        XCTAssertEqual(d, Data(repeating: 7, count: 3 << 20))
+        XCTAssertEqual(r.value(forHTTPHeaderField: FileView.Header.kind), "file")
+        XCTAssertEqual(r.value(forHTTPHeaderField: FileView.Header.path)?.removingPercentEncoding, "/p/گ b.bin")
+        (r, d) = try await get(["path": "docs"], token: token)
+        XCTAssertEqual(r.value(forHTTPHeaderField: FileView.Header.kind), "folder")
+        XCTAssertEqual(try WireCoder.decoder.decode(FolderListing.self, from: d).entries.map(\.name), ["a.md"])
+        (r, d) = try await get(["path": "x", "base": "/b"], token: token)
+        XCTAssertEqual(r.statusCode, 403)
+        XCTAssertEqual(try WireCoder.decoder.decode(WireError.self, from: d).error, "outside /b")
+        (r, _) = try await get([:], token: token)
+        XCTAssertEqual(r.statusCode, 400)
+        (r, _) = try await get(["path": "docs"], token: nil)
+        XCTAssertEqual(r.statusCode, 401)
     }
 
     func testUnauthenticatedIsRejected() async throws {

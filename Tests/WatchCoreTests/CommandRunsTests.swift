@@ -43,7 +43,10 @@ final class CommandRunsTests: XCTestCase {
         XCTAssertEqual(line, "cd '/tmp/it'\\''s here' && /bin/zsh '\(script)'")
         let body = try String(contentsOfFile: script, encoding: .utf8)
         // The command runs first, then the login shell takes over and stays open.
-        let inner = "print -r -- \"$(tty) $$\" > '\(dir.appendingPathComponent(run.id).path).shell'\nnpm init\nexec \"${SHELL:-/bin/zsh}\" -l"
+        let base = dir.appendingPathComponent(run.id).path
+        let inner = "print -r -- \"$(tty) $$\" > '\(base).shell'\nsource '\(base).zsh'\nnpm init\n"
+            + "if [[ \"${${SHELL:-/bin/zsh}:t}\" == zsh ]]; then export SESSION_WATCH_ZDOTDIR=\"${ZDOTDIR-}\" ZDOTDIR='\(base).zdot'; fi\n"
+            + "exec \"${SHELL:-/bin/zsh}\" -l"
         XCTAssertTrue(body.contains("/usr/bin/script -q -F \"$base.log\" /bin/zsh -c " + TerminalLaunch.quote(inner)), body)
         XCTAssertEqual(run.shell, true)
         // Just started, the window not yet open: running, listed.
@@ -51,6 +54,33 @@ final class CommandRunsTests: XCTestCase {
         XCTAssertTrue(s.isRunning)
         XCTAssertNil(s.tty)
         XCTAssertEqual(CommandRuns.all(dir: dir).map(\.run.id), [run.id])
+    }
+
+    /// `open` in the first command and, through the user's own zsh files, in the login shell after it.
+    func testOpenShowsFilesOnThePhone() throws {
+        let home = dir.appendingPathComponent("home")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        for (f, s) in [(".zshenv", "ENVFILE=1"), (".zprofile", "PROFILE=1"), (".zshrc", "RC=1"), ("a b.pdf", "x"), ("c.md", "y")] {
+            try Data(s.utf8).write(to: home.appendingPathComponent(f))
+        }
+        let (run, _) = try CommandRuns.prepare(command: "cd '\(home.path)'; open 'a b.pdf'", cwd: home.path, dir: dir)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-f", dir.appendingPathComponent(run.id + ".sh").path]
+        p.environment = ["SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin", "HOME": home.path, "TERM": "dumb"]
+        let input = Pipe()
+        p.standardInput = input
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        input.fileHandleForWriting.write(Data("open c.md\nprint got=$ENVFILE$PROFILE$RC-${ZDOTDIR-unset}\nexit\n".utf8))
+        p.waitUntilExit()
+        let out = CommandRuns.output(run.id, dir: dir)
+        XCTAssertEqual(CommandRuns.opened(run.id, dir: dir).map { ($0.path as NSString).lastPathComponent }, ["a b.pdf", "c.md"], out)
+        XCTAssertTrue(out.contains("got=111-unset"), out)
+        let rows = try XCTUnwrap(CommandRuns.messages(run.id, dir: dir)).filter { $0.toolName == FileView.openTool }
+        XCTAssertEqual(rows.map(\.id), [run.id + ":open:0", run.id + ":open:1"])
+        XCTAssertEqual(rows.map(\.text), ["Opened a b.pdf", "Opened c.md"])
+        guard case .success(.file) = CommandRuns.fileAccess(run.id, dir: dir).find(try XCTUnwrap(rows[0].path)) else { return XCTFail() }
     }
 
     func testRunTheWrapperEndToEnd() throws {
