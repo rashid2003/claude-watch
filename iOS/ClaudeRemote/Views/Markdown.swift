@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchProtocol
 import UIKit
 
 /// Claude's replies as blocks: headings, paragraphs, lists, quotes, tables and code. Code (or a prompt
@@ -160,8 +161,34 @@ enum Markdown {
             parsed[run.range].foregroundColor = Theme.clay
             parsed[run.range].backgroundColor = Theme.code
         }
+        linkFiles(&parsed)
         if cache { inlineCache[text] = parsed }
         return parsed
+    }
+
+    /// File paths become links the viewer opens (`View.opensFiles`): markdown links to files, and paths in the text.
+    private static func linkFiles(_ s: inout AttributedString) {
+        for run in s.runs {
+            if let link = run.link {
+                if let ref = FileRef(link: link) { s[run.range].link = ref.url }
+                continue
+            }
+            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+            mark(&s, run.range, FileLinks.find(in: String(s.characters[run.range]), isCode ? .codeSpan : .prose))
+        }
+    }
+
+    /// Links `found`, whose ranges are in the text of `part`.
+    static func mark(_ s: inout AttributedString, _ part: Range<AttributedString.Index>, _ found: [FileLinks.Match]) {
+        guard !found.isEmpty else { return }
+        let text = String(s.characters[part])
+        for m in found {
+            let from = s.characters.index(part.lowerBound, offsetBy: text.distance(from: text.startIndex, to: m.range.lowerBound))
+            let to = s.characters.index(from, offsetBy: text.distance(from: m.range.lowerBound, to: m.range.upperBound))
+            s[from..<to].link = m.ref.url
+            s[from..<to].foregroundColor = Theme.clay
+            s[from..<to].underlineStyle = .single
+        }
     }
 }
 
@@ -346,7 +373,7 @@ enum CodeHighlight {
         let key = (lang ?? "") + "\u{0}" + code
         if let hit = cache[key] { return hit }
         let l = lang?.lowercased() ?? ""
-        let out: AttributedString
+        var out: AttributedString
         if code.utf16.count > 20_000 || l == "text" || l == "txt" || l == "markdown" || l == "md" {
             out = AttributedString(code)
         } else {
@@ -360,6 +387,9 @@ enum CodeHighlight {
             if hashComments.contains(l) { paint(hashComment, .secondaryLabel) } else { paint(slashComment, .secondaryLabel) }
             paint(shellPrompt, UIColor(Theme.clay))
             out = (try? AttributedString(ns, including: \.uiKit)) ?? AttributedString(code)
+        }
+        if code.utf16.count <= 20_000 {
+            Markdown.mark(&out, out.startIndex..<out.endIndex, FileLinks.find(in: code, .codeBlock))
         }
         cache[key] = out
         return out

@@ -10,6 +10,7 @@ struct MessageRow: View {
     var typed: () -> Void = {}
     /// Opens the message in the "select text" sheet.
     var select: ((String) -> Void)? = nil
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch message.kind {
@@ -57,11 +58,23 @@ struct MessageRow: View {
         .contextMenu { menu(copy: "Copy reply") }
     }
 
-    private var tool: some View {
+    /// A file tool's row opens its file.
+    @ViewBuilder private var tool: some View {
+        if let path = message.path {
+            Button { openURL(FileRef(path: path).url) } label: { toolLine.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the file")
+        } else {
+            toolLine
+        }
+    }
+
+    private var toolLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("●").foregroundStyle(dotColor).fixedSize()
             Text(message.text)
                 .foregroundStyle(.secondary)
+                .underline(message.path != nil, color: Theme.clay.opacity(0.6))
                 .lineLimit(2)
                 .truncationMode(.middle)
             Spacer(minLength: 4)

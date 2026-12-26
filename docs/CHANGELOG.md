@@ -5,6 +5,13 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
+## Unreleased
+
+- **View files on the iPhone.** Tap a file path in a chat, or a Read / Edit / Write row, to open the file: markdown
+  rendered, code with line numbers, PDFs, images, Office files and web pages in Quick Look, folders as a list. In a
+  terminal session started from the iPhone, `open <file>` opens it on the phone. Needs the new Mac app too. Secrets
+  (`.env`, keys, credentials) are never sent. See [the design](superpowers/specs/2026-12-26-view-files.md).
+
 ## Mac 0.11.0 · iPhone 202612090521 — 2026-12-09
 
 PR #21 (`release/0.11.0`) and PR #22 (records the version). The Mac app is notarized and installed. Tests were not
