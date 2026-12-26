@@ -5,7 +5,10 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
-## Unreleased
+## Mac 0.12.2 — 2026-12-27
+
+PR #32. The Mac app is signed and installed, not notarized. iPhone build 202612270347 is archived but not uploaded yet
+(Xcode's App Store Connect sign-in was refused); the swipe buttons need it. 682 tests passed before the merge.
 
 - **Swipe buttons work.** Tapping end session, rename, archive, delete, open on mac or stop on a swiped row only closed
   the row. An open shell also stays in one place in the list, instead of jumping between groups as it prints.
