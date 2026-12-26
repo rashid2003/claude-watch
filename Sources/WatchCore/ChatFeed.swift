@@ -153,6 +153,8 @@ struct ChatParser {
               let type = obj["type"] as? String, type == "user" || type == "assistant" else { return [] }
         if feedsWork { work.consume(obj) }
         if (obj["isSidechain"] as? Bool == true && !sidechain) || obj["isMeta"] as? Bool == true { return [] }
+        // Written for Claude, not by you: the summary a compacted chat goes on from, notes kept only in the transcript.
+        if type == "user", obj["isCompactSummary"] as? Bool == true || obj["isVisibleInTranscriptOnly"] as? Bool == true { return [] }
         let uuid = obj["uuid"] as? String ?? UUID().uuidString
         let at = (obj["timestamp"] as? String).flatMap(TranscriptScanner.parseISO) ?? Date()
         let msg = obj["message"] as? [String: Any] ?? [:]
@@ -245,6 +247,7 @@ struct ChatParser {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty || t.hasPrefix("<system-reminder>") || t.hasPrefix("<local-command-")
             || t.hasPrefix("[Request interrupted") || t.hasPrefix("<task-notification>") { return nil }
+        if t.hasPrefix("<command-message>"), let name = t.range(of: "<command-name>") { return userText(String(t[name.lowerBound...])) }
         if t.hasPrefix("<command-name>"), let end = t.range(of: "</command-name>") {
             let cmd = t[t.index(t.startIndex, offsetBy: 14)..<end.lowerBound]
             let args = t.range(of: "<command-args>").flatMap { a in
