@@ -157,12 +157,21 @@ enum Fixtures {
                     text: "Let me check the `MX` and SPF records first.\n\nI'll start with DNS."),
         ChatMessage(id: "m3", kind: .tool, at: now.addingTimeInterval(-580), text: "Ran dig +short MX lajward.dev",
                     toolName: "Bash", toolOK: true),
-        ChatMessage(id: "m4", kind: .tool, at: now.addingTimeInterval(-570), text: "Read /etc/postfix/main.cf",
-                    toolName: "Read", toolOK: false),
+        ChatMessage(id: "m4", kind: .tool, at: now.addingTimeInterval(-570), text: "Read main.cf",
+                    toolName: "Read", toolOK: false, path: "/etc/postfix/main.cf"),
         ChatMessage(id: "m5", kind: .tool, at: now.addingTimeInterval(-560), text: "Searched relayhost",
                     toolName: "Grep", toolOK: nil),
         ChatMessage(id: "m6", kind: .error, at: now.addingTimeInterval(-550), text: "API Error: overloaded"),
         ChatMessage(id: "m7", kind: .assistant, at: now.addingTimeInterval(-540), text: markdownReply),
+        ChatMessage(id: "m8", kind: .tool, at: now.addingTimeInterval(-530), text: "Wrote relay.md", toolName: "Write", toolOK: true,
+                    path: "/Users/rashid/Development/infra/docs/relay.md"),
+        ChatMessage(id: "m9", kind: .assistant, at: now.addingTimeInterval(-520), text: """
+        Written up in `docs/relay.md`, with the check in scripts/check.sh:12. The report is /tmp/relay/report.html, all in `docs/`.
+
+        ```
+        wrote ~/Reports/relay.pdf
+        ```
+        """),
     ]
 
     static let markdownReply = """

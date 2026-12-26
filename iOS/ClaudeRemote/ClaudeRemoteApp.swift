@@ -81,6 +81,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 store.demoAppend(ChatMessage(id: "demo-reply", kind: .assistant, at: Date(), text: Fixtures.markdownReply))
             }
         }
+        if let path = demo("demoFile") {   // `open <path>` in a terminal session while the chat is on screen
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                store.demoAppend(ChatMessage(id: "demo-file", kind: .tool, at: Date(), text: "Opened " + (path as NSString).lastPathComponent,
+                                             toolName: FileView.openTool, toolOK: true, path: path))
+            }
+        }
         if let open = demo("demoOpen") {
             if open.hasPrefix("chat:") { store.deepLink = .chat(String(open.dropFirst(5))) }
             if open.hasPrefix("account:") { store.deepLink = .account(String(open.dropFirst(8))) }

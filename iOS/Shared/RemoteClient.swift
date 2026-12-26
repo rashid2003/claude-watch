@@ -21,6 +21,12 @@ enum RemoteError: LocalizedError, Equatable {
     }
 }
 
+/// A file or folder of the Mac, as it answered.
+enum ViewedFile: Sendable {
+    case file(path: String, data: Data)
+    case folder(FolderListing)
+}
+
 /// REST + WebSocket access to the bridge. Tries the paired hosts in order and sticks to the first one
 /// that answers until a request to it fails at the transport level.
 actor RemoteClient {
@@ -148,6 +154,34 @@ actor RemoteClient {
     func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int = 100) async throws -> MessagesPage {
         try await get("v1/chats/\(chatId)/agents/\(agent)/messages",
                       query: [URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "cursor", value: cursor ?? "")])
+    }
+
+    /// A file or folder a chat names. On the upload session: a big file over the relay takes a while.
+    func file(chatId: String, path: String, base folder: String?) async throws -> ViewedFile {
+        let base = try await resolveBase()
+        var url = base.appending(path: "v1/chats/\(chatId)/file")
+        // "+" is legal in a query, but some parsers read it as a space.
+        func q(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: Self.headerSafe) ?? s }
+        var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        c.percentEncodedQuery = "path=" + q(path) + (folder.map { "&base=" + q($0) } ?? "")
+        url = c.url!
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+        req.identify()
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await uploadSession.data(for: req)
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            self.base = nil
+            self.path = nil
+            throw RemoteError.unreachable(error.localizedDescription)
+        }
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              http.value(forHTTPHeaderField: FileView.Header.kind) == "file" else {
+            return .folder(try Self.decode(data, resp))   // a folder, or throws the Mac's reason
+        }
+        return .file(path: http.value(forHTTPHeaderField: FileView.Header.path)?.removingPercentEncoding ?? path, data: data)
     }
 
     func folders(profileId: String) async throws -> [FolderSuggestion] {

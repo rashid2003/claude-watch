@@ -181,9 +181,11 @@ struct ChatParser {
             case "tool_use" where type == "assistant":
                 let name = block["name"] as? String ?? "Tool"
                 let useId = block["id"] as? String
+                let input = block["input"] as? [String: Any] ?? [:]
                 let m = ChatMessage(id: id, kind: .tool, at: at,
-                                    text: ChatFeed.oneLiner(tool: name, input: block["input"] as? [String: Any] ?? [:]),
-                                    toolName: name, toolUseId: useId)
+                                    text: ChatFeed.oneLiner(tool: name, input: input),
+                                    toolName: name, toolUseId: useId,
+                                    path: input["file_path"] as? String ?? input["notebook_path"] as? String)
                 let i = append(m)
                 if let useId { toolIndex[useId] = i; uses.insert(useId) }
                 out.append(i)

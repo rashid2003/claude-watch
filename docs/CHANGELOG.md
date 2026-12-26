@@ -13,6 +13,10 @@ The iPhone app's marketing version is still 1.0, so its builds are listed by bui
   (iOS 18+), the phone hands its tokens over again on every connection, and chats starting or finishing go out at high
   priority. Needs an APNs key on the Mac; the iPhone section of the Mac app now says so when it is missing.
 - **Allow shell commands from the notification** with the app lock on too (the phone must be unlocked).
+- **View files on the iPhone.** Tap a file path in a chat, or a Read / Edit / Write row, to open the file: markdown
+  rendered, code with line numbers, PDFs, images, Office files and web pages in Quick Look, folders as a list. In a
+  terminal session started from the iPhone, `open <file>` opens it on the phone. Needs the new Mac app too. Secrets
+  (`.env`, keys, credentials) are never sent. See [the design](superpowers/specs/2026-12-26-view-files.md).
 
 ## Mac 0.11.0 · iPhone 202612090521 — 2026-12-09
 

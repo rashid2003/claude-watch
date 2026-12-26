@@ -77,7 +77,7 @@ struct TranscriptRow: Identifiable, Equatable {
                                          version: h.finalize()))
                 continue
             }
-            if m.kind == .tool {
+            if m.kind == .tool, m.toolName != FileView.openTool {   // a file you opened always shows
                 if !key.hideTools { run.append(m) }
                 continue
             }

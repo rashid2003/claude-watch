@@ -113,6 +113,7 @@ struct SubagentTranscriptView: View {
     @State private var loaded = false
     @State private var loadingOlder = false
     @State private var failure: String?
+    @State private var openFile: FileRoute?
 
     /// Still running, by the Mac's live work for the chat (nil: not known).
     private var run: AgentRun? {
@@ -165,6 +166,7 @@ struct SubagentTranscriptView: View {
                 }
             }
             .refreshable { await load() }
+            .opensFiles(chatId: route.chatId, $openFile)
             .task {
                 await load()
                 // Follow it while it runs (the open chat's live work says when it ends).

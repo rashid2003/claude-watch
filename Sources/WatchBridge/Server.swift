@@ -134,6 +134,9 @@ public protocol BridgeHandler: AnyObject {
     func subscribe(chatId: String, limit: Int) -> (source: MessageSource, page: MessagesPage)?
     /// A page of one sub-agent's transcript (read-only). `agent`: the sub-agent's id or the chat's Agent tool_use id.
     func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal>
+    /// A file or folder of the Mac that a chat names (`path` as written there; `base`: the folder of the file it was
+    /// tapped in). Called off the bridge's queue: it may read a large file.
+    func file(chatId: String, path: String, base: String?) -> Result<ServedFile, PageRefusal>
     func folders(profileId: String) -> [FolderSuggestion]
     /// Whether a folder exists and Claude Code trusts it; nil when the handler can't tell.
     func checkFolder(_ path: String) -> FolderCheck?
@@ -154,7 +157,17 @@ public struct PageRefusal: Error, Equatable, Sendable {
     public init(_ status: Int, _ message: String) { self.status = status; self.message = message }
 }
 
+/// What `GET /v1/chats/<chat>/file` answers with.
+public enum ServedFile: Sendable {
+    case file(path: String, data: Data)
+    case folder(FolderListing)
+}
+
 extension BridgeHandler {
+    public func file(chatId: String, path: String, base: String?) -> Result<ServedFile, PageRefusal> {
+        .failure(PageRefusal(404, "Not found"))
+    }
+
     public func agentMessages(chatId: String, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
         .failure(PageRefusal(404, "This Mac can't show sub-agents. Update Session Watch on the Mac."))
     }
@@ -735,7 +748,39 @@ public final class BridgeServer: @unchecked Sendable {
         if req.method == "GET", p == ["v1", "stream"] { return upgrade(req, conn) }
         if req.method == "GET", p == ["v1", "live"] { return upgradeLive(req, conn) }
         guard p.first == "v1" else { return conn.respond(.error(404, "Not found")) }
+        if req.method == "GET", p.count == 4, p[1] == "chats", p[3] == "file" { return serveFile(req, chatId: p[2], device, conn) }
         conn.respond(route(req, Array(p.dropFirst()), device))
+    }
+
+    /// `GET /v1/chats/<chat>/file?path=&base=`: reads on another queue, so a big file or transcript holds nobody up.
+    private func serveFile(_ req: HTTPRequest, chatId: String, _ device: Device, _ conn: Conn) {
+        guard let handler else { return conn.respond(.error(503, "The Mac app is starting")) }
+        guard let path = req.query["path"], !path.isEmpty else { return conn.respond(.error(400, "Name the file (path)")) }
+        let base = req.query["base"]
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let resp: HTTPResponse, result: String
+            func headers(_ kind: String, _ path: String) -> [String: String] {
+                [FileView.Header.kind: kind,
+                 FileView.Header.path: path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""]
+            }
+            switch handler.file(chatId: chatId, path: path, base: base) {
+            case .success(.file(let path, let data)):
+                resp = HTTPResponse(status: 200, headers: headers("file", path).merging(["Content-Type": "application/octet-stream"]) { $1 }, body: data)
+                result = "done"
+            case .success(.folder(let l)):
+                var r = HTTPResponse.json(l)
+                r.headers.merge(headers("folder", l.path)) { $1 }
+                resp = r
+                result = "done"
+            case .failure(let r):
+                resp = .error(r.status, r.message)
+                result = "refused (\(r.status))"
+            }
+            self?.queue.async {
+                self?.audit.append(device: device.name, command: "view-file", target: chatId + " " + String(path.prefix(500)), result: result)
+                conn.respond(resp)
+            }
+        }
     }
 
     private func upgrade(_ req: HTTPRequest, _ conn: Conn) {

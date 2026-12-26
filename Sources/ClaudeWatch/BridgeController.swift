@@ -516,6 +516,18 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         Self.agentPage(transcript: CommandRuns.isId(chatId) ? nil : transcript(chatId), agent: agent, cursor: cursor, limit: limit)
     }
 
+    func file(chatId: String, path: String, base: String?) -> Result<ServedFile, PageRefusal> {
+        guard let s = session(chatId) else { return .failure(PageRefusal(404, "That chat isn't listed on the Mac any more")) }
+        let access = CommandRuns.isId(chatId) ? CommandRuns.fileAccess(chatId)
+            : FileAccess(folders: [s.info.cwd], record: transcript(chatId))
+        return access.find(path, base: base).map { found in
+            switch found {
+            case .file(let path, let data): .file(path: path, data: data)
+            case .folder(let l): .folder(l)
+            }
+        }.mapError { PageRefusal($0.status, $0.message) }
+    }
+
     /// A sub-agent's page, or why there is none.
     static func agentPage(transcript: URL?, agent: String, cursor: String?, limit: Int) -> Result<MessagesPage, PageRefusal> {
         guard let transcript else {

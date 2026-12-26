@@ -162,7 +162,7 @@ final class RemoteStore {
     let live = LiveActivities()
 
     @ObservationIgnored private var messageIndex: [String: Int] = [:]
-    @ObservationIgnored private var isPreview = false
+    @ObservationIgnored var isPreview = false
     @ObservationIgnored private var running = false
 
     private static let macFilterKey = "macFilter"
