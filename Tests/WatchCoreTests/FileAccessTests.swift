@@ -61,11 +61,35 @@ final class FileAccessTests: XCTestCase {
         }
         XCTAssertEqual(status(try access([pdf + ".bak"]).find(pdf)), 403)
         XCTAssertEqual(status(try access(["/backup" + pdf]).find(pdf)), 403)
-        // A file's path in the chat doesn't open the folders above it.
-        XCTAssertEqual(status(try access([pdf, home + "/Downloads"]).find(home + "/Downloads")), 403)
+        // A file's path in the chat doesn't open the folders above it, or the files next to it.
+        XCTAssertEqual(status(try access([pdf]).find(home + "/Downloads")), 403)
+        XCTAssertEqual(status(try access([pdf]).find(home + "/Downloads/my file.pdf")), 403)
         let spaced = home + "/Downloads/my file.pdf"
         XCTAssertEqual(path(try access([spaced.replacingOccurrences(of: " ", with: "\\ ")]).find(spaced)), "Downloads/my file.pdf")
         XCTAssertEqual(path(try access(opened: [pdf]).find(pdf)), "Downloads/out.pdf")
+    }
+
+    func testAFolderNamedInTheChatOpensWithWhatIsInIt() throws {
+        let other = home + "/other"
+        for t in ["Backup is in `\(other)`", "see \(other)/", "in ~/other.", "~/other/\nnext"] {
+            let a = try access([t])
+            XCTAssertEqual(path(a.find(other)), "folder other", t)
+            XCTAssertEqual(path(a.find("~/other/")), "folder other", t)
+            XCTAssertEqual(path(a.find(other + "/deep")), "folder other/deep", t)
+            XCTAssertEqual(path(a.find(other + "/deep/report.html")), "other/deep/report.html", t)
+            XCTAssertEqual(status(a.find(home + "/Downloads/out.pdf")), 403, t)
+        }
+        XCTAssertEqual(status(try access([other + "wise"]).find(other)), 403)
+    }
+
+    func testANamedFolderDoesNotOpenHomeOrSecretsOrLinksOut() throws {
+        try write("Library/Mail/m.txt", "x")
+        try write("other/.env", "A=1")
+        try FileManager.default.createSymbolicLink(atPath: home + "/other/out.pdf", withDestinationPath: home + "/Downloads/out.pdf")
+        let a = try access(["\(home!) \(home!)/ ~/ / /private ~/Library ~/other ~/.ssh ~/support"])
+        for f in ["", "/Library", "/Library/Mail/m.txt", "/Downloads/out.pdf", "/other/.env", "/other/out.pdf", "/.ssh", "/.ssh/config", "/support"] {
+            XCTAssertEqual(status(a.find(home + f)), 403, f)
+        }
     }
 
     func testAShortNameFindsTheFullPathInTheChat() throws {

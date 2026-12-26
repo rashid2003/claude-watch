@@ -10,8 +10,9 @@ iPhone opens it on the phone too.
   server's queue. Every request goes to the audit log as `view-file`, with refusals.
 - Path lookup (`FileAccess`): absolute and `~/` as they are; relative ones against `base`, the folders the chat worked
   in (newest first), then the newest absolute path in the chat that ends with them.
-- What a phone may read: anything inside the folders the chat worked in, and single files whose path appears in that
-  chat. The home folder and `/` never count as a chat's folder. Symlinks are followed before the check.
+- What a phone may read: anything inside the folders the chat worked in, and files and folders (with what is in them)
+  whose full path appears in that chat. The home folder, the folders above it and `~/Library` never count as such a
+  folder. Symlinks are followed before the check.
 - Never: `.env` files, SSH / GPG / cloud credentials, keychains, private keys (by content), Session Watch's own data
   (except uploads and terminal sessions). Folder listings leave them out.
 - File tools (`Read`, `Edit`, `Write`, …) carry the full path in `ChatMessage.path`; the text stays the short name.
