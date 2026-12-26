@@ -45,6 +45,7 @@ public struct ActivityPush: Sendable, Equatable {
         switch event {
         case .start:
             aps["attributes-type"] = Self.attributesType
+            aps["input-push-token"] = 1   // iOS 18+: give the new activity a token for updates
             var attributes = ["macName": macName]
             if let device { attributes[PushKey.device] = device }
             aps["attributes"] = attributes
@@ -74,7 +75,11 @@ public struct ActivityPush: Sendable, Equatable {
 /// holds back until `resume`, so a snapshot taken on the way down can't undo it. After waking, the next snapshot
 /// goes out at once.
 public final class LiveActivityDriver: @unchecked Sendable {
-    public static let minorInterval: TimeInterval = 120
+    public static let minorInterval: TimeInterval = 60
+    /// Chats starting or finishing go out at high priority (a locked phone gets those at once), at most this often.
+    public static let workInterval: TimeInterval = 30
+    /// How long an activity lives at most.
+    public static let lifetime: TimeInterval = 8 * 3600
     /// Well inside `ActivityPush.staleAfter`, so one late or dropped low-priority push doesn't show the Mac as offline.
     public static let heartbeat: TimeInterval = 5 * 60
     public static let rollover: TimeInterval = 7 * 3600 + 45 * 60
@@ -134,7 +139,10 @@ public final class LiveActivityDriver: @unchecked Sendable {
             guard let token else {
                 // While the app is open it starts its own; a remote start then would make a second one.
                 let appOpen = d.lastSeenAt.map { now.timeIntervalSince($0) < Self.appOpenWindow } ?? false
-                guard !appOpen, let start = d.activityStartToken,
+                // One start is enough: its activity may be up without the app having run to say so, and another push
+                // would put a second one next to it.
+                let startPending = d.activityStartSentAt.map { now.timeIntervalSince($0) < Self.lifetime } ?? false
+                guard !appOpen, !startPending, let start = d.activityStartToken,
                       startTried[d.id].map({ now.timeIntervalSince($0) > Self.startRetry }) ?? true else { return out }
                 startTried[d.id] = now
                 sent[d.id] = nil
@@ -144,9 +152,11 @@ public final class LiveActivityDriver: @unchecked Sendable {
                 return out
             }
             let last = sent[d.id]
-            let important = last.map { Self.isImportant(from: $0.state, to: limits) } ?? true
-            let changed = last.map { $0.state.comparable != limits.comparable } ?? true
             let age = last.map { now.timeIntervalSince($0.at) } ?? .infinity
+            let important = last.map {
+                Self.isImportant(from: $0.state, to: limits) || ($0.state.working != limits.working && age >= Self.workInterval)
+            } ?? true
+            let changed = last.map { $0.state.comparable != limits.comparable } ?? true
             guard important || (changed && age >= Self.minorInterval) || age >= Self.heartbeat else { return out }
             sent[d.id] = Sent(state: limits, at: now)
             out.append((token, ActivityPush(event: .update, state: limits, macName: macName, important: important, now: now)))
@@ -182,9 +192,10 @@ extension Pusher {
         session.dataTask(with: r) { [weak self] data, resp, err in
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             defer { done?(status) }
-            if status == 200 { return }
+            if status == 200 { self?.delivered(); return }
             let reason = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["reason"] as? String
             self?.lastError = "Live Activity push failed: \(reason ?? err?.localizedDescription ?? "HTTP \(status)")"
+            self?.dropRejectedJWT(reason)
             if status == 410 || reason == "BadDeviceToken" || reason == "Unregistered" { gone() }
         }.resume()
     }

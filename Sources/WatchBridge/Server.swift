@@ -822,6 +822,7 @@ public final class BridgeServer: @unchecked Sendable {
                 if let t = r.activityToken {
                     if t != d.activityToken { d.activityStartedAt = t.isEmpty ? nil : Date() }
                     d.activityToken = t.isEmpty ? nil : t
+                    if !t.isEmpty { d.activityStartSentAt = nil }
                 }
                 if let t = r.activityStartToken { d.activityStartToken = t.isEmpty ? nil : t }
                 if r.environment != nil, r.apnsToken == nil { d.apnsEnvironment = r.environment }

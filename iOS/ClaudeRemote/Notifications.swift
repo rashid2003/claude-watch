@@ -35,8 +35,9 @@ enum Notifications {
         }
     }
 
-    /// Allow / Always can run from the Lock Screen, so they need the phone unlocked. With the app lock on,
-    /// shell commands get no Allow here: the app asks for Face ID again before allowing one, so they open it.
+    /// Allow / Always run without opening the app, so they need the phone unlocked (Face ID or the passcode), like
+    /// the Live Activity's buttons. With the app lock on, shell commands get Allow for this one time but no
+    /// Always Allow: that one is only given in the app.
     static func registerCategories(appLock: Bool = AppLock.isEnabledSetting) {
         let open = UNNotificationAction(identifier: Action.open, title: "Open", options: [.foreground])
         let allow = UNNotificationAction(identifier: Action.allow, title: "Allow", options: [.authenticationRequired])
@@ -53,8 +54,8 @@ enum Notifications {
         let fixed: Set<UNNotificationCategory> = [
             category(Category.prompt, answer),
             category(Category.promptAlways, answerAlways),
-            category(Category.promptShell, appLock ? [deny, open] : answer),
-            category(Category.promptShellAlways, appLock ? [deny, open] : answerAlways),
+            category(Category.promptShell, answer),
+            category(Category.promptShellAlways, appLock ? answer : answerAlways),
             category(Category.plan, [approve, keepPlanning, open]),
             // The notification service swaps in one with a button per option; this is what shows without it.
             category(Category.choice, [open]),

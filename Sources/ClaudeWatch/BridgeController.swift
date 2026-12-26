@@ -1187,6 +1187,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 }, done: { [weak self] status in
                     // Never left the Mac (network not up yet, e.g. just after waking): try again on the next snapshot.
                     if status == 0, push.event == .update { self?.liveActivities.forget(id) }
+                    if status == 200, isStart { self?.server.devices.update(id) { if $0.activityToken == nil { $0.activityStartSentAt = Date() } } }
                 })
                 // An ended activity's token is dead; the phone sends the new one once the fresh activity starts.
                 if push.event == .end {

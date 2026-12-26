@@ -183,6 +183,15 @@ public final class Pusher: @unchecked Sendable {
     /// This Mac's stable id, added to every alert's `userInfo` with the device id (`PushKey`).
     public var macId: String?
     public internal(set) var lastError: String?
+    /// When Apple last took a push.
+    public private(set) var lastDeliveredAt: Date?
+
+    func delivered() { lastDeliveredAt = Date(); lastError = nil }
+
+    /// Signs anew next time when Apple refused the provider token.
+    func dropRejectedJWT(_ reason: String?) {
+        if reason == "ExpiredProviderToken" || reason == "InvalidProviderToken" { lock.withLock { cachedJWT = nil } }
+    }
 
     public init(key: APNsKey?, session: URLSession = .shared) { self.key = key; self.session = session }
 
@@ -253,13 +262,11 @@ public final class Pusher: @unchecked Sendable {
     private func deliver(_ r: URLRequest, device: Device) {
         session.dataTask(with: r) { [weak self] data, resp, err in
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 200 { self?.lastError = nil; return }
+            if status == 200 { self?.delivered(); return }
             let reason = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["reason"] as? String
             self?.lastError = "Push failed: \(reason ?? err?.localizedDescription ?? "HTTP \(status)")"
             if status == 410 || reason == "BadDeviceToken" || reason == "Unregistered" { self?.onInvalidToken?(device.id) }
-            if reason == "ExpiredProviderToken" || reason == "InvalidProviderToken" {
-                self?.lock.withLock { self?.cachedJWT = nil }
-            }
+            self?.dropRejectedJWT(reason)
         }.resume()
     }
 }

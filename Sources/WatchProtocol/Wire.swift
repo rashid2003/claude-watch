@@ -183,7 +183,7 @@ public enum ViewOnlyReason {
 public enum PushCategory {
     public static let prompt = "PROMPT"                      // Allow / Deny
     public static let promptAlways = "PROMPT_ALWAYS"         // Allow / Always / Deny
-    /// Shell commands: with the app lock on, the phone asks for Face ID again, so Allow opens the app.
+    /// Shell commands: with the app lock on, the phone offers no Always Allow for these.
     public static let promptShell = "PROMPT_SHELL"
     public static let promptShellAlways = "PROMPT_SHELL_ALWAYS"
     /// An `ExitPlanMode` prompt: Approve / Keep planning.

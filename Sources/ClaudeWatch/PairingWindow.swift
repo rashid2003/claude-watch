@@ -72,6 +72,7 @@ struct PairingWindow: View {
         if devices.isEmpty {
             Text("None yet").foregroundStyle(.secondary)
         }
+        if !devices.isEmpty { pushStatus(bridge.pusher) }
         ForEach(devices) { d in
             HStack {
                 Image(systemName: "iphone")
@@ -79,7 +80,7 @@ struct PairingWindow: View {
                     Text(d.name)
                     Text("Paired \(d.createdAt.formatted(date: .abbreviated, time: .shortened))"
                          + (d.lastSeenAt.map { " · seen \(Fmt.ago($0))" } ?? "")
-                         + (d.apnsToken == nil ? " · no push" : " · push on"))
+                         + (d.apnsToken == nil || !bridge.pusher.isConfigured ? " · no push" : " · push on"))
                         .font(.caption).foregroundStyle(.secondary)
                     Text(Self.versionLine(d.client)).font(.caption).foregroundStyle(.secondary)
                     if WireProtocol.hint(phone: d.client?.protocolVersion, mac: WireProtocol.current) == .updatePhone {
@@ -95,6 +96,22 @@ struct PairingWindow: View {
         }
         if let last = bridge.server.audit.last {
             Text("Last remote action: \(last.text), \(Fmt.ago(last.at))").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Without Apple's push key nothing reaches a locked phone: no alerts, and a Live Activity that stands still.
+    @ViewBuilder private func pushStatus(_ pusher: Pusher) -> some View {
+        if !pusher.isConfigured {
+            Label("Push isn't set up on this Mac. While the iPhone is locked it gets no notifications and its Live Activity doesn't update. "
+                  + "Create an APNs key at developer.apple.com, run the command below in Terminal, then restart Session Watch.",
+                  systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text("claude-watch set-apns-key AuthKey_XXXX.p8 --key-id XXXX --team-id YYYY")
+                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+        } else if let e = pusher.lastError {
+            Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
+        } else if let at = pusher.lastDeliveredAt {
+            Text("Last push taken by Apple \(Fmt.ago(at))").font(.caption).foregroundStyle(.secondary)
         }
     }
 
