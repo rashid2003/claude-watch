@@ -12,7 +12,6 @@ struct PairingWindow: View {
     @State private var payload: PairingPayload?
     @State private var opened = Date()
     @State private var devices: [Device] = []
-    @State private var addingKey = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -74,14 +73,10 @@ struct PairingWindow: View {
             Text("None yet").foregroundStyle(.secondary)
         }
         if !devices.isEmpty {
-            pushStatus(bridge.pusher)
-            HStack {
-                Button(bridge.pusher.isConfigured ? "Change push key…" : "Set up push…") { addingKey = true }
-                if bridge.pusher.isConfigured {
-                    Button("Send a test notification") { bridge.sendTestPush() }
-                }
+            pushStatus(bridge)
+            if bridge.pusher.isConfigured {
+                Button("Send a test notification") { bridge.sendTestPush() }
             }
-            .sheet(isPresented: $addingKey) { PushKeySheet(bridge: bridge) }
         }
         ForEach(devices) { d in
             HStack {
@@ -90,7 +85,8 @@ struct PairingWindow: View {
                     Text(d.name)
                     Text("Paired \(d.createdAt.formatted(date: .abbreviated, time: .shortened))"
                          + (d.lastSeenAt.map { " · seen \(Fmt.ago($0))" } ?? "")
-                         + (d.apnsToken == nil || !bridge.pusher.isConfigured ? " · no push" : " · push on"))
+                         + (d.apnsToken == nil || !bridge.pusher.isConfigured ? " · no notifications"
+                            : d.pushKey == nil ? " · notifications without details until its app is updated" : " · notifications on"))
                         .font(.caption).foregroundStyle(.secondary)
                     Text(Self.versionLine(d.client)).font(.caption).foregroundStyle(.secondary)
                     if WireProtocol.hint(phone: d.client?.protocolVersion, mac: WireProtocol.current) == .updatePhone {
@@ -109,17 +105,18 @@ struct PairingWindow: View {
         }
     }
 
-    /// Without Apple's push key nothing reaches a locked phone: no alerts, and a Live Activity that stands still.
-    @ViewBuilder private func pushStatus(_ pusher: Pusher) -> some View {
-        if !pusher.isConfigured {
-            Label("Push is off: \(pusher.keyProblem ?? "no push key added"). While the iPhone is locked it gets no notifications "
+    /// Without push nothing reaches a locked phone: no alerts, and a Live Activity that stands still.
+    @ViewBuilder private func pushStatus(_ bridge: BridgeController) -> some View {
+        let pusher = bridge.pusher
+        if let why = bridge.pushOff {
+            Label("Notifications are off: \(why). While the iPhone is locked it gets no notifications "
                   + "and its Live Activity doesn't update.",
                   systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
         } else if let e = pusher.lastError {
             Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
         } else if let at = pusher.lastDeliveredAt {
-            Text("Last push taken by Apple \(Fmt.ago(at))").font(.caption).foregroundStyle(.secondary)
+            Text("Last notification taken by Apple \(Fmt.ago(at))").font(.caption).foregroundStyle(.secondary)
         }
     }
 

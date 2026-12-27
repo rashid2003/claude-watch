@@ -1,52 +1,6 @@
 import CryptoKit
 import Foundation
-import Security
 import WatchProtocol
-
-/// An APNs auth key (.p8) plus its ids, kept in the Keychain.
-public struct APNsKey: Codable, Sendable, Equatable {
-    public var keyId: String
-    public var teamId: String
-    public var pem: String
-    public var topic: String          // the iPhone app's bundle id
-
-    public init(keyId: String, teamId: String, pem: String, topic: String) {
-        self.keyId = keyId; self.teamId = teamId; self.pem = pem; self.topic = topic
-    }
-
-    static let service = "claude-watch-apns"
-
-    /// The key, or why there is none: never added, or macOS wouldn't hand it over.
-    public static func load() -> (key: APNsKey?, problem: String?) {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: "key", kSecReturnData as String: true,
-                                kSecMatchLimit as String: kSecMatchLimitOne]
-        var out: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &out)
-        if status == errSecItemNotFound { return (nil, "no push key added") }
-        guard status == errSecSuccess, let d = out as? Data else {
-            let why = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
-            return (nil, "macOS didn't let Session Watch read its push key (\(why))")
-        }
-        guard let key = try? JSONDecoder().decode(APNsKey.self, from: d) else { return (nil, "the saved push key can't be read") }
-        return (key, nil)
-    }
-
-    /// `access`: who may read the item without a prompt (the CLI writes it, the app reads it at launch).
-    @discardableResult
-    public func save(access: SecAccess? = nil) -> Bool {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
-                                   kSecAttrAccount as String: "key"]
-        SecItemDelete(base as CFDictionary)
-        var add = base
-        add[kSecValueData as String] = try? JSONEncoder().encode(self)
-        add[kSecAttrLabel as String] = "claude-watch APNs key \(keyId)"
-        if let access { add[kSecAttrAccess as String] = access }
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
-    }
-
-    public func signingKey() throws -> P256.Signing.PrivateKey { try P256.Signing.PrivateKey(pemRepresentation: pem) }
-}
 
 /// `userInfo` keys of a prompt push from a Mac on wire protocol 5 (all strings).
 public enum PushLiveKey {
@@ -78,7 +32,7 @@ public struct PushNote: Sendable {
     /// next prompt replaces its last one on the Lock Screen.
     ///
     /// `live` (wire protocol 5): the hub's epoch and the seq of the change that added the prompt. The note then
-    /// also carries the prompt itself (`livePrompt`, its JSON, `detail` cut so the payload fits APNs' 4 KB),
+    /// also carries the prompt itself (`livePrompt`, its JSON, `detail` cut so the payload fits APNs' 4 KB also once sealed),
     /// `liveEpoch` and `liveSeq`, so the phone shows it before its socket is back and drops it once caught up.
     public static func prompt(_ p: PendingPrompt, account: String, live: (epoch: String, seq: UInt64)? = nil) -> PushNote {
         let category = PushCategory.of(p)
@@ -108,6 +62,9 @@ public struct PushNote: Sendable {
         return note
     }
 
+    /// Longest sealed part an alert has room for under APNs' limit, next to the relay's own words.
+    static let sealedLimit = 3800
+
     /// APNs refuses alert payloads over 4096 bytes; room is kept for the device and Mac ids added at send time.
     static let payloadLimit = 4096
     static let sendTimeRoom = 160
@@ -120,7 +77,8 @@ public struct PushNote: Sendable {
             let json = String(decoding: d, as: UTF8.self)
             var n = self
             n.userInfo[PushLiveKey.prompt] = json
-            return n.payload().count <= budget ? json : nil
+            let whole = n.payload()
+            return whole.count <= budget && PushSeal.sealedLength(whole) <= Self.sealedLimit - Self.sendTimeRoom * 2 ? json : nil
         }
         if let j = fits(p) { return j }
         var q = p
@@ -135,6 +93,7 @@ public struct PushNote: Sendable {
 
     public static func promptCollapseId(chat: String) -> String { "prompt-" + chat }
 
+    /// What gets sealed: the notification as the phone should show it (`NotificationService` puts it together).
     /// `extra` goes into `userInfo` next to the note's own keys (the device and Mac ids, `PushKey`).
     func payload(extra: [String: String] = [:]) -> Data {
         var aps: [String: Any] = ["alert": ["title": title, "body": body], "sound": "default", "category": category]
@@ -179,12 +138,58 @@ public struct PromptPushLedger: Sendable {
     }
 }
 
-/// Sends alerts straight to Apple's push service with token auth. No server of ours involved.
+extension PushNote {
+    /// Which of the relay's fixed texts Apple gets to see (`relay/src/push.ts`).
+    var kind: String {
+        if category.hasPrefix(PushCategory.prompt) { return "prompt" }
+        if category == PushCategory.chat { return "chat" }
+        if category == "TEST" { return "test" }
+        return category == PushCategory.system ? "system" : "account"
+    }
+
+    /// The whole note sealed for this device. A prompt too long to seal goes without its live copy.
+    func sealed(key: String, extra: [String: String]) -> String? {
+        var n = self
+        if PushSeal.sealedLength(n.payload(extra: extra)) > Self.sealedLimit { n.userInfo[PushLiveKey.prompt] = nil }
+        return PushSeal.seal(n.payload(extra: extra), key: key, .note)
+    }
+}
+
+/// Sends pushes through our relay, which holds Apple's push key: a Mac needs none, and no developer account.
+///
+/// What a push says is sealed with the iPhone's own key (`PushSeal`), so the relay and Apple see only that there is
+/// one. An iPhone whose app is too old to have sent its key gets the relay's plain "A chat needs you".
 public final class Pusher: @unchecked Sendable {
-    public var key: APNsKey?
-    let session: URLSession
+    /// Where to send: this Mac's room on the relay and the secret that proves it is this Mac.
+    public struct Endpoint: Sendable, Equatable {
+        public var url: URL
+        var secret: String
+
+        /// `relay`: the relay's address as in the config (`wss://…`).
+        public init?(relay: String, identity: RelayIdentity) {
+            guard var c = URLComponents(string: relay), let scheme = c.scheme, c.host != nil else { return nil }
+            c.scheme = ["wss": "https", "ws": "http"][scheme] ?? scheme
+            c.path = "/v1/push/" + identity.macId
+            guard let url = c.url else { return nil }
+            self.url = url; secret = identity.macSecret
+        }
+    }
+
+    /// What became of a push.
+    struct Outcome: Equatable {
+        /// Apple's status, or 0 when Apple wasn't asked (no relay, no network, refused there).
+        var status: Int
+        var problem: String?
+        /// Apple no longer knows the device token.
+        var gone = false
+        /// Leave Live Activity and silent pushes alone for this long.
+        var pause: TimeInterval = 0
+    }
+
+    private let session: URLSession
     private let lock = NSLock()
-    private var cachedJWT: (token: String, at: Date)?
+    private var _endpoint: Endpoint?
+    private var pausedUntil = Date.distantPast
     /// A device's token is no longer valid (410 Unregistered / BadDeviceToken).
     public var onInvalidToken: ((String) -> Void)?
     /// This Mac's stable id, added to every alert's `userInfo` with the device id (`PushKey`).
@@ -193,100 +198,109 @@ public final class Pusher: @unchecked Sendable {
         didSet { if let lastError, lastError != oldValue { onError?(lastError) } }
     }
     public var onError: ((String) -> Void)?
-    /// Why there is no key.
-    public private(set) var keyProblem: String?
-
-    public func loadKey() { (key, keyProblem) = APNsKey.load() }
-
-    /// Starts using a key that was just added.
-    public func use(_ k: APNsKey) {
-        lock.withLock { cachedJWT = nil }
-        key = k; keyProblem = nil; lastError = nil
-    }
     /// When Apple last took a push.
     public private(set) var lastDeliveredAt: Date?
 
-    func delivered() { lastDeliveredAt = Date(); lastError = nil }
+    public init(endpoint: Endpoint? = nil, session: URLSession = .shared) { _endpoint = endpoint; self.session = session }
 
-    /// Signs anew next time when Apple refused the provider token.
-    func dropRejectedJWT(_ reason: String?) {
-        if reason == "ExpiredProviderToken" || reason == "InvalidProviderToken" { lock.withLock { cachedJWT = nil } }
+    public var endpoint: Endpoint? {
+        get { lock.withLock { _endpoint } }
+        set { lock.withLock { if _endpoint != newValue { _endpoint = newValue; pausedUntil = .distantPast } } }
     }
 
-    public init(key: APNsKey?, session: URLSession = .shared) { self.key = key; self.session = session }
+    public var isConfigured: Bool { endpoint != nil }
 
-    public var isConfigured: Bool { key != nil }
+    // MARK: Requests
 
-    static func b64url(_ d: Data) -> String {
-        d.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-
-    /// Provider token, reused for 50 minutes (Apple rejects tokens older than an hour).
-    public func jwt(now: Date = Date()) throws -> String {
-        try lock.withLock {
-            if let c = cachedJWT, now.timeIntervalSince(c.at) < 3000 { return c.token }
-            guard let key else { throw WireError("No APNs key") }
-            let header = try JSONSerialization.data(withJSONObject: ["alg": "ES256", "kid": key.keyId], options: [.sortedKeys])
-            let claims = try JSONSerialization.data(withJSONObject: ["iss": key.teamId, "iat": Int(now.timeIntervalSince1970)],
-                                                    options: [.sortedKeys])
-            let input = Self.b64url(header) + "." + Self.b64url(claims)
-            let sig = try key.signingKey().signature(for: Data(input.utf8))
-            let token = input + "." + Self.b64url(sig.rawRepresentation)
-            cachedJWT = (token, now)
-            return token
-        }
-    }
-
-    public func send(_ note: PushNote, to device: Device) {
-        guard let key, let token = device.apnsToken, !token.isEmpty else { return }
-        let host = device.apnsEnvironment == "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
-        guard let url = URL(string: "https://\(host)/3/device/\(token)"), let jwt = try? jwt() else {
-            lastError = "Couldn't sign the push token; check the APNs key"
-            return
-        }
-        var r = URLRequest(url: url)
+    private func request(token: String?, environment: String?, _ fields: [String: Any?]) -> URLRequest? {
+        guard let e = endpoint, let token, !token.isEmpty else { return nil }
+        var body = fields.compactMapValues { $0 }
+        body["token"] = token
+        body["env"] = environment == "sandbox" ? "sandbox" : "production"
+        var r = URLRequest(url: e.url, timeoutInterval: 20)
         r.httpMethod = "POST"
-        r.setValue("bearer \(jwt)", forHTTPHeaderField: "authorization")
-        r.setValue(key.topic, forHTTPHeaderField: "apns-topic")
-        r.setValue("alert", forHTTPHeaderField: "apns-push-type")
-        r.setValue("10", forHTTPHeaderField: "apns-priority")
-        if let c = note.collapseId { r.setValue(c, forHTTPHeaderField: "apns-collapse-id") }
+        r.setValue("Bearer " + e.secret, forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return r
+    }
+
+    func request(_ note: PushNote, to device: Device) -> URLRequest? {
         var extra = [PushKey.device: device.id]
         if let macId { extra[PushKey.mac] = macId }
-        r.httpBody = note.payload(extra: extra)
-        deliver(r, device: device)
+        return request(token: device.apnsToken, environment: device.apnsEnvironment, [
+            "type": "alert", "kind": note.kind,
+            "sealed": device.pushKey.flatMap { note.sealed(key: $0, extra: extra) },
+            "collapse": note.collapseId.map { PushSeal.blind($0, key: device.pushKey ?? device.id) },
+        ])
+    }
+
+    /// Nil for an iPhone that can't open it yet.
+    func clearRequest(_ promptIds: [String], to device: Device) -> URLRequest? {
+        guard !promptIds.isEmpty, let key = device.pushKey,
+              let sealed = PushSeal.seal(PushNote.clearPayload(promptIds), key: key, .note) else { return nil }
+        return request(token: device.apnsToken, environment: device.apnsEnvironment, ["type": "background", "sealed": sealed])
+    }
+
+    /// Nil for an iPhone that can't open it yet: its limits never go out readable.
+    func request(_ push: ActivityPush, token: String, to device: Device) -> URLRequest? {
+        guard let key = device.pushKey, let aps = push.aps(key: key) else { return nil }
+        return request(token: token, environment: device.apnsEnvironment,
+                       ["type": "liveactivity", "priority": push.priority, "aps": aps])
+    }
+
+    // MARK: Sending
+
+    public func send(_ note: PushNote, to device: Device) {
+        guard let r = request(note, to: device) else { return }
+        deliver(r) { [weak self] in if $0.gone { self?.onInvalidToken?(device.id) } }
     }
 
     /// Removes these prompts' notifications from the phone (a background push: best effort, iOS may hold it back).
     public func sendClear(promptIds: [String], to device: Device) {
-        guard !promptIds.isEmpty, let r = clearRequest(promptIds, token: device.apnsToken ?? "",
-                                                       environment: device.apnsEnvironment) else { return }
-        deliver(r, device: device)
+        guard !isPaused, let r = clearRequest(promptIds, to: device) else { return }
+        deliver(r) { [weak self] in if $0.gone { self?.onInvalidToken?(device.id) } }
     }
 
-    func clearRequest(_ promptIds: [String], token: String, environment: String?) -> URLRequest? {
-        guard let key, !token.isEmpty else { return nil }
-        let host = environment == "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
-        guard let url = URL(string: "https://\(host)/3/device/\(token)"), let jwt = try? jwt() else { return nil }
-        var r = URLRequest(url: url)
-        r.httpMethod = "POST"
-        r.setValue("bearer \(jwt)", forHTTPHeaderField: "authorization")
-        r.setValue(key.topic, forHTTPHeaderField: "apns-topic")
-        r.setValue("background", forHTTPHeaderField: "apns-push-type")
-        r.setValue("5", forHTTPHeaderField: "apns-priority")
-        r.httpBody = PushNote.clearPayload(promptIds)
-        return r
+    /// Sends a Live Activity push. `gone` runs when Apple says the token is no longer valid. `done` runs once with
+    /// Apple's status, or 0 when the push didn't get to Apple.
+    public func send(_ push: ActivityPush, token: String, to device: Device, gone: @escaping @Sendable () -> Void,
+                     done: (@Sendable (Int) -> Void)? = nil) {
+        guard !isPaused, let r = request(push, token: token, to: device) else { done?(0); return }
+        deliver(r) { o in
+            if o.gone { gone() }
+            done?(o.status)
+        }
     }
 
-    private func deliver(_ r: URLRequest, device: Device) {
+    private var isPaused: Bool { lock.withLock { Date() < pausedUntil } }
+
+    private func deliver(_ r: URLRequest, _ then: @escaping @Sendable (Outcome) -> Void) {
         session.dataTask(with: r) { [weak self] data, resp, err in
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 200 { self?.delivered(); return }
-            let reason = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["reason"] as? String
-            self?.lastError = "Push failed: \(reason ?? err?.localizedDescription ?? "HTTP \(status)")"
-            if status == 410 || reason == "BadDeviceToken" || reason == "Unregistered" { self?.onInvalidToken?(device.id) }
-            self?.dropRejectedJWT(reason)
+            let o = Self.outcome(http: (resp as? HTTPURLResponse)?.statusCode, body: data, error: err)
+            if let self {
+                if o.pause > 0 { lock.withLock { self.pausedUntil = Date().addingTimeInterval(o.pause) } }
+                if o.status == 200 { lastDeliveredAt = Date(); lastError = nil } else { lastError = o.problem }
+            }
+            then(o)
         }.resume()
+    }
+
+    static func outcome(http: Int?, body: Data?, error: Error?) -> Outcome {
+        guard let http else { return Outcome(status: 0, problem: "Push didn't reach the relay: \(error?.localizedDescription ?? "no answer")") }
+        let obj = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let reason = obj?["reason"] as? String
+        switch http {
+        case 200:
+            guard let status = obj?["status"] as? Int else { return Outcome(status: 0, problem: "Push: the relay's answer can't be read") }
+            if status == 200 { return Outcome(status: 200) }
+            let gone = status == 410 || reason == "BadDeviceToken" || reason == "Unregistered"
+            return Outcome(status: status, problem: "Apple refused a push: \(reason ?? "HTTP \(status)")", gone: gone,
+                           pause: status == 429 || status >= 500 ? 30 : 0)
+        case 404, 503: return Outcome(status: 0, problem: "The relay can't send notifications yet", pause: 300)
+        case 401: return Outcome(status: 0, problem: "The relay doesn't recognize this Mac", pause: 300)
+        case 429: return Outcome(status: 0, problem: "Too many notifications in a minute; the relay held some back", pause: 30)
+        default: return Outcome(status: 0, problem: "Push failed: \(reason ?? "HTTP \(http)")", pause: 30)
+        }
     }
 }

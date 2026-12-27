@@ -5,6 +5,13 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
+## Unreleased
+
+- **Notifications need no setup and no Apple developer account.** The Mac sends them through our relay, which holds
+  Apple's push key. What they say is sealed for the iPhone, so neither the relay nor Apple can read it. "Set up push…"
+  and `claude-watch set-apns-key` are gone. Needs the relay deployed with its key, this Mac version and a new iPhone
+  build; an older iPhone build gets "A chat needs you" without details, and no Live Activity updates.
+
 ## Mac 0.12.3 — 2026-12-28
 
 PR #34. Signed and installed, not notarized. No new iPhone build; the new swipe actions show in build 202612270347.

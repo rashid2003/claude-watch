@@ -108,7 +108,7 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(content["offline"] as? String, "sleep")
         XCTAssertEqual(content["connected"] as? Bool, false, "old widgets show offline via connected")
         XCTAssertEqual(content["updated"] as? Double, t0.timeIntervalSince1970, "last seen stays the snapshot's time")
-        XCTAssertLessThan(push.payload().count, 4096)
+        XCTAssertLessThan(push.wire().count, 4096)
     }
 
     func testOfflineFlagDecodesInTheContentState() throws {
@@ -154,27 +154,40 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(back.first?.push.staleDate, t0 + 3601 + ActivityPush.staleAfter)
     }
 
-    func testPusherWithoutAKeySendsNothingAndSaysSo() {
-        let p = Pusher(key: nil)
-        let push = ActivityPush.offline(limits(), reason: "quit", macName: "Mac", now: t0)
-        XCTAssertNil(p.request(push, token: "tok", environment: nil))
+    func testNothingGoesOutWithoutTheRelay() {
+        let p = Pusher(), push = ActivityPush.offline(limits(), reason: "quit", macName: "Mac", now: t0)
+        XCTAssertNil(p.request(push, token: "tok", to: device()))
         let got = expectation(description: "done")
-        p.send(push, token: "tok", environment: nil, gone: {}, done: { status in
+        p.send(push, token: "tok", to: device(), gone: {}, done: { status in
             XCTAssertEqual(status, 0)
             got.fulfill()
         })
         wait(for: [got], timeout: 1)
     }
 
-    func testOfflineRequestIsAnUrgentLiveActivityPush() throws {
-        let key = APNsKey(keyId: "ABC123DEFG", teamId: "TEAM123456", pem: P256.Signing.PrivateKey().pemRepresentation, topic: "dev.x")
-        let push = ActivityPush.offline(limits(), reason: "sleep", macName: "Mac", now: t0)
-        let r = try XCTUnwrap(Pusher(key: key).request(push, token: "tok", environment: "sandbox"))
-        XCTAssertEqual(r.url?.absoluteString, "https://api.sandbox.push.apple.com/3/device/tok")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "apns-priority"), "10")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "apns-push-type"), "liveactivity")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "apns-topic"), "dev.x.push-type.liveactivity")
-        XCTAssertEqual(r.httpBody, push.payload())
+    func testThePushIsSealedForItsPhone() throws {
+        let identity = RelayIdentity(macId: "room", macSecret: "secret", staticKey: "")
+        let p = Pusher(endpoint: .init(relay: "wss://relay.example", identity: identity))
+        var d = device()
+        let push = ActivityPush.offline(limits(), reason: "sleep", macName: "Rashid's Mac", now: t0)
+        XCTAssertNil(p.request(push, token: "tok", to: d), "an app without a push key gets none, rather than a readable one")
+        d.pushKey = testKey
+        let r = try XCTUnwrap(p.request(push, token: "tok", to: d))
+        let b = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? [String: Any])
+        XCTAssertEqual(b["type"] as? String, "liveactivity")
+        XCTAssertEqual(b["priority"] as? Int, 10)
+        XCTAssertEqual(b["token"] as? String, "tok")
+        let content = try XCTUnwrap((b["aps"] as? [String: Any])?["content-state"] as? [String: Any])
+        XCTAssertEqual(Set(content.keys), ["accounts", "hidden", "prompts", "working", "updated", "sealed"])
+        XCTAssertEqual((content["accounts"] as? [Any])?.count, 0)
+        XCTAssertFalse(String(decoding: try XCTUnwrap(r.httpBody), as: UTF8.self).contains("Rashid"))
+        let state = try JSONDecoder().decode(LiveLimits.self, from: JSONSerialization.data(withJSONObject: content))
+        let shown = state.opened(key: testKey)
+        XCTAssertNil(shown.sealed)
+        XCTAssertEqual(shown.mac, "Rashid's Mac")
+        XCTAssertEqual(shown.offline, "sleep")
+        XCTAssertEqual(shown.accounts, limits().accounts)
+        XCTAssertNotNil(state.opened(key: PushSeal.newKey()).sealed, "another key leaves it sealed")
     }
 
     func testStartsRemotelyWhenWantedWithoutAnActivity() {
@@ -240,11 +253,13 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(aps["event"] as? String, "start")
         XCTAssertEqual(aps["attributes-type"] as? String, "LimitsActivityAttributes")
         XCTAssertEqual((aps["attributes"] as? [String: String])?["macName"], "Mac")
-        XCTAssertNotNil(aps["alert"])
+        XCTAssertNil(aps["alert"], "the relay adds its own words")
         let content = try XCTUnwrap(aps["content-state"] as? [String: Any])
         let back = try JSONDecoder().decode(LiveLimits.self, from: JSONSerialization.data(withJSONObject: content))
-        XCTAssertEqual(back, limits())
-        XCTAssertLessThan(push.payload().count, 4096)
+        var want = limits()
+        want.mac = "Mac"
+        XCTAssertEqual(back, want)
+        XCTAssertLessThan(push.wire().count, 4096)
     }
 
     func testFourBusyAccountsFitInAPush() {
@@ -256,7 +271,7 @@ final class LiveActivityTests: XCTestCase {
         let push = ActivityPush(event: .start, state: LiveLimits(accounts: accounts, hidden: 3, prompts: 9, working: 9,
                                                                 updated: 1_800_000_000), macName: "Rashid's MacBook Pro",
                                 important: true, now: t0)
-        XCTAssertLessThan(push.payload().count, 4096)
+        XCTAssertLessThan(push.wire().count, 4096)
     }
 
     func testPushWithAsksFitsTheLimit() {
@@ -273,7 +288,7 @@ final class LiveActivityTests: XCTestCase {
         }
         let state = LiveLimits(accounts: accounts, hidden: 3, prompts: 9, working: 9, updated: 1_800_000_000, asks: asks).fitted()
         let push = ActivityPush(event: .start, state: state, macName: "Rashid's MacBook Pro", important: true, now: t0)
-        XCTAssertLessThan(push.payload().count, 4096)
+        XCTAssertLessThan(push.wire().count, 4096)
         XCTAssertFalse(state.asks?.isEmpty ?? true)
     }
 
@@ -296,5 +311,22 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(LiveLimits.split("rashid@lajward.dev (Hamagan)").title, "lajward.dev")
         XCTAssertEqual(LiveLimits.split("rashid@lajward.dev (Hamagan)").org, "Hamagan")
         XCTAssertEqual(LiveLimits.split("Work").title, "Work")
+    }
+}
+
+private let testKey = PushSeal.newKey()
+
+private extension ActivityPush {
+    /// The payload as Apple gets it.
+    func wire() -> Data { (try? JSONSerialization.data(withJSONObject: ["aps": aps(key: testKey) ?? [:]])) ?? Data() }
+
+    /// The payload as the phone reads it, its state opened.
+    func payload() -> Data {
+        guard var aps = aps(key: testKey), let content = aps["content-state"],
+              let d = try? JSONSerialization.data(withJSONObject: content),
+              let state = try? JSONDecoder().decode(LiveLimits.self, from: d).opened(key: testKey),
+              let open = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) else { return Data() }
+        aps["content-state"] = open
+        return (try? JSONSerialization.data(withJSONObject: ["aps": aps], options: [.sortedKeys])) ?? Data()
     }
 }

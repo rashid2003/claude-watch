@@ -354,6 +354,8 @@ public struct DeviceRegistration: Codable, Sendable {
     public var liveActivity: Bool?
     public var activityToken: String?
     public var activityStartToken: String?
+    /// Seals this iPhone's pushes (`PushSeal`); sent to the Mac like the bearer token, never to the relay.
+    public var pushKey: String?
     public init(apnsToken: String? = nil, environment: String? = nil, notify: [String: Bool]? = nil,
                 liveActivity: Bool? = nil, activityToken: String? = nil, activityStartToken: String? = nil) {
         self.apnsToken = apnsToken; self.environment = environment; self.notify = notify

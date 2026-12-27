@@ -10,14 +10,15 @@ import WidgetKit
 struct LimitsLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LimitsActivityAttributes.self) { context in
-            LockScreenLimits(limits: context.state, macName: context.attributes.macName,
-                             offline: context.isStale || context.state.disconnected)
+            let l = context.state.opened
+            LockScreenLimits(limits: l, macName: l.mac ?? context.attributes.macName,
+                             offline: context.isStale || l.disconnected)
                 // A tap outside the buttons opens the first chat waiting, or the app.
-                .widgetURL(context.state.asks?.first.map { AppLink.chat($0.chat) })
+                .widgetURL(l.asks?.first.map { AppLink.chat($0.chat) })
                 .activityBackgroundTint(WTheme.graphite.opacity(0.92))
                 .activitySystemActionForegroundColor(WTheme.clay)
         } dynamicIsland: { context in
-            let l = context.state
+            let l = context.state.opened
             let head = l.headline
             let offline = context.isStale || l.disconnected
             return DynamicIsland {
@@ -35,7 +36,7 @@ struct LimitsLiveActivity: Widget {
                     StatusTags(limits: l, offline: offline).font(WTheme.mono(12, .semibold)).padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    LiveHeader(limits: l, macName: context.attributes.macName, offline: offline, trailing: false)
+                    LiveHeader(limits: l, macName: l.mac ?? context.attributes.macName, offline: offline, trailing: false)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 6) {
@@ -139,7 +140,9 @@ struct LiveMood {
     init(_ l: LiveLimits, offline: Bool) {
         let waiting = max(l.prompts, l.asks?.count ?? 0)
         let usable = l.accounts.filter { $0.state != .offline }
-        if offline {
+        if l.sealed != nil {   // this iPhone's key didn't open it
+            (mood, headline) = (.sleeping, "open session watch")
+        } else if offline {
             let why = switch l.offline {
             case LiveLimits.Offline.sleep: "your mac is asleep"
             case LiveLimits.Offline.quit: "mac app quit"

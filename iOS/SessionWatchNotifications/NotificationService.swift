@@ -1,7 +1,10 @@
 import UserNotifications
 import WatchProtocol
 
-/// Gives a single-choice question's push one button per option before it shows.
+/// Opens what the Mac sealed (`PushSeal`): the relay and Apple only carry "A chat needs you", and this puts the real
+/// title, text and buttons in before the notification shows. If it can't be opened, the plain words stay.
+///
+/// Also gives a single-choice question's push one button per option before it shows.
 ///
 /// The Mac sends such a push with category `PROMPT_CHOICE`, `mutable-content` and the labels in `option0`…`option3`.
 /// Button titles belong to a category registered ahead of time, so this registers one for these labels
@@ -18,8 +21,10 @@ final class NotificationService: UNNotificationServiceExtension {
                              withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         self.contentHandler = contentHandler
         original = request.content
-        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent,
-              content.categoryIdentifier == PushCategory.choice else { return finish(request.content) }
+        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else { return finish(request.content) }
+        Self.unseal(content)
+        original = content
+        guard content.categoryIdentifier == PushCategory.choice else { return finish(content) }
         let options = (0..<PendingPrompt.maxQuickOptions).compactMap { content.userInfo["option\($0)"] as? String }
         guard !options.isEmpty else { return finish(content) }
 
@@ -51,6 +56,19 @@ final class NotificationService: UNNotificationServiceExtension {
                 self.finish(content)
             }
         }
+    }
+
+    private static func unseal(_ content: UNMutableNotificationContent) {
+        guard let sealed = content.userInfo[PushSeal.field] as? String, let key = PhonePushKey.load(),
+              let data = PushSeal.open(sealed, key: key, .note),
+              var info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let aps = info.removeValue(forKey: "aps") as? [String: Any],
+              let alert = aps["alert"] as? [String: String] else { return }
+        content.title = alert["title"] ?? content.title
+        content.body = alert["body"] ?? content.body
+        content.categoryIdentifier = aps["category"] as? String ?? ""
+        content.threadIdentifier = aps["thread-id"] as? String ?? ""
+        content.userInfo = info
     }
 
     override func serviceExtensionTimeWillExpire() {

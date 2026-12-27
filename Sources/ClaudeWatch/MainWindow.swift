@@ -204,8 +204,8 @@ struct OverviewView: View {
         }
         if let b = model.bridge, !b.pusher.isConfigured, !b.server.devices.all.isEmpty {
             HStack {
-                Text("Push is off: a locked iPhone gets no notifications.").foregroundStyle(Theme.yellow)
-                Button("Set up") { model.section = .iphone }.buttonStyle(.link)
+                Text("Notifications are off: a locked iPhone hears nothing.").foregroundStyle(Theme.yellow)
+                Button("Why") { model.section = .iphone }.buttonStyle(.link)
             }
             .font(Theme.monoSmall)
         }
