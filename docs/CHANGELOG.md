@@ -5,7 +5,10 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
-## Unreleased
+## Mac 0.12.3 — 2026-12-28
+
+PR #34. Signed and installed, not notarized. No new iPhone build; the new swipe actions show in build 202612270347.
+682 tests passed before the merge. Ending a real `claude` session and a real push are not tested yet.
 
 - **Archive, delete and end terminal chats from the iPhone.** They only had rename. Archive hides a chat until it is used
   again; delete moves its transcript to a backup folder on the Mac; end session stops a `claude` open in a terminal.
