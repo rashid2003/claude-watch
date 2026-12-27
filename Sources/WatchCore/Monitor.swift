@@ -73,6 +73,7 @@ public final class Monitor {
     public let moves = MoveStore()
     /// Desktop-chat renames / archives / deletes waiting for their window to close.
     public let edits = ChatEditStore()
+    public let terminalArchive = TerminalArchive()
     private var locations: [ChatLocation] = []
     /// Chats whose CLI process is running: session id -> pid (updated every poll). Terminal chats
     /// count while their `claude` process runs.
@@ -516,6 +517,7 @@ public final class Monitor {
         all += terminal + commands
         for i in all.indices where all[i].isCommand != true {
             all[i].lastActivityAt = Self.lastUsed(all[i], lastMessageAt: scanner.tail(forCli: all[i].cliSessionId).lastAt)
+            if all[i].isTerminalChat { all[i].isArchived = terminalArchive.contains(all[i].id, lastUsed: all[i].lastActivityAt) }
         }
         all.sort { $0.lastActivityAt > $1.lastActivityAt }
         // What the phone may do to each chat (by its agent), and any change waiting for its window to close.

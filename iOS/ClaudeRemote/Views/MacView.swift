@@ -264,7 +264,7 @@ struct MacSections: View {
             }
             if let s = mac.bridgeStatus {
                 StatusLine(ok: s.pushConfigured, text: s.pushConfigured
-                           ? "push configured on the mac" : "push not set up · run claude-watch set-apns-key",
+                           ? "push configured on the mac" : "push is off · on the mac: session watch › iPhone › set up push",
                            warn: true)
             }
             StatusLine(ok: notificationStatus == .authorized || notificationStatus == .provisional,

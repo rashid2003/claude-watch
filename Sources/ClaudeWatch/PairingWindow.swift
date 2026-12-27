@@ -12,6 +12,7 @@ struct PairingWindow: View {
     @State private var payload: PairingPayload?
     @State private var opened = Date()
     @State private var devices: [Device] = []
+    @State private var addingKey = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -72,7 +73,16 @@ struct PairingWindow: View {
         if devices.isEmpty {
             Text("None yet").foregroundStyle(.secondary)
         }
-        if !devices.isEmpty { pushStatus(bridge.pusher) }
+        if !devices.isEmpty {
+            pushStatus(bridge.pusher)
+            HStack {
+                Button(bridge.pusher.isConfigured ? "Change push key…" : "Set up push…") { addingKey = true }
+                if bridge.pusher.isConfigured {
+                    Button("Send a test notification") { bridge.sendTestPush() }
+                }
+            }
+            .sheet(isPresented: $addingKey) { PushKeySheet(bridge: bridge) }
+        }
         ForEach(devices) { d in
             HStack {
                 Image(systemName: "iphone")
@@ -102,12 +112,10 @@ struct PairingWindow: View {
     /// Without Apple's push key nothing reaches a locked phone: no alerts, and a Live Activity that stands still.
     @ViewBuilder private func pushStatus(_ pusher: Pusher) -> some View {
         if !pusher.isConfigured {
-            Label("Push isn't set up on this Mac. While the iPhone is locked it gets no notifications and its Live Activity doesn't update. "
-                  + "Create an APNs key at developer.apple.com, run the command below in Terminal, then restart Session Watch.",
+            Label("Push is off: \(pusher.keyProblem ?? "no push key added"). While the iPhone is locked it gets no notifications "
+                  + "and its Live Activity doesn't update.",
                   systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
-            Text("claude-watch set-apns-key AuthKey_XXXX.p8 --key-id XXXX --team-id YYYY")
-                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
         } else if let e = pusher.lastError {
             Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
         } else if let at = pusher.lastDeliveredAt {

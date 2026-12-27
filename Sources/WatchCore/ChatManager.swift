@@ -27,14 +27,15 @@ public struct ChatManager {
     public var window: (_ action: ChatAction, _ title: String?, _ chat: SessionInfo, _ profile: Profile,
                         _ verify: @escaping () -> Bool) -> Result<String, RetryError>
     public var commandDir: URL
+    public var archive: TerminalArchive
     public var now: () -> Date
 
     public init(edits: ChatEditStore, profiles: @escaping () -> [Profile], isRunning: @escaping (Profile) -> Bool,
                 transcripts: @escaping (SessionInfo) -> [URL],
                 window: @escaping (ChatAction, String?, SessionInfo, Profile, @escaping () -> Bool) -> Result<String, RetryError>,
-                commandDir: URL = Paths.commandRuns, now: @escaping () -> Date = Date.init) {
+                commandDir: URL = Paths.commandRuns, archive: TerminalArchive, now: @escaping () -> Date = Date.init) {
         self.edits = edits; self.profiles = profiles; self.isRunning = isRunning; self.transcripts = transcripts
-        self.window = window; self.commandDir = commandDir; self.now = now
+        self.window = window; self.commandDir = commandDir; self.archive = archive; self.now = now
     }
 
     /// `chat`: the chat as the Mac lists it; nil for one it doesn't list (an archived chat being unarchived), which
@@ -44,7 +45,14 @@ public struct ChatManager {
         guard let info = chat ?? archivedChat(chatId) else { return .fail("That chat isn't on the Mac any more") }
         if let why = ChatActions.unsupportedReason(action, info) { return .fail("Can't \(action.label) this chat: \(why)") }
         if action == .rename, ChatActions.cleanTitle(title) == nil { return .fail("Give the chat a name") }
-        if info.isTerminalChat { return renameTerminal(info, title: ChatActions.cleanTitle(title)!) }
+        if info.isTerminalChat {
+            switch action {
+            case .rename: return renameTerminal(info, title: ChatActions.cleanTitle(title)!)
+            case .archive, .unarchive: return archiveTerminal(info, action == .archive)
+            case .delete: return deleteTerminal(info)
+            case .end, .remove: return .fail("Can't \(action.label) this chat here")   // the bridge ends the process
+            }
+        }
         return desktop(action, info, title: ChatActions.cleanTitle(title))
     }
 
@@ -76,6 +84,25 @@ public struct ChatManager {
         }
         let open = info.openInTerminal == true ? ". The open terminal shows the new name once the chat is resumed" : ""
         return Outcome(ok: true, message: "Renamed to “\(title)”" + open)
+    }
+
+    func archiveTerminal(_ info: SessionInfo, _ on: Bool) -> Outcome {
+        do { try archive.set(on, info.id, now: now()) } catch {
+            return .fail("Couldn't save it: \(error.localizedDescription)")
+        }
+        return Outcome(ok: true, message: on ? "Archived “\(info.title)”. It comes back when you use it again" : "Unarchived “\(info.title)”. It's back in the list")
+    }
+
+    func deleteTerminal(_ info: SessionInfo) -> Outcome {
+        let files = transcripts(info)
+        guard !files.isEmpty else { return .fail("Couldn't delete it: its transcript isn't on the Mac any more") }
+        do {
+            let backup = try ChatEditor.deleteTerminalChat(id: info.id, title: info.title, transcripts: files, backups: edits.backups, now: now())
+            try? archive.set(true, info.id, now: now())   // off the list at once, before the folders are read again
+            return Outcome(ok: true, message: "Deleted “\(info.title)”. A copy is kept on the Mac in \(backup.path)")
+        } catch {
+            return .fail("Couldn't delete “\(info.title)”: \((error as? ChatEditError)?.description ?? error.localizedDescription)")
+        }
     }
 
     // MARK: Desktop chats

@@ -16,13 +16,20 @@ public struct APNsKey: Codable, Sendable, Equatable {
 
     static let service = "claude-watch-apns"
 
-    public static func load() -> APNsKey? {
+    /// The key, or why there is none: never added, or macOS wouldn't hand it over.
+    public static func load() -> (key: APNsKey?, problem: String?) {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: "key", kSecReturnData as String: true,
                                 kSecMatchLimit as String: kSecMatchLimitOne]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return try? JSONDecoder().decode(APNsKey.self, from: d)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return (nil, "no push key added") }
+        guard status == errSecSuccess, let d = out as? Data else {
+            let why = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
+            return (nil, "macOS didn't let Session Watch read its push key (\(why))")
+        }
+        guard let key = try? JSONDecoder().decode(APNsKey.self, from: d) else { return (nil, "the saved push key can't be read") }
+        return (key, nil)
     }
 
     /// `access`: who may read the item without a prompt (the CLI writes it, the app reads it at launch).
@@ -182,7 +189,20 @@ public final class Pusher: @unchecked Sendable {
     public var onInvalidToken: ((String) -> Void)?
     /// This Mac's stable id, added to every alert's `userInfo` with the device id (`PushKey`).
     public var macId: String?
-    public internal(set) var lastError: String?
+    public internal(set) var lastError: String? {
+        didSet { if let lastError, lastError != oldValue { onError?(lastError) } }
+    }
+    public var onError: ((String) -> Void)?
+    /// Why there is no key.
+    public private(set) var keyProblem: String?
+
+    public func loadKey() { (key, keyProblem) = APNsKey.load() }
+
+    /// Starts using a key that was just added.
+    public func use(_ k: APNsKey) {
+        lock.withLock { cachedJWT = nil }
+        key = k; keyProblem = nil; lastError = nil
+    }
     /// When Apple last took a push.
     public private(set) var lastDeliveredAt: Date?
 

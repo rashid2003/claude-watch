@@ -5,10 +5,17 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
+## Unreleased
+
+- **Archive, delete and end terminal chats from the iPhone.** They only had rename. Archive hides a chat until it is used
+  again; delete moves its transcript to a backup folder on the Mac; end session stops a `claude` open in a terminal.
+- **Set up push in the Mac app** (iPhone › Set up push…): choose the .p8 file, no command and no restart, with a test
+  notification. The app now says why push is off, and push failures go in the remote log.
+
 ## Mac 0.12.2 — 2026-12-27
 
-PR #32. The Mac app is signed and installed, not notarized. iPhone build 202612270347 is archived but not uploaded yet
-(Xcode's App Store Connect sign-in was refused); the swipe buttons need it. 682 tests passed before the merge.
+PR #32. The Mac app is signed and installed, not notarized. iPhone build 202612270347 was uploaded to TestFlight; the
+swipe buttons need it. 682 tests passed before the merge.
 
 - **Swipe buttons work.** Tapping end session, rename, archive, delete, open on mac or stop on a swiped row only closed
   the row. An open shell also stays in one place in the list, instead of jumping between groups as it prints.

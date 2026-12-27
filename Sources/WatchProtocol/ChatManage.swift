@@ -53,7 +53,10 @@ public enum ChatActions {
     /// The actions this chat's agent supports, in menu order.
     public static func supported(_ info: SessionInfo) -> [ChatAction] {
         if info.isCommand == true { return info.openInTerminal == true ? [.end] : [.remove] }
-        if info.isTerminalChat { return [.rename] }
+        if info.isTerminalChat {
+            if info.isArchived { return [.unarchive, .delete] }
+            return info.openInTerminal == true ? [.rename, .archive, .end] : [.rename, .archive, .delete]
+        }
         return info.isArchived ? [.rename, .unarchive, .delete] : [.rename, .archive, .delete]
     }
 
@@ -69,8 +72,10 @@ public enum ChatActions {
         }
         if info.isTerminalChat {
             switch action {
-            case .archive, .unarchive: return "the claude cli has no archive"
-            case .delete: return "the claude cli can't delete a chat"
+            case .archive: return "already archived"
+            case .unarchive: return "not archived"
+            case .delete: return "it's open in a terminal. End the session first"
+            case .end: return "claude isn't running in a terminal for it"
             default: return "only for terminal sessions"
             }
         }

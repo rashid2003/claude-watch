@@ -209,6 +209,46 @@ public enum ChatEditor {
 
     // MARK: Terminal chats
 
+    /// Moves every copy of a terminal chat's transcript (each with its side folder) into a new folder under `backups`,
+    /// with a note on how to put it back. All or nothing. The chat must not be open in a terminal.
+    static func deleteTerminalChat(id: String, title: String, transcripts: [URL], backups: URL, now: Date) throws -> URL {
+        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+            throw ChatEditError("that isn't a chat id")
+        }
+        let fm = FileManager.default
+        var backup = backups.appendingPathComponent(SessionMover.stamp(now) + "-" + id), n = 2
+        while fm.fileExists(atPath: backup.path) {
+            backup = backups.appendingPathComponent(SessionMover.stamp(now) + "-" + id + "-\(n)"); n += 1
+        }
+        try fm.createDirectory(at: backup, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var moved: [(from: URL, to: URL)] = []
+        do {
+            var seen = Set<String>()
+            for t in transcripts where fm.fileExists(atPath: t.path) && seen.insert(t.resolvingSymlinksInPath().path).inserted {
+                let project = t.deletingLastPathComponent()
+                let configDir = project.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+                let into = backup.appendingPathComponent("transcripts/\(configDir)/\(project.lastPathComponent)")
+                try fm.createDirectory(at: into, withIntermediateDirectories: true)
+                for from in [t, t.deletingPathExtension()] where fm.fileExists(atPath: from.path) {
+                    let to = into.appendingPathComponent(from.lastPathComponent)
+                    try fm.moveItem(at: from, to: to)
+                    moved.append((from, to))
+                }
+            }
+            guard !moved.isEmpty else { throw ChatEditError("its transcript isn't on the Mac any more") }
+            let note = "Session Watch deleted the terminal chat “\(title)” (\(id)) from the iPhone.\nTo put it back, move each item back:\n"
+                + moved.map { "  \($0.to.path)\n    -> \($0.from.path)" }.joined(separator: "\n") + "\n"
+            try Data(note.utf8).write(to: backup.appendingPathComponent("README.txt"))
+            return backup
+        } catch {
+            var stuck = false
+            for m in moved.reversed() { do { try fm.moveItem(at: m.to, to: m.from) } catch { stuck = true } }
+            guard !stuck else { throw ChatEditError("\(error.localizedDescription). What was moved is in \(backup.path)") }
+            try? fm.removeItem(at: backup)
+            throw error
+        }
+    }
+
     /// Renames a terminal `claude` chat as `/rename` does: appends a `custom-title` and an `agent-name` line to its
     /// transcript. Safe while the chat is open in a terminal: the CLI only ever appends to the file too.
     public static func renameTranscript(_ url: URL, sessionId: String, title: String) throws {

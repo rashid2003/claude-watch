@@ -157,7 +157,7 @@ final class ChatManagerTests: MoveTreeCase {
                         windowCalls.append(action)
                         if case .success = windowResult { XCTAssertFalse(verify(), "nothing changed in storage") }
                         return windowResult
-                    }, commandDir: cmdDir)
+                    }, commandDir: cmdDir, archive: TerminalArchive(url: root.appendingPathComponent("archived.json")))
     }
 
     func desktop(_ id: String = "local_a") throws -> SessionInfo {
@@ -207,7 +207,7 @@ final class ChatManagerTests: MoveTreeCase {
         XCTAssertEqual(store.pending.count, 1)
     }
 
-    func testTerminalChatsOnlyRename() throws {
+    func testTerminalChatsRenameArchiveAndDelete() throws {
         let url = root.appendingPathComponent("s1.jsonl")
         try Data("{}\n".utf8).write(to: url)
         transcriptURLs = [url]
@@ -215,13 +215,35 @@ final class ChatManagerTests: MoveTreeCase {
                                title: "t", cwd: "/tmp", model: nil, permissionMode: nil, lastActivityAt: Date(), isArchived: false,
                                desktopError: nil, desktopErrorAt: nil, hasPendingPermission: false)
         info.isTerminal = true
-        XCTAssertEqual(ChatActions.supported(info), [.rename])
+        XCTAssertEqual(ChatActions.supported(info), [.rename, .archive, .delete])
+        info.openInTerminal = true
+        XCTAssertEqual(ChatActions.supported(info), [.rename, .archive, .end])
         let d = manager.perform(.delete, chatId: "s1", chat: info, title: nil)
-        XCTAssertEqual(d, .init(ok: false, message: "Can't delete this chat: the claude cli can't delete a chat"))
+        XCTAssertEqual(d, .init(ok: false, message: "Can't delete this chat: it's open in a terminal. End the session first"))
         XCTAssertFalse(manager.perform(.rename, chatId: "s1", chat: info, title: "  ").ok)
         let r = manager.perform(.rename, chatId: "s1", chat: info, title: "Named")
         XCTAssertTrue(r.ok, r.message)
         XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains(#""customTitle":"Named""#))
+        // Archived: hidden until a newer message, across restarts.
+        info.openInTerminal = nil
+        let used = Date()
+        XCTAssertTrue(manager.perform(.archive, chatId: "s1", chat: info, title: nil).ok)
+        for a in [manager.archive, TerminalArchive(url: root.appendingPathComponent("archived.json"))] {
+            XCTAssertTrue(a.contains("s1", lastUsed: used))
+            XCTAssertFalse(a.contains("s1", lastUsed: Date() + 5))
+            XCTAssertFalse(a.contains("s2", lastUsed: used))
+        }
+        try manager.archive.set(false, "s1")
+        XCTAssertFalse(manager.archive.contains("s1", lastUsed: used))
+        // Deleted: the transcript and its side folder move to the backups, nothing is lost.
+        let side = root.appendingPathComponent("s1")
+        try FileManager.default.createDirectory(at: side, withIntermediateDirectories: true)
+        let gone = manager.perform(.delete, chatId: "s1", chat: info, title: nil)
+        XCTAssertTrue(gone.ok, gone.message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: side.path))
+        let kept = FileManager.default.enumerator(atPath: store.backups.path)?.compactMap { ($0 as? String).map { ($0 as NSString).lastPathComponent } } ?? []
+        XCTAssertTrue(Set(["s1.jsonl", "s1", "README.txt"]).isSubset(of: Set(kept)), "\(kept)")
+        XCTAssertTrue(manager.archive.contains("s1", lastUsed: used), "off the list at once")
         transcriptURLs = []
         XCTAssertEqual(manager.perform(.rename, chatId: "s1", chat: info, title: "x").message,
                        "Couldn't rename it: its transcript isn't on the Mac any more")
