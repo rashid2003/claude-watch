@@ -162,7 +162,9 @@ struct ChatManageDialogs: ViewModifier {
                 Button(r.action.label, role: .destructive) { send(r, title: nil) }
                 Button("cancel", role: .cancel) {}
             } message: { r in
-                Text(r.action == .end
+                Text(r.action == .end && r.isTerminal && !MacScope.raw(r.chatId).hasPrefix("cmd-")
+                     ? "claude is ended in its terminal on the mac, with what it's doing. the chat is kept: reply to go on."
+                     : r.action == .end
                      ? "the session's shell is closed with what runs in it. its window on the mac stays, showing it ended."
                      : "it leaves \(r.window ?? "claude") on the mac. a copy of its record and transcript is kept on the mac, "
                        + "so it can be put back from there.")

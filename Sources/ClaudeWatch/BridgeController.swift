@@ -17,7 +17,11 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     let monitor: Monitor
     let server: BridgeServer
     let broker = PromptBroker(path: Paths.bridgeSocket)
-    let pusher = Pusher(key: Paths.isSideBySide ? nil : APNsKey.load())
+    let pusher: Pusher = {
+        let p = Pusher(key: nil)
+        if !Paths.isSideBySide { p.loadKey() }
+        return p
+    }()
     let liveActivities = LiveActivityDriver()
     let runner: HeadlessRunner
     private let lock = NSLock()
@@ -65,7 +69,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             },
             window: { action, title, chat, profile, verify in
                 DesktopActions.manageInWindow(action, title: title, session: chat, profile: profile, verify: verify)
-            })
+            },
+            archive: monitor.terminalArchive)
     }()
     /// CLI dirs and whether the `claude` CLI is found: looked up off the snapshot path, at most once a minute.
     private var cliInfo: (at: Date, cliFound: Bool, dirs: [CLIDir], iterm: Bool)?
@@ -129,6 +134,12 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             let devices = self.server.devices.all
             return .decide(paired: !devices.isEmpty, reachable: self.phoneReachable(devices),
                            terminalChat: self.session(id).map { $0.info.isTerminalChat })
+        }
+        // How push stands goes in the log (never the key): without it a phone that hears nothing can't be explained.
+        server.audit.append(device: "this Mac", command: "push-setup", target: nil, result: pusher.isConfigured ? "ready" : "off",
+                            reason: pusher.keyProblem)
+        pusher.onError = { [weak self] e in
+            self?.server.audit.append(device: "this Mac", command: "push", target: nil, result: "failed", reason: e)
         }
         pusher.onInvalidToken = { [weak self] id in self?.server.devices.update(id) { $0.apnsToken = nil } }
         runner.onExit = { [weak self] sid, _ in self?.broker.clear(chatId: sid); self?.monitor.refreshNow() }
@@ -465,7 +476,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     func status(for device: Device) -> BridgeStatus {
         var w: [String] = []
         if !UIRetry.isTrusted { w.append("Accessibility permission is missing on the Mac, so prompts can't be answered and new chats can't be started.") }
-        if !pusher.isConfigured { w.append("Push notifications aren't set up on the Mac yet (claude-watch set-apns-key).") }
+        if !pusher.isConfigured { w.append("Push isn't set up on the Mac: " + (pusher.keyProblem ?? "no key") + ". Open Session Watch on the Mac › iPhone") }
         if let e = pusher.lastError { w.append(e) }
         let relayUp = relayStatus == .connected
         if TailscaleAddresses.current().isEmpty && !relayUp {
@@ -1044,6 +1055,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             return result(r.map { _ in "Opened a terminal session. It's in your chats" })
 
         case .manageChat(let id, let action, let title):
+            // A `claude` open in a terminal: end its process, keep the chat.
+            if action == .end, !CommandRuns.isId(id) { return takeOver(id, text: nil) }
             let o = chats.perform(action, chatId: id, chat: session(id)?.info, title: title)
             monitor.refreshNow()
             return (o.ok ? .done : .failed, o.message)
@@ -1180,6 +1193,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     // MARK: Push
+
+    /// To every paired phone, whatever its notification settings.
+    func sendTestPush() {
+        for d in server.devices.all {
+            pusher.send(PushNote(category: PushCategory.account, title: "Session Watch", body: "Push works. This came from \(server.macName)."), to: d)
+        }
+    }
 
     private func push(_ note: PushNote, _ event: NotifyEvent) {
         guard pusher.isConfigured else { return }

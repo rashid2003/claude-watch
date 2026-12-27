@@ -202,6 +202,13 @@ struct OverviewView: View {
             Text("Another claude-watch process is running retries.")
                 .font(Theme.monoSmall).foregroundStyle(.secondary)
         }
+        if let b = model.bridge, !b.pusher.isConfigured, !b.server.devices.all.isEmpty {
+            HStack {
+                Text("Push is off: a locked iPhone gets no notifications.").foregroundStyle(Theme.yellow)
+                Button("Set up") { model.section = .iphone }.buttonStyle(.link)
+            }
+            .font(Theme.monoSmall)
+        }
         if s.accounts.contains(where: { $0.retryMode == .ui }) && !model.trusted {
             HStack {
                 Text("UI retries need Accessibility access.").foregroundStyle(Theme.yellow)
