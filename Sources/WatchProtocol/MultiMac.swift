@@ -72,6 +72,18 @@ public enum MacRoute {
         return MacScope.scope(raw, tag(for: device, keys: keys))
     }
 
+    /// Whether a notification is about this chat (`chat` as the phone's lists know it, tagged for its Mac).
+    public static func notification(_ info: [AnyHashable: Any], isAbout chat: String, keys: [String]) -> Bool {
+        guard let raw = info["chatId"] as? String else { return false }
+        if info["scoped"] as? Bool == true { return raw == chat }   // the app's own notes carry the id tagged already
+        return scope(raw, device: info[PushKey.device] as? String, keys: keys) == chat
+    }
+
+    /// One of the relay's plain "A chat needs you" notes, which couldn't be opened: it doesn't say which chat.
+    public static func isPlain(notification info: [AnyHashable: Any]) -> Bool {
+        info["chatId"] == nil && info["profileId"] == nil && info[PushKey.device] == nil
+    }
+
     /// What identifies a pairing when deciding whether a new one replaces an old one.
     public struct Identity: Equatable, Sendable {
         public var deviceId: String
