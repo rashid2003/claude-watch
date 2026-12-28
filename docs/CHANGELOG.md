@@ -7,9 +7,19 @@ The iPhone app's marketing version is still 1.0, so its builds are listed by bui
 
 ## Unreleased
 
+- **Opening a chat on the iPhone clears its notifications**, as does coming back to one left open or answering its
+  prompt in the app. Notes that only say "A chat needs you" clear when the app opens. A chat already on screen no longer
+  shows a banner about itself. iPhone only.
+
+## Mac 0.13.0 · iPhone 202612280432 — 2026-12-28
+
+PR #36. The Mac app is signed and installed, not notarized. The iPhone build was uploaded to TestFlight. The relay is
+deployed with the push key and Apple accepts it (production only: Xcode debug builds get no pushes). 691 tests passed
+before the merge.
+
 - **Notifications need no setup and no Apple developer account.** The Mac sends them through our relay, which holds
   Apple's push key. What they say is sealed for the iPhone, so neither the relay nor Apple can read it. "Set up push…"
-  and `claude-watch set-apns-key` are gone. Needs the relay deployed with its key, this Mac version and a new iPhone
+  and `claude-watch set-apns-key` are gone. Needs this Mac version and this iPhone
   build; an older iPhone build gets "A chat needs you" without details, and no Live Activity updates.
 
 ## Mac 0.12.3 — 2026-12-28

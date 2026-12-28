@@ -143,7 +143,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if notification.request.content.userInfo["scoped"] as? Bool != true {   // not this app's own failure notes
             ConnectionLog.shared.add("push: \(notification.request.content.title)", detail: "app open")
         }
-        await takePushedPrompt(notification.request.content.userInfo)
+        let info = notification.request.content.userInfo
+        await takePushedPrompt(info)
+        if await MainActor.run(body: { store.isShowing(info) }) { return [] }   // the chat on screen says it already
         return [.banner, .list, .sound]
     }
 

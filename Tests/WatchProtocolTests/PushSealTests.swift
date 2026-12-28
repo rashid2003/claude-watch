@@ -27,4 +27,25 @@ final class PushSealTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(PushSeal.seal(d, key: key, .note)).count, PushSeal.sealedLength(d))
         }
     }
+
+    // MARK: Which notifications a chat clears
+
+    func testANotificationBelongsToItsChatOnItsMac() {
+        let keys = ["dev-1", "dev-2"]
+        func about(_ info: [AnyHashable: Any], _ chat: String) -> Bool { MacRoute.notification(info, isAbout: chat, keys: keys) }
+        let first: [AnyHashable: Any] = ["chatId": "c1", PushKey.device: "dev-1"]
+        let second: [AnyHashable: Any] = ["chatId": "c1", PushKey.device: "dev-2"]
+        XCTAssertTrue(about(first, "c1"))
+        XCTAssertFalse(about(first, "c2"))
+        XCTAssertFalse(about(second, "c1"), "the same id on another Mac")
+        XCTAssertTrue(about(second, MacScope.scope("c1", "dev-2")))
+        XCTAssertTrue(about(["chatId": MacScope.scope("c1", "dev-2"), "scoped": true], MacScope.scope("c1", "dev-2")), "the app's own note")
+        XCTAssertFalse(about([:], "c1"))
+    }
+
+    func testPlainNotesAreTheOnesThatNameNothing() {
+        XCTAssertTrue(MacRoute.isPlain(notification: ["aps": [:], "sealed": "x"]))
+        XCTAssertFalse(MacRoute.isPlain(notification: ["chatId": "c1"]))
+        XCTAssertFalse(MacRoute.isPlain(notification: [PushKey.device: "dev-1"]), "a low memory note stays")
+    }
 }

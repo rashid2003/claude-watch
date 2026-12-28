@@ -119,6 +119,23 @@ enum Notifications {
         await CommandRunner.postFailure(title: text.title, body: text.body, chatId: chatId)
     }
 
+    /// The chat is on screen (`chat` as the lists know it): everything that was about it comes off the Lock Screen.
+    static func clear(chat: String) {
+        let keys = Keychain.loadAll().map(\.key)
+        clear { MacRoute.notification($0, isAbout: chat, keys: keys) }
+    }
+
+    /// The app is open: "A chat needs you" without saying which has done its job.
+    static func clearPlain() { clear { MacRoute.isPlain(notification: $0) } }
+
+    private static func clear(where matches: @escaping @Sendable ([AnyHashable: Any]) -> Bool) {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { all in
+            let ids = all.filter { matches($0.request.content.userInfo) }.map(\.request.identifier)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+
     /// Takes these prompts' notifications off the Lock Screen (the Mac says they were answered elsewhere).
     static func clear(promptIds: Set<String>) async {
         guard !promptIds.isEmpty else { return }

@@ -40,6 +40,7 @@ struct RootView: View {
         .animation(.default, value: lock.isLocked)
         .animation(.easeInOut(duration: 0.3), value: store.isPaired)
         .toast()
+        .onChange(of: phase == .active && !lock.isLocked, initial: true) { _, visible in store.isVisible = visible }
         .onChange(of: phase, initial: true) { _, p in
             switch p {
             case .active:

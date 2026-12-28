@@ -689,6 +689,7 @@ final class RemoteStore {
     // MARK: Open chat
 
     func open(chat id: String) {
+        if !isPreview { Notifications.clear(chat: id) }
         guard openChatId != id else { return }
         openChatId = id
         if isPreview { return }
@@ -708,6 +709,21 @@ final class RemoteStore {
         rebuildIndex()
         for m in macs where m !== mac(for: id) { m.subscribe(chat: nil) }
         mac(for: id)?.subscribe(chat: MacScope.raw(id))
+    }
+
+    /// The app is open and past its lock: clears what the user can now see for themselves.
+    @ObservationIgnored var isVisible = false {
+        didSet {
+            guard isVisible, !oldValue, !isPreview else { return }
+            Notifications.clearPlain()
+            if let openChatId { Notifications.clear(chat: openChatId) }
+        }
+    }
+
+    /// Whether a notification is about the chat on screen.
+    func isShowing(_ info: [AnyHashable: Any]) -> Bool {
+        guard isVisible, let openChatId else { return false }
+        return MacRoute.notification(info, isAbout: openChatId, keys: macs.map(\.key))
     }
 
     func close(chat id: String) {
@@ -891,7 +907,12 @@ final class RemoteStore {
         // A failed earlier answer to it is replaced by this one.
         if case .failed(_, let old) = card(for: p) { dismiss(old) }
         let c = RemoteCommand.answer(chatId: p.chatId, promptId: p.id, decision: decision, answers: answers)
-        guard submit(c, prompt: p) != nil, isPreview else { return }
+        guard submit(c, prompt: p) != nil else { return }
+        guard isPreview else {
+            let id = MacScope.raw(p.id)   // the Mac also says so with a silent push, which iOS may hold back
+            Task { await Notifications.clear(promptIds: [id]) }
+            return
+        }
         Task { await simulate(c, prompt: p) }
     }
 
