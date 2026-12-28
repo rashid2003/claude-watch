@@ -64,7 +64,7 @@ final class MacLink: Identifiable {
     @ObservationIgnored private var liveSocket: LiveTransport?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var failures = 0
-    @ObservationIgnored private var retry = ReconnectBackoff(base: 1, cap: 30)
+    @ObservationIgnored private var retry = ReconnectBackoff(base: 1, cap: 5)   // only while the app is open: a Mac that wakes shows at once
     @ObservationIgnored private var backoff: Task<Void, Never>?
     /// The next reconnect skips the backoff (network change, foreground check).
     @ObservationIgnored private var skipBackoff = false

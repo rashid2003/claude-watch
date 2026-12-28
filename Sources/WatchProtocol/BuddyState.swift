@@ -15,6 +15,22 @@ public enum BuddyMood: String, CaseIterable, Sendable {
     }
 }
 
+/// The Mac's buddy, so the iPhone shows the same one in the same mood (`Snapshot.buddy`).
+public struct BuddySync: Codable, Hashable, Sendable {
+    /// `BuddyStyle` raw value.
+    public var style: String
+    /// Chats ignored on the Mac: id → their last activity then.
+    public var ignored: [String: Date]
+    public init(style: String, ignored: [String: Date] = [:]) { self.style = style; self.ignored = ignored }
+}
+
+/// `POST /v1/buddy`: the character picked on the phone.
+public struct SetBuddyBody: Codable, Sendable {
+    public var requestId: String
+    public var style: String
+    public init(requestId: String = UUID().uuidString, style: String) { self.requestId = requestId; self.style = style }
+}
+
 /// One chat the buddy can point at.
 public struct BuddyChat: Equatable, Sendable, Identifiable {
     public enum Kind: Sendable { case needsYou, error, working, idle }

@@ -44,7 +44,7 @@ public struct LiveEntities: Hashable, Sendable {
         for j in jobs { jobsById[j.id] = j }
         let meta = LiveMeta(at: s.at, queue: s.queue, engineOwner: s.engineOwner, scanning: s.scanning,
                             moves: s.moves, locations: s.locations, profiles: s.profiles, systemLevel: s.systemLevel,
-                            hiddenAccounts: s.hiddenAccounts, scheduled: s.scheduled, newChat: s.newChat,
+                            hiddenAccounts: s.hiddenAccounts, scheduled: s.scheduled, newChat: s.newChat, buddy: s.buddy,
                             acctOrder: acctOrder, promptOrder: promptOrder, replyOrder: replyOrder)
         self.init(accounts: accounts, chats: chats, prompts: prompts, replies: replies, drafts: s.drafts,
                   jobs: jobsById, meta: meta)
@@ -59,7 +59,7 @@ public struct LiveEntities: Hashable, Sendable {
                         queue: m.queue, engineOwner: m.engineOwner, scanning: m.scanning, moves: m.moves,
                         locations: m.locations, profiles: m.profiles, prompts: Self.ordered(prompts, m.promptOrder),
                         systemLevel: m.systemLevel, replies: Self.ordered(replies, m.replyOrder), drafts: drafts,
-                        hiddenAccounts: m.hiddenAccounts, scheduled: m.scheduled, newChat: m.newChat)
+                        hiddenAccounts: m.hiddenAccounts, scheduled: m.scheduled, newChat: m.newChat, buddy: m.buddy)
     }
 
     static func ordered<V>(_ byId: [String: V], _ order: [String]) -> [V] {

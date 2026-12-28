@@ -54,6 +54,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     private var sleepAssertion: IOPMAssertionID = 0
     /// Between willSleep and didWake: the relay stays off (it said "away") until the Mac is back.
     private var asleep = false
+    private var asleepAt: Date?
     private let work = DispatchQueue(label: "claude-watch.remote-actions")
     /// Rename / archive / delete / end from the phone, each chat its own agent's way.
     private lazy var chats: ChatManager = {
@@ -187,6 +188,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     /// Live Activities show the Mac offline as soon as it sleeps, and current again as soon as it wakes.
     private func observeSleep() {
+        BuddyPrefs.shared.onSync = { [weak self] in self?.republish() }   // the phone's buddy follows
         let nc = NSWorkspace.shared.notificationCenter
         // Delivered on the main thread; the system waits for observers, so the goodbye push gets out before sleep.
         powerObservers = [
@@ -194,7 +196,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 guard let self else { return }
                 // Tell the relay first (phones then hear "asleep since …"), in parallel with the Live Activity pushes.
                 let away = DispatchGroup()
-                if let r = lock.withLock({ self.asleep = true; return self.relay }) {
+                if let r = lock.withLock({ self.asleep = true; self.asleepAt = Date(); return self.relay }) {
                     away.enter()
                     r.goAway("sleep") { away.leave() }
                 }
@@ -236,6 +238,15 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
 
     // MARK: Relay
 
+    /// A sleep that was called off, or a didWake that never came, would leave the Mac "away" for good. The display being
+    /// on well after willSleep says it's awake (a dark wake keeps it off).
+    private func noticeMissedWake() {
+        guard let since = lock.withLock({ asleep ? asleepAt : nil }), Date().timeIntervalSince(since) > 10,
+              CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
+        lock.withLock { asleep = false }
+        macWoke()
+    }
+
     var relayStatus: RelayConnector.Status { relay?.status ?? (relayError.map { .failed($0) } ?? .off) }
 
     /// Follows the Settings toggle and address (checked on every snapshot, so edits apply within a poll).
@@ -247,7 +258,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             relay = nil
         }
         if !want { pusher.endpoint = nil }
-        // Back on after a sleep whose didWake went missing (start() does nothing when already running).
+        noticeMissedWake()
+        // start() does nothing when already running.
         if want, let r = relay, !lock.withLock({ asleep }) { r.start() }
         guard want, relay == nil else { return }
         do {
@@ -302,6 +314,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         m.drafts = drafts.all
         m.scheduled = schedule.all
         m.newChat = newChatSupport()
+        m.buddy = BuddyPrefs.shared.sync
         var tokens: [String: Bool] = [:]   // asked once per account
         for a in m.accounts.indices {
             for i in m.accounts[a].sessions.indices {
@@ -1137,6 +1150,11 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             let o = chats.perform(action, chatId: id, chat: session(id)?.info, title: title)
             monitor.refreshNow()
             return (o.ok ? .done : .failed, o.message)
+
+        case .setBuddy(let style):
+            guard let s = BuddyStyle(rawValue: style) else { return (.failed, "Unknown character") }
+            DispatchQueue.main.async { BuddyPrefs.shared.style = s }
+            return (.done, nil)
 
         case .setModel(let id, let choice):
             return setModel(id, choice)

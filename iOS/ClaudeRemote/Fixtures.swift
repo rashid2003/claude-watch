@@ -44,6 +44,32 @@ enum Fixtures {
                             startedAt: now.addingTimeInterval(-300)),
         ])
 
+    /// Three things waiting in one chat, a recap and a closed chat (`-demoState asks`).
+    static var asksSnapshot: Snapshot {
+        var s = snapshot
+        func ask(_ id: String, _ ago: Double, _ summary: String, _ qs: [PromptQuestion]? = nil) -> PendingPrompt {
+            PendingPrompt(id: id, chatId: "local_a2", profileId: "default", chatTitle: "Fix DNS for mail",
+                          toolName: qs == nil ? "Bash" : "AskUserQuestion", summary: summary, source: .headless,
+                          kind: qs == nil ? .permission : .question, at: now.addingTimeInterval(-ago), viewOnly: false, questions: qs)
+        }
+        s.prompts = [
+            ask("a1", 60, "Which database should I use?", [
+                PromptQuestion(question: "Which database should I use?", header: "Database",
+                               options: [.init(label: "Postgres", description: "Relational, robust"), .init(label: "SQLite", description: "One file")]),
+                PromptQuestion(question: "How should people sign in?", header: "Auth",
+                               options: [.init(label: "Email link", description: "No passwords"), .init(label: "Passkey", description: "Face ID")])]),
+            ask("a2", 30, "dig +short MX lajward.dev"), ask("a3", 10, "swift test"),
+        ]
+        for a in s.accounts.indices {
+            for i in s.accounts[a].sessions.indices where ["local_b2", "local_c1"].contains(s.accounts[a].sessions[i].id) {
+                s.accounts[a].sessions[i].info.isTerminal = true
+                s.accounts[a].sessions[i].info.openInTerminal = s.accounts[a].sessions[i].id == "local_b2" ? true : nil
+                s.accounts[a].sessions[i].info.recap = "The forecaster is split in two and its tests pass. Next, say whether the old one can be deleted."
+            }
+        }
+        return s
+    }
+
     static let sessions: [String: [SessionStatus]] = [
         "default": [
             session("local_a1", profile: "default", title: "Mobile remote bridge", cwd: "/Users/rashid/Development/claude-watch",

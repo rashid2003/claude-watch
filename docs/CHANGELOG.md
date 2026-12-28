@@ -11,6 +11,16 @@ The iPhone app's marketing version is still 1.0, so its builds are listed by bui
 - **See and change them in a chat**: a line under the title, such as "opus 5.6 · high effort". Tap it to change them for
   that chat only. While Claude is working, the change waits for the turn to end. Needs the Mac app of the same release.
   In an open terminal the Mac types `/model` and `/effort`, then puts back the default Claude Code saves with them.
+- **One confirmation at a time**: several prompts in a chat show one after the other, oldest first, and several questions in
+  one prompt go step by step with a check before sending.
+- **The phone's chat list matches the Mac**: sessions holding only commands such as `/clear` are gone, a chat left with
+  `/clear` leaves the list, a chat that hit its limit and went on as a copy shows once, and chats with no open window are
+  listed apart as "closed".
+- **Recaps**: Claude Code's "while you were away" recap shows on the chat's row and above the reply box.
+- **Same buddy on both**: the character picked on the Mac or the iPhone shows on both, and chats ignored on the Mac don't
+  worry the phone's.
+- **Faster after sleep**: the Mac dials the relay at once when its network returns, waits at most 15 s between tries (was
+  60) and notices a wake macOS didn't announce; the open iPhone app retries every 5 s at most (was 30).
 
 ## iPhone 202612280456 — 2026-12-28
 

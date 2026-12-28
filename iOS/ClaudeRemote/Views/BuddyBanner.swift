@@ -33,6 +33,7 @@ struct BuddyBanner: View {
             .buttonStyle(.plain)
             .animation(.snappy, value: state.mood)
             .onChange(of: store.snapshot?.at, initial: true) { _, _ in refresh() }
+            .onChange(of: store.macs.first?.snapshot?.buddy) { refresh() }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(headline). \(detail)")
             Divider()
@@ -59,7 +60,7 @@ struct BuddyBanner: View {
 
     private func refresh() {
         let before = state.mood
-        state = tracker.update(store.snapshot)
+        state = tracker.update(store.snapshot, ignored: store.buddyIgnored)
         if haptics, state.mood == .needsYou, before != .needsYou { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         if haptics, state.mood == .celebrating, before != .celebrating { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     }
@@ -69,8 +70,36 @@ struct BuddyBanner: View {
     }
 }
 
+/// Keeps this phone's character the same as the (first) Mac's. A pick made here while the Mac was away goes to it first.
+struct BuddyFollow: ViewModifier {
+    static let unsent = "buddy.unsent"
+    let store: RemoteStore
+    @AppStorage("buddy.style") private var styleRaw = BuddyStyle.blobby.rawValue
+
+    private struct Watched: Equatable { var style: String?; var connected: Bool }
+
+    func body(content: Content) -> some View {
+        let m = store.macs.first
+        content.onChange(of: Watched(style: m?.snapshot?.buddy?.style, connected: m?.canSend == true), initial: true) { _, now in
+            guard now.connected, let style = now.style else { return }
+            if UserDefaults.standard.string(forKey: Self.unsent) != nil { return Self.send(store) }
+            guard style != styleRaw, BuddyStyle(rawValue: style) != nil else { return }
+            styleRaw = style
+            WidgetShare.Buddy.sync()
+        }
+    }
+
+    @MainActor static func send(_ store: RemoteStore) {
+        guard let m = store.macs.first, m.canSend, m.snapshot?.buddy != nil,   // older Macs don't take it
+              let raw = UserDefaults.standard.string(forKey: unsent), let s = BuddyStyle(rawValue: raw) else { return }
+        UserDefaults.standard.removeObject(forKey: unsent)
+        Task { await store.perform(.setBuddy(s)) }
+    }
+}
+
 /// "buddy" section of the Mac tab: on/off, character, haptics.
 struct BuddySettingsRows: View {
+    @Environment(RemoteStore.self) private var store
     @AppStorage("buddy.show") private var show = true
     @AppStorage("buddy.style") private var styleRaw = BuddyStyle.blobby.rawValue
     @AppStorage("buddy.haptics") private var haptics = true
@@ -81,7 +110,7 @@ struct BuddySettingsRows: View {
         Toggle(isOn: $haptics) { row("buzz when a chat needs you") }
         HStack(spacing: 8) {
             ForEach(BuddyStyle.allCases) { s in
-                Button { styleRaw = s.rawValue } label: {
+                Button { pick(s) } label: {
                     VStack(spacing: 2) {
                         TimelineView(.animation) { tl in
                             BuddyView(style: s, mood: .busy, t: tl.date.timeIntervalSinceReferenceDate).frame(width: 64, height: 64)
@@ -100,6 +129,13 @@ struct BuddySettingsRows: View {
         // The Live Activity draws the same buddy; it picks this up at its next update.
         .onChange(of: show) { WidgetShare.Buddy.sync() }
         .onChange(of: styleRaw) { WidgetShare.Buddy.sync() }
+    }
+
+    /// Here at once, and on the Mac: now, or when it's next connected.
+    private func pick(_ s: BuddyStyle) {
+        styleRaw = s.rawValue
+        UserDefaults.standard.set(s.rawValue, forKey: BuddyFollow.unsent)
+        BuddyFollow.send(store)
     }
 
     private func row(_ text: String) -> some View {

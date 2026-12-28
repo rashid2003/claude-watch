@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     let lock = isDemo ? AppLock(previewEnabled: false, locked: demo("demoLock") != nil) : AppLock()
 
     /// Demo knobs, for screenshots of every state (launch arguments such as `-demoState offline` land in
-    /// UserDefaults): `demoState` offline | reconnecting | waiting | empty | busy, `demoToast` ok | error,
+    /// UserDefaults): `demoState` offline | reconnecting | waiting | empty | busy | asks, `demoToast` ok | error,
     /// `demoOpen` chat:<id> | account:<id>, `demoTab` accounts | mac, `demoLock` 1, `demoMacs` 2, `demoLive` 1 | busy,
     /// `demoReply` <seconds> (a reply arrives that long after launch), `demoLong` <messages> (`demoPage` <n> of them loaded; the open chat's
     /// transcript is that long, with very long replies: for scrolling and speed).
@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "reconnecting": RemoteStore(preview: Fixtures.snapshot, connection: .reconnecting, messages: Fixtures.messages)
         case "waiting": RemoteStore(preview: nil, connection: .connecting, paired: true)
         case "empty": RemoteStore(preview: Fixtures.emptySnapshot)
+        case "asks": RemoteStore(preview: Fixtures.asksSnapshot, messages: Fixtures.messages)
         case "busy": RemoteStore(preview: Fixtures.busySnapshot, messages: Fixtures.messages, work: Fixtures.work)
         default: RemoteStore(preview: Fixtures.snapshot, messages: Fixtures.messages, work: Fixtures.work)
         }

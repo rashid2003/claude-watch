@@ -342,7 +342,7 @@ final class RemoteStore {
             }
             meta = LiveMeta(queue: s.queue, engineOwner: s.engineOwner, scanning: s.scanning, moves: s.moves,
                             locations: s.locations, profiles: s.profiles, systemLevel: s.systemLevel,
-                            hiddenAccounts: s.hiddenAccounts, scheduled: s.scheduled, newChat: s.newChat)
+                            hiddenAccounts: s.hiddenAccounts, scheduled: s.scheduled, newChat: s.newChat, buddy: s.buddy)
             prompts = s.prompts; replies = s.replies; drafts = s.drafts
         }
     }
@@ -1368,6 +1368,15 @@ final class RemoteStore {
     func attachmentLimit(profileId: String?) -> Int? {
         let m = profileId.flatMap(mac(for:)) ?? macs.first
         return m?.snapshot?.newChat?.attachmentMaxBytes
+    }
+
+    /// Chats ignored on their Mac, by the ids used here: they don't worry this phone's buddy either.
+    var buddyIgnored: [String: Date] {
+        var out: [String: Date] = [:]
+        for s in snapshot?.sessions ?? [] {
+            if let at = mac(for: s.id)?.snapshot?.buddy?.ignored[MacScope.raw(s.id)] { out[s.id] = at }
+        }
+        return out
     }
 
     /// What the Mac of an account can do for a new chat.

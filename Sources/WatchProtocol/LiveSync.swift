@@ -94,6 +94,7 @@ public struct LiveMeta: Hashable, Sendable {
     public var hiddenAccounts: [HiddenAccount]
     public var scheduled: [ScheduledContinue]
     public var newChat: NewChatSupport?
+    public var buddy: BuddySync?
     /// Account ids (profile ids) in the snapshot's order.
     public var acctOrder: [String]
     /// Prompt ids in the snapshot's order.
@@ -104,11 +105,11 @@ public struct LiveMeta: Hashable, Sendable {
     public init(at: Date = Date(timeIntervalSince1970: 0), queue: [RetryItem] = [], engineOwner: Bool = false,
                 scanning: Bool = false, moves: [PendingMove] = [], locations: [ChatLocation] = [],
                 profiles: [Profile] = [], systemLevel: HealthLevel? = nil, hiddenAccounts: [HiddenAccount] = [],
-                scheduled: [ScheduledContinue] = [], newChat: NewChatSupport? = nil, acctOrder: [String] = [],
+                scheduled: [ScheduledContinue] = [], newChat: NewChatSupport? = nil, buddy: BuddySync? = nil, acctOrder: [String] = [],
                 promptOrder: [String] = [], replyOrder: [String] = []) {
         self.at = at; self.queue = queue; self.engineOwner = engineOwner; self.scanning = scanning
         self.moves = moves; self.locations = locations; self.profiles = profiles; self.systemLevel = systemLevel
-        self.hiddenAccounts = hiddenAccounts; self.scheduled = scheduled; self.newChat = newChat
+        self.hiddenAccounts = hiddenAccounts; self.scheduled = scheduled; self.newChat = newChat; self.buddy = buddy
         self.acctOrder = acctOrder; self.promptOrder = promptOrder; self.replyOrder = replyOrder
     }
 }
@@ -116,7 +117,7 @@ public struct LiveMeta: Hashable, Sendable {
 extension LiveMeta: Codable {
     enum CodingKeys: String, CodingKey {
         case at, queue, engineOwner, scanning, moves, locations, profiles, systemLevel, hiddenAccounts, scheduled,
-             newChat, acctOrder, promptOrder, replyOrder
+             newChat, buddy, acctOrder, promptOrder, replyOrder
     }
 
     /// Every field may be missing (a newer or older Mac): missing means the default.
@@ -133,6 +134,7 @@ extension LiveMeta: Codable {
         hiddenAccounts = (try? c.decodeIfPresent([HiddenAccount].self, forKey: .hiddenAccounts)) ?? []
         scheduled = (try? c.decodeIfPresent([ScheduledContinue].self, forKey: .scheduled)) ?? []
         newChat = try? c.decodeIfPresent(NewChatSupport.self, forKey: .newChat)
+        buddy = try? c.decodeIfPresent(BuddySync.self, forKey: .buddy)
         acctOrder = try c.decodeIfPresent([String].self, forKey: .acctOrder) ?? []
         promptOrder = try c.decodeIfPresent([String].self, forKey: .promptOrder) ?? []
         replyOrder = try c.decodeIfPresent([String].self, forKey: .replyOrder) ?? []
@@ -145,7 +147,7 @@ extension LiveMeta: Codable {
         try c.encode(moves, forKey: .moves); try c.encode(locations, forKey: .locations)
         try c.encode(profiles, forKey: .profiles); try c.encodeIfPresent(systemLevel, forKey: .systemLevel)
         try c.encode(hiddenAccounts, forKey: .hiddenAccounts); try c.encode(scheduled, forKey: .scheduled)
-        try c.encodeIfPresent(newChat, forKey: .newChat); try c.encode(acctOrder, forKey: .acctOrder)
+        try c.encodeIfPresent(newChat, forKey: .newChat); try c.encodeIfPresent(buddy, forKey: .buddy); try c.encode(acctOrder, forKey: .acctOrder)
         try c.encode(promptOrder, forKey: .promptOrder); try c.encode(replyOrder, forKey: .replyOrder)
     }
 }
@@ -163,15 +165,16 @@ public struct MetaPatch: Codable, Hashable, Sendable {
     public var hiddenAccounts: [HiddenAccount]?
     public var scheduled: [ScheduledContinue]?
     public var newChat: NewChatSupport?
+    public var buddy: BuddySync?
     public var acctOrder: [String]?
     public var promptOrder: [String]?
     public var replyOrder: [String]?
-    /// Optional fields set to nil: "systemLevel", "newChat". Sent as the op's `unset`, not inside `set`.
+    /// Optional fields set to nil: "systemLevel", "newChat", "buddy". Sent as the op's `unset`, not inside `set`.
     public var unset: [String] = []
 
     enum CodingKeys: String, CodingKey {
         case at, queue, engineOwner, scanning, moves, locations, profiles, systemLevel, hiddenAccounts, scheduled,
-             newChat, acctOrder, promptOrder, replyOrder
+             newChat, buddy, acctOrder, promptOrder, replyOrder
     }
 
     public init() {}
@@ -194,6 +197,9 @@ public struct MetaPatch: Codable, Hashable, Sendable {
         if old.newChat != new.newChat {
             if let v = new.newChat { p.newChat = v } else { p.unset.append("newChat") }
         }
+        if old.buddy != new.buddy {
+            if let v = new.buddy { p.buddy = v } else { p.unset.append("buddy") }
+        }
         if old.acctOrder != new.acctOrder { p.acctOrder = new.acctOrder }
         if old.promptOrder != new.promptOrder { p.promptOrder = new.promptOrder }
         if old.replyOrder != new.replyOrder { p.replyOrder = new.replyOrder }
@@ -213,6 +219,7 @@ public struct MetaPatch: Codable, Hashable, Sendable {
         if let hiddenAccounts { m.hiddenAccounts = hiddenAccounts }
         if let scheduled { m.scheduled = scheduled }
         if let newChat { m.newChat = newChat }
+        if let buddy { m.buddy = buddy }
         if let acctOrder { m.acctOrder = acctOrder }
         if let promptOrder { m.promptOrder = promptOrder }
         if let replyOrder { m.replyOrder = replyOrder }
@@ -220,6 +227,7 @@ public struct MetaPatch: Codable, Hashable, Sendable {
             switch f {
             case "systemLevel": m.systemLevel = nil
             case "newChat": m.newChat = nil
+            case "buddy": m.buddy = nil
             default: break   // a field this build doesn't know
             }
         }

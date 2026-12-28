@@ -73,6 +73,14 @@ public final class Monitor {
     public let moves = MoveStore()
     /// Desktop-chat renames / archives / deletes waiting for their window to close.
     public let edits = ChatEditStore()
+    /// Closed chats that ended on a usage limit and have a newer copy.
+    static func superseded(_ chats: [SessionInfo], origin: (String) -> String, open: Set<String>, limited: (String) -> Bool) -> [String] {
+        Dictionary(grouping: chats) { origin($0.id) }.values.flatMap { copies -> [String] in
+            guard let newest = copies.map(\.lastActivityAt).max() else { return [] }
+            return copies.filter { $0.lastActivityAt < newest && !open.contains($0.id) && limited($0.id) }.map(\.id)
+        }
+    }
+
     public let terminalArchive = TerminalArchive()
     /// Models picked on the phone, per chat.
     public let chatModels = ChatModelStore()
@@ -470,6 +478,8 @@ public final class Monitor {
                                                 profileId: d.profileId, now: now), live)
         }
         let (terminal, terminalLive) = CLIConfigDir.merge(perDir)
+        // `/clear` in a terminal: its old chat is done with. It leaves the lists until it is used again.
+        for id in terminalIndexes.values.flatMap({ $0.takeCleared() }) { try? terminalArchive.set(true, id, now: now) }
         // Every `claude` process in a CLI dir, including desktop chats resumed in a terminal.
         let cliLive = Set(perDir.flatMap { $0.live.map(\.sessionId) })
         let terminalIds = Set(terminal.map(\.id))
@@ -521,6 +531,13 @@ public final class Monitor {
             all[i].lastActivityAt = Self.lastUsed(all[i], lastMessageAt: scanner.tail(forCli: all[i].cliSessionId).lastAt)
             if all[i].isTerminalChat { all[i].isArchived = terminalArchive.contains(all[i].id, lastUsed: all[i].lastActivityAt) }
         }
+        // A chat that hit its limit and went on as a copy (another account): the copy is the chat now.
+        let origins = Dictionary(all.compactMap { s in terminalIndexes.values.lazy.compactMap { $0.origin(s.id) }.first.map { (s.id, $0) } },
+                                 uniquingKeysWith: { a, _ in a })
+        for id in Self.superseded(all.filter { origins[$0.id] != nil }, origin: { origins[$0]! }, open: cliLive,
+                                  limited: { scanner.tail(forCli: $0).last == .rateLimited }) {
+            if let i = all.firstIndex(where: { $0.id == id }) { all[i].isArchived = true }
+        }
         all.sort { $0.lastActivityAt > $1.lastActivityAt }
         // What the phone may do to each chat (by its agent), and any change waiting for its window to close.
         let waitingEdits = Dictionary(edits.pending.map { ($0.sessionId, $0) }, uniquingKeysWith: { _, b in b })
@@ -528,6 +545,7 @@ public final class Monitor {
             all[i].actions = ChatActions.supported(all[i]).map(\.rawValue)
             all[i].pendingEdit = waitingEdits[all[i].id]?.phoneNote
             guard all[i].isCommand != true else { continue }
+            all[i].recap = scanner.recap(forCli: all[i].cliSessionId)
             let used = scanner.model(forCli: all[i].cliSessionId)
             if let m = used.model { all[i].model = m; all[i].effort = used.effort }
             if let e = chatModels.current(all[i].id, changedAt: used.setAt) {

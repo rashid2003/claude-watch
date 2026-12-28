@@ -137,6 +137,8 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
     public var modelWaiting: Bool? = nil
     /// The phone can change the model (`POST /v1/chats/<id>/model`). Nil from older Macs and for chats that can't.
     public var canSetModel: Bool? = nil
+    /// Claude Code's own "while you were away" recap, while it is the newest thing in the chat. Nil from older Macs.
+    public var recap: String? = nil
     public var isTerminalChat: Bool { isTerminal == true || Profile.isTerminalId(profileId) }
 
     public init(id: String, cliSessionId: String?, priorCliSessionIds: [String], profileId: String,
@@ -265,19 +267,21 @@ public struct Snapshot: Codable, Sendable {
     public var scheduled: [ScheduledContinue] = []
     /// What the Mac can do for a new chat: CLI dirs, the CLI, terminal app, run-command switch (nil from older Macs).
     public var newChat: NewChatSupport? = nil
+    /// The Mac's buddy (nil from older Macs).
+    public var buddy: BuddySync? = nil
 
     public init(at: Date, accounts: [AccountStatus], queue: [RetryItem], engineOwner: Bool, scanning: Bool,
                 moves: [PendingMove] = [], locations: [ChatLocation] = [], profiles: [Profile] = [],
                 prompts: [PendingPrompt] = [], systemLevel: HealthLevel? = nil, replies: [QueuedReply] = [],
                 drafts: [String: ChatDraft] = [:], hiddenAccounts: [HiddenAccount] = [], scheduled: [ScheduledContinue] = [],
-                newChat: NewChatSupport? = nil) {
+                newChat: NewChatSupport? = nil, buddy: BuddySync? = nil) {
         self.at = at; self.accounts = accounts; self.queue = queue; self.engineOwner = engineOwner
         self.scanning = scanning; self.moves = moves; self.locations = locations; self.profiles = profiles
         self.prompts = prompts; self.systemLevel = systemLevel; self.replies = replies; self.drafts = drafts
-        self.hiddenAccounts = hiddenAccounts; self.scheduled = scheduled; self.newChat = newChat
+        self.hiddenAccounts = hiddenAccounts; self.scheduled = scheduled; self.newChat = newChat; self.buddy = buddy
     }
 
-    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts, hiddenAccounts, scheduled, newChat }
+    enum CodingKeys: String, CodingKey { case at, accounts, queue, engineOwner, scanning, moves, locations, profiles, prompts, systemLevel, replies, drafts, hiddenAccounts, scheduled, newChat, buddy }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -296,6 +300,7 @@ public struct Snapshot: Codable, Sendable {
         hiddenAccounts = (try? c.decodeIfPresent([HiddenAccount].self, forKey: .hiddenAccounts)) ?? []
         scheduled = (try? c.decodeIfPresent([ScheduledContinue].self, forKey: .scheduled)) ?? []
         newChat = try? c.decodeIfPresent(NewChatSupport.self, forKey: .newChat)
+        buddy = try? c.decodeIfPresent(BuddySync.self, forKey: .buddy)
     }
 
     /// The chat's pending "continue at reset", if any.
