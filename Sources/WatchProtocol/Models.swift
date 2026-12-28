@@ -129,6 +129,14 @@ public struct SessionInfo: Codable, Hashable, Sendable, Identifiable {
     public var actions: [String]? = nil
     /// A rename / archive / delete waiting for the chat's Claude window to close. Nil when none, and from older Macs.
     public var pendingEdit: ChatEditNote? = nil
+    /// The effort of the last answer ("high"), next to `model`. Nil when unknown and from older Macs.
+    public var effort: String? = nil
+    /// The model and effort picked on the phone, used for every message the Mac sends to this chat.
+    public var modelChoice: ModelChoice? = nil
+    /// `modelChoice` is newer than the last answer: the next one uses it.
+    public var modelWaiting: Bool? = nil
+    /// The phone can change the model (`POST /v1/chats/<id>/model`). Nil from older Macs and for chats that can't.
+    public var canSetModel: Bool? = nil
     public var isTerminalChat: Bool { isTerminal == true || Profile.isTerminalId(profileId) }
 
     public init(id: String, cliSessionId: String?, priorCliSessionIds: [String], profileId: String,

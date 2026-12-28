@@ -12,7 +12,7 @@ public enum BridgeCommand: Sendable {
     /// `openWindow` (terminal target): a new terminal window running `claude`, not a background run.
     /// `files`: the attachments' paths (already listed in `prompt`), so terminal runs can be let read their folders.
     case newChat(profileId: String, cwd: String, prompt: String, trust: Bool, target: NewChatTarget, openWindow: Bool = false,
-                 files: [String] = [])
+                 files: [String] = [], model: ModelChoice? = nil)
     case retry(itemId: String)
     case cancelRetry(itemId: String)
     case setMode(profileId: String, mode: RetryMode)
@@ -40,6 +40,8 @@ public enum BridgeCommand: Sendable {
     case runCommand(cwd: String, command: String)
     /// Rename / archive / unarchive / delete / end / remove a chat, the way its agent supports (`ChatActions`).
     case manageChat(chatId: String, action: ChatAction, title: String?)
+    /// Run the chat on another model and / or effort from its next message on.
+    case setModel(chatId: String, choice: ModelChoice)
     /// Restart the Claude window a waiting chat change (`ChatEdit`) is for, so it runs now.
     case restartEdit(id: String)
     /// Drop a waiting chat change.
@@ -73,6 +75,7 @@ public enum BridgeCommand: Sendable {
         case .takeOver: "take-over"
         case .runCommand: "run-command"
         case .manageChat(_, let action, _): "chat-" + action.rawValue
+        case .setModel: "set-model"
         case .restartEdit: "restart-edit"
         case .cancelEdit: "cancel-edit"
         }
@@ -85,7 +88,7 @@ public enum BridgeCommand: Sendable {
         case .reply(let c, _), .answer(let c, _, _, _), .stop(let c): c
         case .continueElsewhere(let c, _, _), .scheduleContinue(let c, _), .cancelScheduledContinue(let c), .openOnMac(let c),
              .takeOver(let c, _): c
-        case .newChat(let p, _, _, _, _, _, _), .setMode(let p, _): p
+        case .newChat(let p, _, _, _, _, _, _, _), .setMode(let p, _): p
         case .retry(let i), .cancelRetry(let i), .cancelReply(let i), .sendNow(let i): i
         case .move(let s, _): s
         case .undoMove(let i), .cancelMove(let i): i
@@ -98,6 +101,7 @@ public enum BridgeCommand: Sendable {
         // The audit log keeps what was run, and where.
         case .runCommand(let cwd, let command): cwd + " $ " + String(command.prefix(500))
         case .manageChat(let c, _, let title): title.map { c + " → " + String($0.prefix(200)) } ?? c
+        case .setModel(let c, let choice): c + " → " + choice.label
         case .restartEdit(let i), .cancelEdit(let i): i
         }
     }
@@ -896,7 +900,7 @@ public final class BridgeServer: @unchecked Sendable {
         let cmd: BridgeCommand?
         switch (p.first, p.count, p.last) {
         case ("chats", 2, "new"):
-            guard let b = req.decode(NewChatBody.self) else { cmd = nil; break }
+            guard let b = req.decode(NewChatBody.self), let model = ModelChoice(model: b.model, effort: b.effort).checked else { cmd = nil; break }
             var files: [String] = []
             if let ids = b.attachments, !ids.isEmpty {
                 switch Self.attachmentPaths(ids, uploads) {
@@ -906,7 +910,8 @@ public final class BridgeServer: @unchecked Sendable {
             }
             cmd = .newChat(profileId: b.profileId, cwd: b.cwd, prompt: NewChatAttachments.prompt(b.prompt, files: files),
                            trust: b.trust == true, target: b.target ?? .desktop,
-                           openWindow: b.target == .terminal && b.openWindow == true, files: files)
+                           openWindow: b.target == .terminal && b.openWindow == true, files: files,
+                           model: model.isEmpty ? nil : model)
         case ("terminal", 2, "run"):
             cmd = req.decode(RunCommandBody.self).flatMap { b in
                 let c = b.command.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -941,6 +946,8 @@ public final class BridgeServer: @unchecked Sendable {
                 if b.action == .rename, ChatActions.cleanTitle(b.title) == nil { return nil }   // no name: bad body
                 return .manageChat(chatId: p[1], action: b.action, title: b.action == .rename ? ChatActions.cleanTitle(b.title) : nil)
             }
+        case ("chats", 3, "model"):
+            cmd = req.decode(SetModelBody.self)?.choice.checked.flatMap { $0.isEmpty ? nil : .setModel(chatId: p[1], choice: $0) }
         case ("edits", 3, "restart"): cmd = .restartEdit(id: p[1])
         case ("edits", 3, "cancel"): cmd = .cancelEdit(id: p[1])
         case ("chats", 3, "take-over"): cmd = req.decode(TakeOverBody.self).map { .takeOver(chatId: p[1], text: $0.text) }

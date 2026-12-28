@@ -46,12 +46,18 @@ public struct NewChatSupport: Codable, Hashable, Sendable {
     /// "Run command" opens a terminal session: the shell stays open after the command, and the command may be empty
     /// (just the shell). Nil from older Macs, which run one command and end.
     public var shellSessions: Bool?
+    /// The models and efforts a terminal chat can start with (`NewChatBody.model` / `.effort`). Nil from older Macs, which
+    /// would ignore a pick: phones show no picker then.
+    public var models: [ModelOption]?
+    public var efforts: [String]?
 
     public init(cliFound: Bool, cliDirs: [CLIDir], terminalApp: TerminalApp = .terminal, runCommandAllowed: Bool = false,
-                attachmentMaxBytes: Int? = nil, replyAttachments: Bool? = nil, shellSessions: Bool? = nil) {
+                attachmentMaxBytes: Int? = nil, replyAttachments: Bool? = nil, shellSessions: Bool? = nil,
+                models: [ModelOption]? = nil, efforts: [String]? = nil) {
         self.cliFound = cliFound; self.cliDirs = cliDirs; self.terminalApp = terminalApp
         self.runCommandAllowed = runCommandAllowed; self.attachmentMaxBytes = attachmentMaxBytes
         self.replyAttachments = replyAttachments; self.shellSessions = shellSessions
+        self.models = models; self.efforts = efforts
     }
 }
 

@@ -74,6 +74,8 @@ public final class Monitor {
     /// Desktop-chat renames / archives / deletes waiting for their window to close.
     public let edits = ChatEditStore()
     public let terminalArchive = TerminalArchive()
+    /// Models picked on the phone, per chat.
+    public let chatModels = ChatModelStore()
     private var locations: [ChatLocation] = []
     /// Chats whose CLI process is running: session id -> pid (updated every poll). Terminal chats
     /// count while their `claude` process runs.
@@ -525,6 +527,13 @@ public final class Monitor {
         for i in all.indices {
             all[i].actions = ChatActions.supported(all[i]).map(\.rawValue)
             all[i].pendingEdit = waitingEdits[all[i].id]?.phoneNote
+            guard all[i].isCommand != true else { continue }
+            let used = scanner.model(forCli: all[i].cliSessionId)
+            if let m = used.model { all[i].model = m; all[i].effort = used.effort }
+            if let e = chatModels.current(all[i].id, changedAt: used.setAt) {
+                all[i].modelChoice = e.choice
+                all[i].modelWaiting = e.toType || (used.at ?? .distantPast) < e.at ? true : nil
+            }
         }
         attribution.save()
 

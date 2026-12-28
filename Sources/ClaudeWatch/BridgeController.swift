@@ -30,6 +30,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// Replies sent from the phone while their chat was busy.
     let replies = ReplyQueue(url: Paths.replyQueue)
     private var sentAt: [String: Date] = [:]           // chat -> when a reply last went out
+    /// One model switch is typed at a time: each puts the settings file back when it's done.
+    private let modelTyping = NSLock()
     private var draining = Set<String>()                // chats whose queued replies are being sent
     /// Unsent text per chat: posted by the phone, or read from the desktop composer while a phone watches the chat.
     let drafts = DraftBook(url: Paths.drafts)
@@ -225,6 +227,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         server.publish(snapshot: merged)
         notifyTransitions(merged)
         driveLiveActivities(merged)
+        drainModels(merged)
         drainReplies(merged)
         fireScheduled(merged)
         evaluateKeepAwake(merged)
@@ -299,6 +302,16 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         m.drafts = drafts.all
         m.scheduled = schedule.all
         m.newChat = newChatSupport()
+        var tokens: [String: Bool] = [:]   // asked once per account
+        for a in m.accounts.indices {
+            for i in m.accounts[a].sessions.indices {
+                let info = m.accounts[a].sessions[i].info
+                guard info.isCommand != true else { continue }
+                let ok = info.isTerminalChat || tokens[info.profileId] ?? TokenStore.has(info.profileId)
+                if !info.isTerminalChat { tokens[info.profileId] = ok }
+                m.accounts[a].sessions[i].info.canSetModel = ok ? true : nil
+            }
+        }
         // One identity per prompt: once the phone answered a hook/headless prompt, the transcript's copy of the same
         // tool call stays hidden until the transcript moves on (it used to come back with fresh buttons for up to a
         // poll: "the question again").
@@ -364,7 +377,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         return NewChatSupport(cliFound: info.cliFound, cliDirs: info.dirs,
                               terminalApp: cfg.terminalApp ?? (info.iterm ? .iterm2 : .terminal),
                               runCommandAllowed: cfg.remoteRunCommand, attachmentMaxBytes: server.uploads?.maxBytes,
-                              replyAttachments: server.uploads == nil ? nil : true, shellSessions: true)
+                              replyAttachments: server.uploads == nil ? nil : true, shellSessions: true,
+                              models: ModelCatalog.models, efforts: ModelCatalog.efforts)
     }
 
     @discardableResult
@@ -395,14 +409,15 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     }
 
     /// "Start in Terminal": a new terminal window in the folder running `claude` under the account's CLI login.
-    private func newChatWindow(profile p: Profile, cwd: String, prompt: String, addDirs: [String]) -> (JobStatus, String?) {
+    private func newChatWindow(profile p: Profile, cwd: String, prompt: String, addDirs: [String],
+                               model: ModelChoice?) -> (JobStatus, String?) {
         guard let run = terminalProfile(for: p) else { return (.failed, "\(p.name) has no terminal (CLI) login on the Mac") }
         guard let bin = CLIRetry.binary(for: run) else { return (.failed, "claude CLI not found") }
         // The default dir runs with no CLAUDE_CONFIG_DIR, like HeadlessRunner does.
         let dir = run.id == Profile.terminalId ? nil : CLIConfigDir(dir: run.dataDir, isDefault: false).env
         let app = TerminalLaunch.app(for: monitor.config.terminalApp)
         return result(TerminalLaunch.open(TerminalLaunch.newChat(binary: bin, cwd: cwd, configDir: dir, prompt: prompt,
-                                                                addDirs: addDirs), in: app))
+                                                                addDirs: addDirs, model: model), in: app))
     }
 
     // MARK: Drafts
@@ -636,7 +651,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if case .refuse(let why) = takeOverPlan(s, text: "x") { return (409, why) }
         case .move(let id, _):
             if session(id)?.info.isTerminalChat == true { return (409, "Terminal chats can't be moved to another window") }
-        case .newChat(let p, let cwd, let prompt, let trust, let target, let window, _):
+        case .newChat(let p, let cwd, let prompt, let trust, let target, let window, _, _):
             guard let prof = profile(p) else { return (404, "Unknown account") }
             if target == .desktop, prof.isTerminal { return (400, "Start terminal chats in a terminal on the Mac") }
             guard FileManager.default.fileExists(atPath: cwd) else { return (400, "No such folder on the Mac: \(cwd)") }
@@ -693,6 +708,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             if action == .archive || action == .delete, s.activity == .working || s.activity == .waiting || runner.isRunning(sessionId: id) {
                 return (409, "Claude is busy in this chat. Stop it first, or try again when it's done")
             }
+        case .setModel(let id, _):
+            guard let s = session(id) else { return (404, "That chat isn't listed on the Mac any more") }
+            if let why = modelBlocker(s.info) { return (409, why) }
         case .restartEdit(let id), .cancelEdit(let id):
             guard monitor.edits.pending.contains(where: { $0.id == id }) else { return (404, "That change isn't waiting any more") }
         default: break
@@ -812,6 +830,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         lock.withLock { sentAt[s.id] = Date() }
         if s.info.openInTerminal == true {   // a live terminal owns the chat: type into it, never a second writer
             if s.activity == .waiting { return (.failed, TerminalInjector.waitingMessage) }
+            if case .failure(let e)? = typeModel(s, profile: p) { return (.failed, e.message) }   // the message goes to the picked model
             return result(TerminalInjector().send(text, session: s.info, dataDir: p.dataDir))
         }
         if !s.info.isTerminalChat, !TokenStore.has(p.id) || TokenStore.get(p.id) == nil {
@@ -819,6 +838,55 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         return result(runner.reply(text, session: s.info, profile: p, activity: s.activity)
             .map { "Sent in the background (pid \($0))" })
+    }
+
+    /// Types a model picked on the phone into the chat's open terminal; nil when none waits. One that fails isn't tried
+    /// again, so it can't hold back later messages.
+    private func typeModel(_ s: SessionStatus, profile p: Profile) -> Result<String, RetryError>? {
+        modelTyping.lock()
+        defer { modelTyping.unlock() }
+        guard let e = monitor.chatModels.entry(s.id), e.toType else { return nil }
+        guard let cli = s.info.cliSessionId, let url = monitor.sync({ $0.transcriptURL(cliSessionId: cli) }) else {
+            monitor.chatModels.remove(s.id)
+            return .failure(TerminalModelSwitch.noTranscript)
+        }
+        let r = TerminalModelSwitch(settings: p.dataDir.appendingPathComponent("settings.json"), transcript: url) {
+            TerminalInjector().send($0, session: s.info, dataDir: p.dataDir)
+        }.run(e.choice)
+        if case .success = r { monitor.chatModels.typed(s.id, e) } else { monitor.chatModels.remove(s.id) }
+        return r
+    }
+
+    /// Switches chats whose model was picked while Claude was working, once they're idle.
+    private func drainModels(_ snap: Snapshot) {
+        for id in monitor.chatModels.toType {
+            guard let s = snap.sessions.first(where: { $0.id == id }), s.info.openInTerminal == true, !isBusy(s),
+                  !replies.has(chatId: id) else { continue }   // a queued message switches first by itself
+            guard lock.withLock({ draining.insert(id).inserted }) else { continue }
+            work.async { [self] in
+                defer { lock.withLock { _ = draining.remove(id) } }
+                guard let fresh = session(id), fresh.info.openInTerminal == true, !isBusy(fresh), let p = profile(fresh.info.profileId) else { return }
+                _ = typeModel(fresh, profile: p)
+                monitor.refreshNow()
+            }
+        }
+    }
+
+    private func setModel(_ id: String, _ choice: ModelChoice) -> (JobStatus, String?) {
+        guard let s = session(id), let p = profile(s.info.profileId) else { return (.failed, "Chat not found") }
+        let open = s.info.openInTerminal == true
+        monitor.chatModels.set(choice, for: id, toType: open)
+        defer { monitor.refreshNow() }
+        guard open else { return (.done, "\(choice.label) from your next message") }
+        if isBusy(s) { return (.done, "\(choice.label) once Claude finishes this turn") }
+        return typeModel(s, profile: p).map(result) ?? (.done, "Switched to \(choice.label)")
+    }
+
+    /// Why the chat's model can't be changed from the phone; nil when it can.
+    private func modelBlocker(_ info: SessionInfo) -> String? {
+        if info.isCommand == true { return "A terminal session has no model" }
+        if !info.isTerminalChat, !TokenStore.has(info.profileId) { return "This chat runs in the Claude window. Change its model there" }
+        return nil
     }
 
     /// Stops whatever the chat is doing so a queued reply can go now.
@@ -952,13 +1020,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         case .takeOver(let id, let text):
             return takeOver(id, text: text)
 
-        case .newChat(let pid, let cwd, let prompt, let trust, let target, let window, let files):
+        case .newChat(let pid, let cwd, let prompt, let trust, let target, let window, let files, let model):
             guard let p = profile(pid), target == .terminal || !p.isTerminal else { return (.failed, "Unknown account") }
             // Attachments sit outside the chat's folder: terminal runs may read their folders without asking. The
             // desktop window has no such switch; Claude asks there, and the phone can answer.
             let addDirs = Array(Set(files.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path })).sorted()
             if target == .terminal, window {
-                let r = newChatWindow(profile: p, cwd: cwd, prompt: prompt, addDirs: addDirs)
+                let r = newChatWindow(profile: p, cwd: cwd, prompt: prompt, addDirs: addDirs, model: model)
                 monitor.refreshNow()
                 return r
             }
@@ -966,8 +1034,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                 // The account's own terminal login when it has one, else its desktop token.
                 let run = terminalProfile(for: p) ?? p
                 if !trust && !WorkspaceTrust.isTrusted(cwd) { return (.failed, DesktopActions.untrustedMessage) }
-                switch runner.start(prompt: prompt, cwd: cwd, profile: run, addDirs: addDirs) {
-                case .success: monitor.refreshNow(); return (.done, "Started in a background terminal run (\(run.name))")
+                switch runner.start(prompt: prompt, cwd: cwd, profile: run, addDirs: addDirs, model: model) {
+                case .success(let sid):
+                    if let model { monitor.chatModels.set(model, for: sid, toType: false) }   // its later messages too
+                    monitor.refreshNow(); return (.done, "Started in a background terminal run (\(run.name))")
                 case .failure(let e): return (.failed, e.message)
                 }
             }
@@ -1068,6 +1138,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             monitor.refreshNow()
             return (o.ok ? .done : .failed, o.message)
 
+        case .setModel(let id, let choice):
+            return setModel(id, choice)
+
         case .restartEdit(let id):
             guard let e = monitor.edits.pending.first(where: { $0.id == id }) else { return (.failed, "That change isn't waiting any more") }
             let (stuck, finished, waiting) = monitor.restartAndRunEdits(only: [id])
@@ -1111,6 +1184,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
                                permissionMode: s.info.permissionMode, lastActivityAt: Date(), isArchived: false,
                                desktopError: nil, desktopErrorAt: nil, hasPendingPermission: false)
         info.isTerminal = true
+        info.modelChoice = s.info.modelChoice
+        if let c = s.info.modelChoice { monitor.chatModels.set(c, for: info.id, toType: false) }
         switch runner.reply(text, session: info, profile: p, activity: .idle) {
         case .success:
             lock.withLock { touched[copy.newSessionId] = Date() }
@@ -1146,7 +1221,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         guard let bin = CLIRetry.binary(for: p) else { return (.failed, "claude CLI not found") }
         // The default dir runs with no CLAUDE_CONFIG_DIR, like HeadlessRunner does.
         let dir = p.id == Profile.terminalId ? nil : CLIConfigDir(dir: p.dataDir, isDefault: false).env
-        return result(TerminalLaunch.open(TerminalLaunch.command(binary: bin, cliSessionId: cli, cwd: s.info.cwd, configDir: dir)))
+        return result(TerminalLaunch.open(TerminalLaunch.command(binary: bin, cliSessionId: cli, cwd: s.info.cwd, configDir: dir,
+                                                                  model: s.info.modelChoice)))
     }
 
     /// Sends due scheduled continues, holds back those whose account is still limited, drops those that moved on.

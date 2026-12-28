@@ -400,6 +400,7 @@ public enum CLIRetry {
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["--resume", cli, "-p", message, "--output-format", "json"]
             + (extraArgs.isEmpty ? permissionArgs(session.permissionMode) : extraArgs)
+            + (session.modelChoice?.arguments ?? [])
         if FileManager.default.fileExists(atPath: session.cwd) {
             p.currentDirectoryURL = URL(fileURLWithPath: session.cwd)
         }

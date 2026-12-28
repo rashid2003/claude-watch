@@ -27,6 +27,8 @@ import Foundation
 /// - Attachments on new chats: `POST /v1/uploads`, `NewChatBody.attachments` and `NewChatSupport.attachmentMaxBytes`.
 ///   Phones offer them only when the Mac's `newChat` carries `attachmentMaxBytes`; older Macs ignore `attachments`.
 /// - Attachments on replies: `ReplyBody.attachments`, offered only when the Mac's `newChat` has `replyAttachments`.
+/// - Models: `NewChatBody.model` / `.effort`, offered only when the Mac's `newChat` has `models`; `POST /v1/chats/<chat>/model`
+///   (`SetModelBody`) only for chats with `SessionInfo.canSetModel`.
 /// - Reading files: `GET /v1/chats/<chat>/file` (`FileView`) and `ChatMessage.path`. Older Macs answer 404 "Not found",
 ///   which the viewer shows as "update the Mac".
 public enum WireProtocol {

@@ -129,9 +129,10 @@ struct RemoteCommand: Sendable {
     /// `openWindow` (terminal target): a new terminal window on the Mac running `claude`, instead of a background run.
     /// `attachments`: upload ids (`RemoteStore.upload`) of files the chat starts with.
     static func newChat(profileId: String, cwd: String, prompt: String, trust: Bool,
-                        target: NewChatTarget = .desktop, openWindow: Bool = false, attachments: [String] = []) -> RemoteCommand {
+                        target: NewChatTarget = .desktop, openWindow: Bool = false, attachments: [String] = [],
+                        model: ModelChoice? = nil) -> RemoteCommand {
         let b = NewChatBody(profileId: raw(profileId), cwd: cwd, prompt: prompt, trust: trust ? true : nil, target: target,
-                            openWindow: openWindow ? true : nil, attachments: attachments.isEmpty ? nil : attachments)
+                            openWindow: openWindow ? true : nil, attachments: attachments.isEmpty ? nil : attachments, choice: model)
         return .init("/v1/chats/new", b, requestId: b.requestId, key: Keys.newChat, label: "New chat", ids: [profileId])
     }
 
@@ -211,6 +212,12 @@ struct RemoteCommand: Sendable {
                      label: action.label.capitalized, ids: [chatId])
     }
 
+    /// Runs a chat on another model and / or effort from its next message on.
+    static func setModel(chatId: String, choice: ModelChoice) -> RemoteCommand {
+        let b = SetModelBody(choice: choice)
+        return .init("/v1/chats/\(seg(chatId))/model", b, requestId: b.requestId, key: Keys.model(chatId), label: "Model", ids: [chatId])
+    }
+
     /// Restarts the Claude window a chat's waiting change (`ChatEditNote`) is for, so it runs now.
     static func restartEdit(id: String, chatId: String) -> RemoteCommand {
         let b = PlainCommand()
@@ -243,6 +250,7 @@ enum Keys {
     static func account(_ hideKey: String) -> String { "account:" + hideKey }
     static func moveChat(_ session: String) -> String { "movechat:" + session }
     static func move(_ id: String) -> String { "move:" + id }
+    static func model(_ chat: String) -> String { "model:" + chat }
     static func manage(_ chat: String) -> String { "manage:" + chat }
     static let newChat = "newchat"
     static let runCommand = "runcommand"

@@ -15,12 +15,13 @@ enum Fixtures {
         let at = now.addingTimeInterval(-minutesAgo * 60)
         var s = SessionStatus(
             info: SessionInfo(id: id, cliSessionId: "cli-\(id)", priorCliSessionIds: [], profileId: profile,
-                              accountUuid: "acct-\(profile)", title: title, cwd: cwd, model: "claude-opus",
+                              accountUuid: "acct-\(profile)", title: title, cwd: cwd, model: "claude-opus-5-6",
                               permissionMode: "default", lastActivityAt: at, isArchived: false, desktopError: nil,
                               desktopErrorAt: nil, hasPendingPermission: false, folder: "acct-\(profile)/org-1"),
             activity: activity,
             tail: TranscriptTail(last: last, lastAt: at, lastRateLimit: limit, lastSuccessAt: at),
             tasks: tasks, tokens5h: 120_000, tokens7d: 2_400_000, work: work)
+        s.info.effort = "high"; s.info.canSetModel = true
         s.info.actions = ChatActions.supported(s.info).map(\.rawValue)   // swipe left shows what it supports
         return s
     }
@@ -123,7 +124,7 @@ enum Fixtures {
             CLIDir(id: "terminal:claude-1", name: "Terminal (claude-1)", accountUuid: "acct-account-1", email: "work@example.com"),
             CLIDir(id: "terminal:claude-3", name: "Terminal (claude-3)"),
         ], terminalApp: .iterm2, runCommandAllowed: true, attachmentMaxBytes: NewChatAttachments.maxBytes,
-           replyAttachments: true))
+           replyAttachments: true, models: ModelCatalog.models, efforts: ModelCatalog.efforts))
 
     /// Accounts but no chats, prompts, retries or moves: for the empty states.
     static var emptySnapshot: Snapshot {

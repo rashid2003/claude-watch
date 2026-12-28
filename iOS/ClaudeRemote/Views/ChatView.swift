@@ -221,6 +221,10 @@ struct ChatView: View {
             if store.connection(for: chatId) != .connected {
                 ConnectionBanner().padding(.horizontal, 12).padding(.vertical, 6)
             }
+            if let info = session?.info, info.shownModel != nil {
+                ModelBar(info: info, store: store)
+                Divider()
+            }
             if let tasks = session?.tasks, !tasks.isEmpty {
                 taskList(tasks)
                 Divider()

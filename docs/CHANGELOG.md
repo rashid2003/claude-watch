@@ -5,6 +5,13 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
+## Unreleased
+
+- **Pick the model and effort of a new chat** (terminal chats, in the background or in a window).
+- **See and change them in a chat**: a line under the title, such as "opus 5.6 · high effort". Tap it to change them for
+  that chat only. While Claude is working, the change waits for the turn to end. Needs the Mac app of the same release.
+  In an open terminal the Mac types `/model` and `/effort`, then puts back the default Claude Code saves with them.
+
 ## iPhone 202612280456 — 2026-12-28
 
 PR #38. Uploaded to TestFlight. No new Mac app or relay.
