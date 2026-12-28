@@ -5,11 +5,13 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
-## Unreleased
+## iPhone 202612280456 — 2026-12-28
+
+PR #38. Uploaded to TestFlight. No new Mac app or relay.
 
 - **Opening a chat on the iPhone clears its notifications**, as does coming back to one left open or answering its
   prompt in the app. Notes that only say "A chat needs you" clear when the app opens. A chat already on screen no longer
-  shows a banner about itself. iPhone only.
+  shows a banner about itself.
 
 ## Mac 0.13.0 · iPhone 202612280432 — 2026-12-28
 
