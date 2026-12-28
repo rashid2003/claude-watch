@@ -862,6 +862,7 @@ public final class BridgeServer: @unchecked Sendable {
             guard let r = req.decode(DeviceRegistration.self) else { return .error(400, "Bad body") }
             devices.update(device.id) { d in
                 if let t = r.apnsToken { d.apnsToken = t; d.apnsEnvironment = r.environment ?? "production" }
+                if let k = r.pushKey, PushSeal.isKey(k) { d.pushKey = k }
                 if let n = r.notify { d.notify.merge(n) { $1 } }
                 if let on = r.liveActivity { d.liveActivity = on }
                 if let t = r.activityToken {

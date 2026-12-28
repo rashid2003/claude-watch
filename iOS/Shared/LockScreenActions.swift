@@ -51,8 +51,8 @@ struct AnswerPromptIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         guard let quick = QuickAnswer(token: answer) else { return .result() }
         let activities = Activity<LimitsActivityAttributes>.activities
-        let owner = activities.first { $0.content.state.asks?.contains { $0.id == promptId } == true }
-        let ask = owner?.content.state.asks?.first { $0.id == promptId }
+        let owner = activities.first { $0.content.state.opened.asks?.contains { $0.id == promptId } == true }
+        let ask = owner?.content.state.opened.asks?.first { $0.id == promptId }
         // The activity's Mac (its attributes name the pairing); older activities and Macs: the first Mac.
         let device = owner?.attributes.deviceId
         let chat = CommandRunner.scoped(chatId, device: device), prompt = CommandRunner.scoped(promptId, device: device)
@@ -62,8 +62,8 @@ struct AnswerPromptIntent: LiveActivityIntent {
             return .result()
         }
         for a in activities {
-            let state = a.content.state.answered(promptId)
-            guard state != a.content.state else { continue }
+            let shown = a.content.state.opened, state = shown.answered(promptId)
+            guard state != shown else { continue }
             await a.update(ActivityContent(state: state, staleDate: a.content.staleDate,
                                            relevanceScore: state.prompts > 0 ? 100 : 50))
         }

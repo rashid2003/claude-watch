@@ -71,7 +71,7 @@ asks behind this one are in [plans/2026-12-09-iphone-asks-and-fixes.md](plans/20
 | 1 | Daily-use fixes | Usage "no data" bug · accounts sorted by activity (idle/not running last) · remove / re-add accounts · limit-hit actions + hide composer when typing can't work · Mac app lightweight budget |
 | 2 | Updates + announcements | Remote manifest: forced update (min version), soft update banner, in-app announcement pages · Mac self-updater (appcast) · anonymous usage counts |
 | 3 | New chat | Account picker, terminal/desktop accounts per mode · pre-flight check · open a terminal and type commands |
-| 4 | Lock screen | Live Activity with the needs-action list and Approve / Deny / answer buttons · push for every needs-action chat (APNs key on the Mac) |
+| 4 | Lock screen | Live Activity with the needs-action list and Approve / Deny / answer buttons · push for every needs-action chat (sent by the relay) |
 | 5 | Many Macs, many devices | Phone, Watch and every Mac manage every paired Mac and account; local tunnel or our relay |
 | 6 | Apple Watch app | Needs-you list, answer, limits, complication |
 | 7 | SaaS dashboard | Downloads, actives, versions, relay vs local traffic, licences, revenue |

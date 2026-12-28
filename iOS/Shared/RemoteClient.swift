@@ -200,7 +200,9 @@ actor RemoteClient {
     // MARK: Writes
 
     func register(_ r: DeviceRegistration) async throws -> BridgeStatus {
-        try await send("POST", "v1/devices", body: try WireCoder.encoder.encode(r))
+        var r = r
+        r.pushKey = PhonePushKey.loadOrCreate()   // what the Mac seals its pushes with
+        return try await send("POST", "v1/devices", body: try WireCoder.encoder.encode(r))
     }
 
     func unpair() async throws {

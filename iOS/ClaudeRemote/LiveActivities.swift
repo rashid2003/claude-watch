@@ -215,7 +215,7 @@ final class LiveActivities {
 
     // MARK: Background refresh
 
-    /// A fallback for when the Mac can't push (no APNs key set up there): every so often iOS wakes the app,
+    /// A fallback for when the Mac can't push (its relay is off): every so often iOS wakes the app,
     /// which asks the Mac directly and refreshes the activity and the widgets.
     static let refreshTask = "dev.lajward.SessionWatch.refresh"
 
@@ -256,7 +256,7 @@ final class LiveActivities {
         guard activeSince != nil, lostAt != nil, enabled, allowed,
               let current = keepOne() else { return }
         markedOffline = true
-        var state = current.content.state
+        var state = current.content.state.opened
         state.connected = false
         lastLocal = (state, Date())
         Task { await current.update(ActivityContent(state: state, staleDate: Date(), relevanceScore: 50)) }

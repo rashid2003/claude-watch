@@ -38,25 +38,26 @@ public struct ActivityPush: Sendable, Equatable {
         return isOffline ? now : now.addingTimeInterval(Self.staleAfter)
     }
 
-    public func payload() -> Data {
-        let content = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(state))) ?? [:]
+    /// The push's `aps`, its state sealed for the phone with this key (`PushSeal`). A start's alert is the relay's.
+    func aps(key: String) -> [String: Any]? {
+        guard let sealed = state.sealed(key: key, macName: macName), let d = try? JSONEncoder().encode(sealed),
+              let content = try? JSONSerialization.jsonObject(with: d) else { return nil }
         let t = Int(now.timeIntervalSince1970)
         var aps: [String: Any] = ["timestamp": t, "event": event.rawValue, "content-state": content]
         switch event {
         case .start:
             aps["attributes-type"] = Self.attributesType
             aps["input-push-token"] = 1   // iOS 18+: give the new activity a token for updates
-            var attributes = ["macName": macName]
+            var attributes = ["macName": "Mac"]   // the real name is in the sealed state
             if let device { attributes[PushKey.device] = device }
             aps["attributes"] = attributes
-            aps["alert"] = ["title": "Claude limits", "body": "Tracking your accounts on the Lock Screen."]
         case .update:
             break
         case .end:
             aps["dismissal-date"] = t
         }
         if let staleDate { aps["stale-date"] = Int(staleDate.timeIntervalSince1970) }
-        return (try? JSONSerialization.data(withJSONObject: ["aps": aps], options: [.sortedKeys])) ?? Data()
+        return aps
     }
 
     /// 10 sends now and counts against a budget; 5 is delivered when convenient and is free.
@@ -180,38 +181,5 @@ public final class LiveActivityDriver: @unchecked Sendable {
             }
         }
         return false
-    }
-}
-
-extension Pusher {
-    /// Sends a Live Activity push. `gone` runs when Apple says the token is no longer valid. `done` runs once with
-    /// the HTTP status when Apple answered, or 0 when the push didn't go out (no key, no network).
-    public func send(_ push: ActivityPush, token: String, environment: String?, gone: @escaping @Sendable () -> Void,
-                     done: (@Sendable (Int) -> Void)? = nil) {
-        guard let r = request(push, token: token, environment: environment) else { done?(0); return }
-        session.dataTask(with: r) { [weak self] data, resp, err in
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            defer { done?(status) }
-            if status == 200 { self?.delivered(); return }
-            let reason = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["reason"] as? String
-            self?.lastError = "Live Activity push failed: \(reason ?? err?.localizedDescription ?? "HTTP \(status)")"
-            self?.dropRejectedJWT(reason)
-            if status == 410 || reason == "BadDeviceToken" || reason == "Unregistered" { gone() }
-        }.resume()
-    }
-
-    /// The APNs request for a Live Activity push; nil without a key or token.
-    func request(_ push: ActivityPush, token: String, environment: String?) -> URLRequest? {
-        guard let key, !token.isEmpty else { return nil }
-        let host = environment == "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com"
-        guard let url = URL(string: "https://\(host)/3/device/\(token)"), let jwt = try? jwt() else { return nil }
-        var r = URLRequest(url: url)
-        r.httpMethod = "POST"
-        r.setValue("bearer \(jwt)", forHTTPHeaderField: "authorization")
-        r.setValue(key.topic + ".push-type.liveactivity", forHTTPHeaderField: "apns-topic")
-        r.setValue("liveactivity", forHTTPHeaderField: "apns-push-type")
-        r.setValue(String(push.priority), forHTTPHeaderField: "apns-priority")
-        r.httpBody = push.payload()
-        return r
     }
 }

@@ -17,11 +17,8 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     let monitor: Monitor
     let server: BridgeServer
     let broker = PromptBroker(path: Paths.bridgeSocket)
-    let pusher: Pusher = {
-        let p = Pusher(key: nil)
-        if !Paths.isSideBySide { p.loadKey() }
-        return p
-    }()
+    /// Sends through the relay (`syncRelay` points it there).
+    let pusher = Pusher()
     let liveActivities = LiveActivityDriver()
     let runner: HeadlessRunner
     private let lock = NSLock()
@@ -135,9 +132,6 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             return .decide(paired: !devices.isEmpty, reachable: self.phoneReachable(devices),
                            terminalChat: self.session(id).map { $0.info.isTerminalChat })
         }
-        // How push stands goes in the log (never the key): without it a phone that hears nothing can't be explained.
-        server.audit.append(device: "this Mac", command: "push-setup", target: nil, result: pusher.isConfigured ? "ready" : "off",
-                            reason: pusher.keyProblem)
         pusher.onError = { [weak self] e in
             self?.server.audit.append(device: "this Mac", command: "push", target: nil, result: "failed", reason: e)
         }
@@ -159,6 +153,9 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         try? broker.start()
         server.start()
         syncRelay()
+        // How push stands goes in the log: without it a phone that hears nothing can't be explained.
+        server.audit.append(device: "this Mac", command: "push-setup", target: nil, result: pusher.isConfigured ? "ready" : "off",
+                            reason: pushOff)
         let t = DispatchSource.makeTimerSource(queue: draftQueue)
         t.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
         t.setEventHandler { [weak self] in self?.pollDesktopDrafts() }
@@ -246,6 +243,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             r.stop()
             relay = nil
         }
+        if !want { pusher.endpoint = nil }
         // Back on after a sleep whose didWake went missing (start() does nothing when already running).
         if want, let r = relay, !lock.withLock({ asleep }) { r.start() }
         guard want, relay == nil else { return }
@@ -255,10 +253,19 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
             r.onStatus = { [weak self] _ in DispatchQueue.main.async { self?.onChange?() } }
             relay = r
             relayError = nil
+            // A side-by-side build shares the iPhone with the installed app: only that one pushes.
+            pusher.endpoint = Paths.isSideBySide ? nil : Pusher.Endpoint(relay: r.url, identity: r.identity)
             r.start()
         } catch {
             relayError = "Relay identity: \(error.localizedDescription)"
         }
+    }
+
+    /// Why a locked iPhone hears nothing from this Mac; nil when push is on.
+    var pushOff: String? {
+        if pusher.isConfigured { return nil }
+        if Paths.isSideBySide { return "this side-by-side build doesn't send notifications" }
+        return relayError ?? (monitor.config.relayEnabled ? "the relay address isn't valid" : "the relay is off in Settings, and notifications go through it")
     }
 
     private func republish() {
@@ -476,7 +483,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     func status(for device: Device) -> BridgeStatus {
         var w: [String] = []
         if !UIRetry.isTrusted { w.append("Accessibility permission is missing on the Mac, so prompts can't be answered and new chats can't be started.") }
-        if !pusher.isConfigured { w.append("Push isn't set up on the Mac: " + (pusher.keyProblem ?? "no key") + ". Open Session Watch on the Mac › iPhone") }
+        if let why = pushOff { w.append("Notifications are off: " + why) }
         if let e = pusher.lastError { w.append(e) }
         let relayUp = relayStatus == .connected
         if TailscaleAddresses.current().isEmpty && !relayUp {
@@ -1197,7 +1204,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// To every paired phone, whatever its notification settings.
     func sendTestPush() {
         for d in server.devices.all {
-            pusher.send(PushNote(category: PushCategory.account, title: "Session Watch", body: "Push works. This came from \(server.macName)."), to: d)
+            pusher.send(PushNote(category: "TEST", title: "Session Watch", body: "Notifications work. This came from \(server.macName)."), to: d)
         }
     }
 
@@ -1210,10 +1217,10 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     private func driveLiveActivities(_ s: Snapshot) {
         guard pusher.isConfigured else { return }
         let limits = LiveLimits(s)
-        for d in server.devices.all where d.liveActivity != nil || d.activityToken != nil {
+        for d in server.devices.all where d.pushKey != nil && (d.liveActivity != nil || d.activityToken != nil) {
             for (token, push) in liveActivities.plan(for: d, limits, macName: server.macName) {
                 let id = d.id, isStart = push.event == .start
-                pusher.send(push, token: token, environment: d.apnsEnvironment, gone: { [weak self] in
+                pusher.send(push, token: token, to: d, gone: { [weak self] in
                     self?.liveActivities.forget(id)
                     self?.server.devices.update(id) { isStart ? ($0.activityStartToken = nil) : ($0.activityToken = nil) }
                 }, done: { [weak self] status in
@@ -1235,13 +1242,14 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     /// the URLSession answers on its own). Nothing more goes out until `macWoke`.
     func macGoingOffline(_ reason: String, wait: TimeInterval = 2) {
         guard pusher.isConfigured, let snap = lock.withLock({ latest }).map(merge) else { return }
-        let sends = liveActivities.goingOffline(server.devices.all, LiveLimits(snap), reason: reason, macName: server.macName)
+        let devices = server.devices.all
+        let sends = liveActivities.goingOffline(devices, LiveLimits(snap), reason: reason, macName: server.macName)
         guard !sends.isEmpty else { return }
         let group = DispatchGroup()
-        let env = Dictionary(server.devices.all.map { ($0.id, $0.apnsEnvironment) }, uniquingKeysWith: { a, _ in a })
         for (id, token, push) in sends {
+            guard let d = devices.first(where: { $0.id == id }) else { continue }
             group.enter()
-            pusher.send(push, token: token, environment: env[id] ?? nil, gone: { [weak self] in
+            pusher.send(push, token: token, to: d, gone: { [weak self] in
                 self?.server.devices.update(id) { $0.activityToken = nil }
             }, done: { _ in group.leave() })
         }

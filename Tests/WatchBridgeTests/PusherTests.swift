@@ -4,29 +4,86 @@ import XCTest
 import WatchProtocol
 
 final class PusherTests: XCTestCase {
-    func decode(_ s: Substring) -> Data {
-        var b = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while b.count % 4 != 0 { b += "=" }
-        return Data(base64Encoded: b)!
+    let key = PushSeal.newKey()
+    let identity = RelayIdentity(macId: String(repeating: "a", count: 26), macSecret: "secret", staticKey: "")
+
+    func device(key: String?, token: String? = "abcd", env: String? = "production") -> Device {
+        var d = Device(id: "dev-1", name: "iPhone", tokenHash: "", createdAt: Date())
+        d.apnsToken = token; d.apnsEnvironment = env; d.pushKey = key
+        return d
     }
 
-    func testJWTIsSignedES256() throws {
-        let priv = P256.Signing.PrivateKey()
-        let pusher = Pusher(key: APNsKey(keyId: "ABC123DEFG", teamId: "TEAM123456", pem: priv.pemRepresentation, topic: "dev.x"))
-        let now = Date(timeIntervalSince1970: 1_790_600_000)
-        let jwt = try pusher.jwt(now: now)
-        let parts = jwt.split(separator: ".")
-        XCTAssertEqual(parts.count, 3)
-        let header = try JSONSerialization.jsonObject(with: decode(parts[0])) as! [String: Any]
-        XCTAssertEqual(header["alg"] as? String, "ES256")
-        XCTAssertEqual(header["kid"] as? String, "ABC123DEFG")
-        let claims = try JSONSerialization.jsonObject(with: decode(parts[1])) as! [String: Any]
-        XCTAssertEqual(claims["iss"] as? String, "TEAM123456")
-        XCTAssertEqual(claims["iat"] as? Int, 1_790_600_000)
-        let sig = try P256.Signing.ECDSASignature(rawRepresentation: decode(parts[2]))
-        XCTAssertTrue(priv.publicKey.isValidSignature(sig, for: Data((parts[0] + "." + parts[1]).utf8)))
-        XCTAssertEqual(try pusher.jwt(now: now.addingTimeInterval(60)), jwt, "cached")
-        XCTAssertNotEqual(try pusher.jwt(now: now.addingTimeInterval(3600)), jwt, "refreshed")
+    func pusher() -> Pusher { Pusher(endpoint: .init(relay: "wss://relay.example", identity: identity)) }
+
+    func body(_ r: URLRequest) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? [String: Any])
+    }
+
+    /// The relay and Apple see that a chat needs you, never which or why; the iPhone opens the whole note.
+    func testAlertGoesToTheRelaySealed() throws {
+        let p = pusher()
+        p.macId = "mac-1"
+        let note = PushNote.prompt(prompt("Bash", always: true), account: "Work")
+        let r = try XCTUnwrap(p.request(note, to: device(key: key, env: "sandbox")))
+        XCTAssertEqual(r.url?.absoluteString, "https://relay.example/v1/push/" + identity.macId)
+        XCTAssertEqual(r.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
+        let raw = String(decoding: try XCTUnwrap(r.httpBody), as: UTF8.self)
+        for secret in ["swift build", "Fix bug", "Work", "local_1", "p1\"", "dev-1", "PROMPT"] { XCTAssertFalse(raw.contains(secret), secret) }
+        let b = try body(r)
+        XCTAssertEqual(b["type"] as? String, "alert")
+        XCTAssertEqual(b["kind"] as? String, "prompt")
+        XCTAssertEqual(b["env"] as? String, "sandbox")
+        let opened = try XCTUnwrap(PushSeal.open(XCTUnwrap(b["sealed"] as? String), key: key, .note))
+        XCTAssertEqual(opened, note.payload(extra: [PushKey.device: "dev-1", PushKey.mac: "mac-1"]))
+        // The chat's next prompt replaces this one: same blinded id, another chat's differs.
+        XCTAssertEqual(b["collapse"] as? String, PushSeal.blind("prompt-local_1", key: key))
+        XCTAssertNotEqual(b["collapse"] as? String, PushSeal.blind("prompt-local_2", key: key))
+    }
+
+    func testAnOlderAppGetsOnlyThePlainWords() throws {
+        let b = try body(XCTUnwrap(pusher().request(PushNote.prompt(prompt("Bash", always: true), account: "Work"), to: device(key: nil))))
+        XCTAssertEqual(Set(b.keys), ["type", "kind", "collapse", "token", "env"])
+        XCTAssertNil(pusher().clearRequest(["p1"], to: device(key: nil)))
+    }
+
+    func testNothingGoesOutWithoutTheRelayOrAToken() {
+        let note = PushNote(category: PushCategory.chat, title: "t", body: "b")
+        XCTAssertNil(Pusher().request(note, to: device(key: key)))
+        XCTAssertFalse(Pusher().isConfigured)
+        XCTAssertNil(pusher().request(note, to: device(key: key, token: nil)))
+        XCTAssertNil(pusher().request(note, to: device(key: key, token: "")))
+    }
+
+    func testKindsTheRelayHasWordsFor() {
+        func kind(_ c: String) -> String { PushNote(category: c, title: "", body: "").kind }
+        XCTAssertEqual([PushCategory.promptShellAlways, PushCategory.plan, PushCategory.choice, PushCategory.chat,
+                        PushCategory.account, PushCategory.system, "TEST"].map(kind),
+                       ["prompt", "prompt", "prompt", "chat", "account", "system", "test"])
+    }
+
+    /// Text that doesn't compress still fits once sealed.
+    func testALongPromptFitsSealed() throws {
+        var p = prompt("Bash", always: false)
+        p.detail = (0..<3000).map { _ in String(UnicodeScalar(UInt8.random(in: 33...126))) }.joined()
+        let note = PushNote.prompt(p, account: "Work", live: ("ep-1", 43))
+        XCTAssertNotNil(note.userInfo[PushLiveKey.prompt])
+        let b = try body(XCTUnwrap(pusher().request(note, to: device(key: key))))
+        XCTAssertLessThanOrEqual(try XCTUnwrap(b["sealed"] as? String).count, PushNote.sealedLimit)
+    }
+
+    func testOutcomes() {
+        func o(_ http: Int?, _ json: String = "") -> Pusher.Outcome { Pusher.outcome(http: http, body: Data(json.utf8), error: nil) }
+        XCTAssertEqual(o(200, #"{"status":200}"#), .init(status: 200))
+        XCTAssertTrue(o(200, #"{"status":410,"reason":"Unregistered"}"#).gone)
+        XCTAssertTrue(o(200, #"{"status":400,"reason":"BadDeviceToken"}"#).gone)
+        XCTAssertFalse(o(200, #"{"status":403,"reason":"InvalidProviderToken"}"#).gone)
+        for http in [nil, 401, 404, 429, 502, 503] as [Int?] {
+            XCTAssertEqual(o(http).status, 0, "Apple wasn't asked")
+            XCTAssertFalse(o(http).gone, "the token stays")
+            XCTAssertNotNil(o(http).problem)
+        }
+        XCTAssertGreaterThan(o(503).pause, 0)
+        XCTAssertGreaterThan(o(429).pause, 0)
     }
 
     func testPayload() throws {
@@ -165,15 +222,11 @@ final class PusherTests: XCTestCase {
         XCTAssertEqual(obj["clearPrompts"] as? String, "p1,p2")
     }
 
-    func testClearRequestIsABackgroundPush() throws {
-        let priv = P256.Signing.PrivateKey()
-        let pusher = Pusher(key: APNsKey(keyId: "K", teamId: "T", pem: priv.pemRepresentation, topic: "dev.x"))
-        let r = try XCTUnwrap(pusher.clearRequest(["p1"], token: "abc", environment: "sandbox"))
-        XCTAssertEqual(r.url?.host, "api.sandbox.push.apple.com")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "apns-push-type"), "background")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "apns-priority"), "5")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "apns-topic"), "dev.x")
-        XCTAssertNil(pusher.clearRequest(["p1"], token: "", environment: nil))
+    func testClearRequestIsASealedBackgroundPush() throws {
+        let b = try body(XCTUnwrap(pusher().clearRequest(["p1"], to: device(key: key))))
+        XCTAssertEqual(b["type"] as? String, "background")
+        XCTAssertEqual(PushSeal.open(try XCTUnwrap(b["sealed"] as? String), key: key, .note), PushNote.clearPayload(["p1"]))
+        XCTAssertNil(pusher().clearRequest([], to: device(key: key)))
     }
 
     // MARK: Dedupe

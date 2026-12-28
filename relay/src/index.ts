@@ -6,6 +6,7 @@
  *   GET /v1/mac/:macId          Mac control socket (one per Mac), Authorization: Bearer <macSecret>
  *   GET /v1/mac/:macId/:sid     Mac data socket for one phone stream, same secret
  *   GET /v1/phone/:macId        one phone stream (?presence=1: the long "mac offline;since=…;why=…" reason, src/presence.ts)
+ *   POST /v1/push/:macId        a push for one of the Mac's iPhones, same secret; its content is sealed too (src/push.ts)
  *   GET /v1/metrics             counters (no content, no ids), Authorization: Bearer <METRICS_TOKEN>
  *   GET /app/v1/manifest.json   app versions + announcements (src/app.ts, app/manifest.json), public, 5 min cache
  *   GET /health
@@ -16,11 +17,18 @@ import { RelayMetrics, type Counter, type Counts } from "./metrics";
 import { appManifest } from "./app";
 import { macGoneClose, offlineReason, parseAway, type Away, type Presence } from "./presence";
 import { frameSizeBucket } from "./sizes";
+import { apnsRequest, MAX_BODY, MinuteLimit, PUSHES_PER_MIN, type ApnsRequest } from "./push";
+import { PushSigner, type SignerEnv } from "./signer";
 import MANIFEST from "../app/manifest.json";
 
-export { RelayMetrics };
+export { RelayMetrics, PushSigner };
 
-export interface Env {
+export interface Env extends SignerEnv {
+  SIGNER: DurableObjectNamespace<PushSigner>;
+  /** The iPhone app's bundle id. */
+  APNS_TOPIC?: string;
+  /** Tests only (.dev.vars): where to send instead of Apple, e.g. http://127.0.0.1:9797. */
+  APNS_ORIGIN?: string;
   ROOM: DurableObjectNamespace<MacRoom>;
   METRICS: DurableObjectNamespace<RelayMetrics>;
   /** Wrangler secret. Unset: /v1/metrics answers 404. */
@@ -45,6 +53,10 @@ export default {
     if (p.length === 2 && p[0] === "v1" && p[1] === "metrics") return metrics(req, env);
     if (p.length === 3 && p[0] === "app" && p[1] === "v1" && p[2] === "manifest.json") return appManifest(req, MANIFEST);
     if (p[0] !== "v1" || p.length < 3 || !MAC_ID.test(p[2])) return new Response("not found\n", { status: 404 });
+    if (p[1] === "push" && p.length === 3) {
+      if (req.method !== "POST") return new Response("method not allowed\n", { status: 405 });
+      return env.ROOM.get(env.ROOM.idFromName(p[2])).fetch(req);
+    }
     const valid =
       (p[1] === "mac" && (p.length === 3 || (p.length === 4 && SID.test(p[3])))) ||
       (p[1] === "phone" && p.length === 3);
@@ -100,9 +112,65 @@ export class MacRoom extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const p = new URL(req.url).pathname.split("/").filter(Boolean);
+    if (p[1] === "push") return this.push(req);
     if (p[1] === "phone") return this.phone(new URL(req.url).searchParams.get("presence") === "1");
     if (!(await this.authorized(req))) return this.refuse("auth_failures", 4401, "bad mac secret");
     return p.length === 3 ? this.control() : this.data(p[3]);
+  }
+
+  // MARK: Push
+
+  private pushes = new MinuteLimit(PUSHES_PER_MIN);
+
+  /**
+   * Answers `{status, reason?}` with Apple's own status when Apple was asked; the relay's refusals are HTTP errors:
+   * 400 bad request, 401 wrong secret, 413 too big, 429 too many, 502 Apple not reached, 503 no key here.
+   */
+  private async push(req: Request): Promise<Response> {
+    const refuse = (c: Counter, status: number, reason: string) => {
+      this.count(c);
+      return Response.json({ reason }, { status });
+    };
+    if (!(await this.authorized(req))) return refuse("auth_failures", 401, "bad mac secret");
+    if (!this.pushes.allow(Date.now())) return refuse("err_push_rate_limited", 429, "too many pushes");
+    if (Number(req.headers.get("Content-Length") ?? 0) > MAX_BODY) return refuse("err_push_bad_request", 413, "too large");
+    const raw = await req.text();
+    if (raw.length > MAX_BODY) return refuse("err_push_bad_request", 413, "too large");
+    const r = apnsRequest(raw, this.env.APNS_TOPIC ?? "");
+    if (typeof r === "string") return refuse("err_push_bad_request", 400, r);
+
+    const signer = this.env.SIGNER.get(this.env.SIGNER.idFromName("apns"));
+    try {
+      let token = await signer.token();
+      if (!token || !this.env.APNS_TOPIC) return refuse("err_push_unavailable", 503, "no push key");
+      let a = await this.askApple(r, token);
+      if (a.reason === "ExpiredProviderToken" || a.reason === "InvalidProviderToken") {
+        const fresh = await signer.token(token);
+        if (fresh && fresh !== token) a = await this.askApple(r, (token = fresh));
+      }
+      this.count(a.status === 200 ? "push_sent" : "push_refused");
+      return Response.json(a);
+    } catch {
+      return refuse("err_push_unreachable", 502, "couldn't reach Apple");
+    }
+  }
+
+  private async askApple(r: ApnsRequest, token: string): Promise<{ status: number; reason?: string }> {
+    const res = await fetch((this.env.APNS_ORIGIN ?? `https://${r.host}`) + r.path, {
+      method: "POST",
+      headers: { ...r.headers, authorization: `bearer ${token}` },
+      body: r.body,
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await res.text();
+    if (res.status === 200) return { status: 200 };
+    let reason: string | undefined;
+    try {
+      reason = (JSON.parse(text) as { reason?: string }).reason;
+    } catch {
+      // no body
+    }
+    return { status: res.status, reason };
   }
 
   // MARK: Connections

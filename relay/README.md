@@ -57,6 +57,23 @@ curl -H "Authorization: Bearer <token>" https://relay.sessionwatch.lajward.co/v1
 
 Locally, put `METRICS_TOKEN=…` in `relay/.dev.vars` (gitignored), run `wrangler dev` on port 8788 and `npm run smoke:metrics`.
 
+## Push
+
+`POST /v1/push/<macId>` (the Mac's secret as the bearer) sends one push to one of the Mac's iPhones, so nobody who uses
+Session Watch needs an Apple key. Design: [`docs/specs/2026-12-28-relay-push.md`](../docs/specs/2026-12-28-relay-push.md).
+
+- The key is ours alone: a Worker secret, set once. The ids next to it are in `wrangler.toml`.
+
+  ```bash
+  npx wrangler secret put APNS_KEY < AuthKey_5P52YAPH6X.p8
+  ```
+
+  Until it is set the endpoint answers 503 and Macs say so.
+- One Durable Object (`PushSigner`) signs Apple's provider token for the whole relay, renewed every 45 minutes.
+- 180 pushes a minute per Mac. Nothing about a push is stored; only counters (`push_sent`, `push_refused`, `err_push_*`).
+- Tests: `npm run test:push`, and `npm run smoke:push` against a fake Apple (add
+  `THEN="swift test --package-path .. --filter RelayPushLiveTests"` to send the Mac app's own pushes through it).
+
 ## App manifest
 
 `GET /app/v1/manifest.json` serves [`app/manifest.json`](app/manifest.json), bundled into the Worker at deploy

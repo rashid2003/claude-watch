@@ -7,6 +7,16 @@ The iPhone app's marketing version is still 1.0, so its builds are listed by bui
 
 ## Unreleased
 
+- **Notifications need no setup and no Apple developer account.** The Mac sends them through our relay, which holds
+  Apple's push key. What they say is sealed for the iPhone, so neither the relay nor Apple can read it. "Set up push…"
+  and `claude-watch set-apns-key` are gone. Needs the relay deployed with its key, this Mac version and a new iPhone
+  build; an older iPhone build gets "A chat needs you" without details, and no Live Activity updates.
+
+## Mac 0.12.3 — 2026-12-28
+
+PR #34. Signed and installed, not notarized. No new iPhone build; the new swipe actions show in build 202612270347.
+682 tests passed before the merge. Ending a real `claude` session and a real push are not tested yet.
+
 - **Archive, delete and end terminal chats from the iPhone.** They only had rename. Archive hides a chat until it is used
   again; delete moves its transcript to a backup folder on the Mac; end session stops a `claude` open in a terminal.
 - **Set up push in the Mac app** (iPhone › Set up push…): choose the .p8 file, no command and no restart, with a test

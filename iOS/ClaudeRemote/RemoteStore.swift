@@ -1423,7 +1423,7 @@ final class RemoteStore {
 
     private func registerPush(_ m: MacLink) async {
         guard !isPreview, let token = UserDefaults.standard.string(forKey: Self.apnsTokenKey) else { return }
-        let marker = m.credentials.deviceId + ":" + token
+        let marker = m.credentials.deviceId + ":" + token + ":sealed"   // sent again once by builds with a push key
         let key = Self.registeredTokenKey + "." + m.key
         // A pairing from before several Macs recorded its marker under the plain key.
         guard UserDefaults.standard.string(forKey: key) != marker,

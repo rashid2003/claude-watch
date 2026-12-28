@@ -87,13 +87,19 @@ extension LiveLimits {
 
     /// Room for the content state in a 4 KB Live Activity push, leaving space for the `aps` fields around it.
     public static let maxStateBytes = 3200
+    /// The same for the sealed state (`PushSeal`), in characters.
+    public static let maxSealedLength = 3400
 
     /// The same content, trimmed to fit `maxBytes` of JSON: first the long question texts go (the phone can
     /// look them up), then accounts past `fitAccounts` (a prompt you can answer beats a fifth meter), then asks
     /// from the end.
     public func fitted(maxBytes: Int = maxStateBytes) -> LiveLimits {
         var l = self
-        func size() -> Int { (try? JSONEncoder().encode(l).count) ?? .max }
+        /// Bytes of JSON; over the limit too when it wouldn't fit once sealed.
+        func size() -> Int {
+            guard let d = try? JSONEncoder().encode(l) else { return .max }
+            return PushSeal.sealedLength(d) > Self.maxSealedLength ? max(d.count, maxBytes + 1) : d.count
+        }
         if var asks = l.asks {
             for i in asks.indices.reversed() where asks[i].question != nil && size() > maxBytes {
                 asks[i].question = nil

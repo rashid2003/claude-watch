@@ -53,6 +53,11 @@ public struct LiveLimits: Codable, Hashable, Sendable {
     /// The chats waiting on you, at most `LiveAsk.maxCount`, with what the Lock Screen needs to answer them.
     /// Nil when none (and from older Macs).
     public var asks: [LiveAsk]?
+    /// A pushed state carries everything but `updated` in here, sealed for this iPhone (`PushSeal`); read it through
+    /// `opened`.
+    public var sealed: String?
+    /// The Mac's name, inside the sealed part (the activity's attributes would show it to the relay and Apple).
+    public var mac: String?
 
     public enum Offline {
         public static let sleep = "sleep"

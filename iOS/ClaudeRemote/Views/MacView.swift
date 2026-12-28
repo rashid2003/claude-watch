@@ -264,7 +264,7 @@ struct MacSections: View {
             }
             if let s = mac.bridgeStatus {
                 StatusLine(ok: s.pushConfigured, text: s.pushConfigured
-                           ? "push configured on the mac" : "push is off · on the mac: session watch › iPhone › set up push",
+                           ? "notifications are on" : "notifications are off · on the mac: turn on the relay in settings",
                            warn: true)
             }
             StatusLine(ok: notificationStatus == .authorized || notificationStatus == .provisional,

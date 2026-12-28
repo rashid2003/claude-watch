@@ -31,6 +31,12 @@ export const COUNTERS = [
   "err_mac_not_ready",     // phone sent too much before the Mac joined
   "err_socket_error",      // the runtime reported a socket error
   "streams_closed_mac_gone", // phone streams closed at once because their Mac's control socket went away
+  "push_sent",             // pushes Apple took
+  "push_refused",          // pushes Apple refused (a dead token, …)
+  "err_push_bad_request",  // malformed push requests
+  "err_push_rate_limited", // over the pushes-per-minute limit
+  "err_push_unavailable",  // no APNs key on the relay
+  "err_push_unreachable",  // Apple didn't answer
   ...FRAME_SIZE_COUNTERS,  // Mac → phone frame sizes (src/sizes.ts)
 ] as const;
 

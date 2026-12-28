@@ -187,7 +187,6 @@ func usage() -> Never {
       claude-watch move <chat> --to <profile>[:<org>] [--from <profile>] [--now [--force]]
                                        move a chat (id or title words) to another window
       claude-watch moves [--undo <id> [--now] | --cancel <id> | --now]
-      claude-watch set-apns-key <AuthKey.p8> --key-id <id> --team-id <id> [--topic <bundle id>]
                                        enable iPhone push notifications (key from developer.apple.com)
       claude-watch probe-prompt <chat> dry-run answering a prompt: lists the window's buttons, presses nothing
       claude-watch prompt-tool --socket <path> --session <id>
@@ -396,14 +395,6 @@ case "hook-event":
     // on 127.0.0.1 and exits 0 with no output whatever happens, so it can never slow down or confuse Claude.
     HookForwarder.run(stdin: FileHandle.standardInput.readDataToEndOfFile())
     exit(0)
-
-case "set-apns-key":
-    func flag(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
-    guard args.count >= 2, let keyId = flag("--key-id"), let teamId = flag("--team-id"),
-          let pem = try? String(contentsOfFile: (args[1] as NSString).expandingTildeInPath, encoding: .utf8) else { usage() }
-    let key = APNsKey(keyId: keyId, teamId: teamId, pem: pem, topic: flag("--topic") ?? "dev.lajward.SessionWatch")
-    do { _ = try key.signingKey() } catch { print(A.red("That file isn't an APNs .p8 key: \(error)")); exit(1) }
-    print(key.save(access: KeychainSharing.access(label: "claude-watch APNs key \(keyId)")) ? A.green("Stored in Keychain. Restart ClaudeWatch to start sending pushes.") : A.red("Couldn't write to Keychain."))
 
 case "probe-prompt":
     let query = args.dropFirst().joined(separator: " ")

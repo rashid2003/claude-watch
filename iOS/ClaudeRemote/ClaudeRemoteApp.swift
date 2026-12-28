@@ -122,7 +122,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// their notifications come off the Lock Screen.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        guard let list = userInfo["clearPrompts"] as? String else {
+        guard let sealed = userInfo[PushSeal.field] as? String, let key = PhonePushKey.load(),
+              let data = PushSeal.open(sealed, key: key, .note),
+              let list = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["clearPrompts"] as? String else {
             ConnectionLog.shared.add("push: silent, nothing to do")
             return completionHandler(.noData)
         }
