@@ -29,8 +29,8 @@
   "image": [
     "https://swatch.lajward.dev/assets/og.png"
   ],
-  "datePublished": "2026-12-07",
-  "dateModified": "2026-12-07",
+  "datePublished": "2026-12-28",
+  "dateModified": "2026-12-28",
   "inLanguage": "en",
   "mainEntityOfPage": "https://swatch.lajward.dev/articles/end-to-end-encrypted-relay",
   "author": {
@@ -77,7 +77,7 @@
   ]
 }
 </script>
-<meta property="article:modified_time" content="2026-12-07">
+<meta property="article:modified_time" content="2026-12-28">
 </head>
 <body>
 
@@ -101,13 +101,13 @@
 <header class="page-head">
   <span class="crumb"><a href="../index.html">Home</a> / <a href="index.html">Guides</a> / Privacy and the relay</span>
   <h1>How Session Watch keeps your code private</h1>
-  <p class="article-meta">Last updated <time datetime="2026-12-07">7 December 2026</time> · 5 min read</p>
+  <p class="article-meta">Last updated <time datetime="2026-12-28">28 December 2026</time> · 5 min read</p>
 </header>
 
 <div class="prose article-body">
 <p class="answer">Session Watch keeps your code private by reading your sessions on your own Mac and sending them to your iPhone end-to-end encrypted. The keys are made on your devices and the Mac's key is pinned when you pair, so the relay in the middle only ever forwards ciphertext it cannot read. If you'd rather not use the relay at all, the phone can connect to the Mac directly over Tailscale.</p>
 
-<p>This guide explains what stays on your Mac, how pairing and the encryption work, what the relay can and can't see, and the one place where a short summary does leave the encrypted channel: notifications.</p>
+<p>This guide explains what stays on your Mac, how pairing and the encryption work, what the relay can and can't see, and how notifications stay private too.</p>
 
 <h2 id="mac">What stays on your Mac</h2>
 <p>The Mac app reads Claude Code's files where Claude Code already keeps them, in <code>~/.claude</code> and similar folders, and the Claude desktop app's files. It reads them on the Mac. Its own data, such as settings, the list of paired phones and a log of actions taken from the phone, stays in <code>~/Library/Application Support/claude-watch</code>.</p>
@@ -148,10 +148,10 @@
 <p>To remove the record for your Mac from the relay, email us and we will delete it.</p>
 
 <h2 id="tailscale">Skipping the relay with Tailscale</h2>
-<p>If you use Tailscale, put it on the Mac and the iPhone, signed in to the same tailnet, and the phone can connect to the Mac directly. Tailscale encrypts that connection and the relay isn't used. The Mac only accepts these connections on its own Tailscale addresses, and refuses devices signed in to a different Tailscale account. On the phone you can set each Mac to <b>auto</b> (Tailscale first, then the relay), <b>direct</b> or <b>relay</b>. The docs have more on <a href="../docs.html#connect">relay or Tailscale</a>.</p>
+<p>If you use Tailscale, put it on the Mac and the iPhone, signed in to the same tailnet, and the phone can connect to the Mac directly. Tailscale encrypts that connection and your chats don't use the relay. Notifications still go through it, encrypted for your iPhone; turning the relay off on the Mac turns them off too. The Mac only accepts these connections on its own Tailscale addresses, and refuses devices signed in to a different Tailscale account. On the phone you can set each Mac to <b>auto</b> (Tailscale first, then the relay), <b>direct</b> or <b>relay</b>. The docs have more on <a href="../docs.html#connect">relay or Tailscale</a>.</p>
 
-<h2 id="push">The exception: notifications</h2>
-<p>So that you can see and answer a prompt on the lock screen, notifications carry a short summary: the account and chat name, what the agent wants, such as the tool and the command, or the question and its options. Your Mac sends them straight to Apple's push service, which delivers them to your iPhone. They are encrypted on the way to Apple, but they are not end-to-end encrypted. If you'd rather not send that summary, turn off notifications for Session Watch on the iPhone and answer prompts in the app.</p>
+<h2 id="push">How notifications stay private</h2>
+<p>So that you can see and answer a prompt on the lock screen, notifications carry a short summary: the account and chat name, what the agent wants, such as the tool and the command, or the question and its options. Your Mac encrypts that summary with a key made on your iPhone, then sends it through the relay to Apple's push service. Neither can read it: they see that there is a notification, when, for which iPhone, and a general line such as "A chat needs you". Your iPhone opens the summary before showing it.</p>
 
 <h2 id="other">Other connections the Mac makes</h2>
 <ul>
@@ -166,7 +166,7 @@
 <h3>Does my Mac open any ports?</h3>
 <p>Not to the internet. With the relay, both the Mac and the phone dial out to it. With Tailscale, the Mac listens only on its own Tailscale addresses, which only your tailnet can reach.</p>
 <h3>What leaves the encrypted channel?</h3>
-<p>Only notifications, which carry a short summary through Apple's push service. You can turn them off.</p>
+<p>Not what your chats or notifications say. For a notification, the relay and Apple see that one was sent, when, to which iPhone and a general line such as "A chat needs you".</p>
 <h3>Do I need an account?</h3>
 <p>No. There is no Session Watch account. Pairing with the QR code and the 6-digit code is all it takes.</p>
 
