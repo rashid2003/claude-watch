@@ -116,6 +116,18 @@ final class RelayReconnectTests: XCTestCase {
         XCTAssertEqual(connector.status, .connected)
     }
 
+    /// The network came back (a wake, another Wi-Fi): the old socket is replaced at once, not after its silence timeout.
+    func testNetworkChangeRedialsAtOnce() throws {
+        try start { _ in .answer }
+        waitFor("connected") { connectedCount >= 1 }
+        let began = Date()
+        connector.redial()
+        waitFor("connected on a new socket", timeout: 5) { relay.connectionCount >= 2 && connector.status == .connected }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1.4)
+        RunLoop.current.run(until: Date() + 0.5)   // the dropped socket's end doesn't start a third
+        XCTAssertEqual(relay.connectionCount, 2)
+    }
+
     /// Another copy of this Mac took the room: wait the long delay instead of fighting over it.
     func testReplacedBacksOff() throws {
         try start { _ in .close(4409, "replaced") }

@@ -178,7 +178,12 @@ struct TranscriptMeta: Equatable {
     var title: String?
     /// The name the user gave the chat (`/rename`, or a rename from the phone): beats the running process's name.
     var customTitle: String?
+    /// Something was asked or answered. A session that only holds commands like `/clear` is empty.
     var hasUser = false
+    /// The first message's id. Copies of a chat (moved to another account, branched) share it.
+    var origin: String?
+    /// The session `/clear` started.
+    var fromClear = false
 }
 
 /// Finds Claude Code sessions that don't belong to a desktop chat: running ones from the session
@@ -193,6 +198,28 @@ public final class TerminalSessionIndex {
     private var files: [String: (url: URL, mtime: Date)] = [:]   // session id -> newest transcript
     private var listedAt: Date = .distantPast
     private let listings = DirectoryListings()
+    /// Which session each running `claude` had at the last pass, and sessions it left: old id → the one it went to.
+    private var sessionOf: [Int32: String] = [:]
+    private var left: [String: String] = [:]
+    private var cleared: [String] = []
+
+    /// Chats left with `/clear` since the last call: the terminal went on in a new session.
+    func takeCleared() -> [String] { defer { cleared = [] }; return cleared }
+
+    /// The first message's id of a listed chat (`TranscriptMeta.origin`).
+    func origin(_ id: String) -> String? { files[id].flatMap { meta[$0.url.path]?.meta.origin } }
+
+    private func noteCleared(_ live: [RegistryEntry]) {
+        let now = Dictionary(live.filter(\.isInteractive).map { ($0.pid, $0.sessionId) }, uniquingKeysWith: { a, _ in a })
+        for (pid, id) in now { if let old = sessionOf[pid], old != id { left[old] = id } }
+        sessionOf = now
+        let open = Set(live.map(\.sessionId))
+        for (old, new) in left {
+            guard let f = files[new] else { continue }   // its transcript isn't written (or listed) yet
+            left[old] = nil
+            if transcriptMeta(f.url, mtime: f.mtime).fromClear, !open.contains(old) { cleared.append(old) }
+        }
+    }
 
     /// `isAlive` defaults to checking the pid against the process table (and its start time,
     /// so a recycled pid doesn't count).
@@ -232,6 +259,7 @@ public final class TerminalSessionIndex {
             listFiles()
             listedAt = now
         }
+        noteCleared(live)
         var liveById: [String: RegistryEntry] = [:]
         for e in live where !desktopIds.contains(e.sessionId) {
             if let old = liveById[e.sessionId], old.isInteractive { continue }
@@ -346,13 +374,15 @@ public final class TerminalSessionIndex {
         }
         each(head, dropFirst: false, want: { line in
             (m.entrypoint == nil && has(line, Needle.entrypoint)) || (m.cwd == nil && has(line, Needle.cwd))
-                || (m.firstPrompt == nil && has(line, Needle.user)) || mayBeTitle(line)
+                || (m.firstPrompt == nil && has(line, Needle.user)) || (!m.hasUser && has(line, Needle.assistant)) || mayBeTitle(line)
         }) { o in
             if m.entrypoint == nil, let e = o["entrypoint"] as? String { m.entrypoint = e }
             if m.cwd == nil, let c = o["cwd"] as? String, !c.isEmpty { m.cwd = c }
             noteTitle(o)
+            if o["type"] as? String == "assistant" { m.hasUser = true }
             guard o["type"] as? String == "user", o["isMeta"] as? Bool != true, o["isSidechain"] as? Bool != true else { return }
-            m.hasUser = true
+            if m.origin == nil { m.origin = o["uuid"] as? String; m.fromClear = commandName(o) == "/clear" }
+            if !isCommandOnly(o) { m.hasUser = true }
             if m.firstPrompt == nil, let text = promptText(o) { m.firstPrompt = text }
         }
         if size > UInt64(head.count) {
@@ -360,9 +390,10 @@ public final class TerminalSessionIndex {
             try? h.seek(toOffset: start)
             let tail = (try? h.readToEnd()) ?? Data()
             each(tail, dropFirst: start > UInt64(head.count),
-                 want: { line in mayBeTitle(line) || (!m.hasUser && has(line, Needle.user)) }) { o in
+                 want: { line in mayBeTitle(line) || (!m.hasUser && (has(line, Needle.user) || has(line, Needle.assistant))) }) { o in
                 noteTitle(o)
-                if !m.hasUser, o["type"] as? String == "user", o["isMeta"] as? Bool != true { m.hasUser = true }
+                if o["type"] as? String == "assistant" { m.hasUser = true }
+                if !m.hasUser, o["type"] as? String == "user", o["isMeta"] as? Bool != true, !isCommandOnly(o) { m.hasUser = true }
             }
         }
         m.customTitle = titles["custom"]
@@ -374,7 +405,21 @@ public final class TerminalSessionIndex {
         static let entrypoint = Data("\"entrypoint\"".utf8)
         static let cwd = Data("\"cwd\"".utf8)
         static let user = Data("\"user\"".utf8)
+        static let assistant = Data("\"assistant\"".utf8)
         static let titles = ["\"custom-title\"", "\"ai-title\"", "\"summary\"", "\"agent-name\""].map { Data($0.utf8) }
+    }
+
+    /// "/clear" for the line a slash command leaves.
+    static func commandName(_ o: [String: Any]) -> String? {
+        guard let c = (o["message"] as? [String: Any])?["content"] as? String, let a = c.range(of: "<command-name>"),
+              let b = c.range(of: "</command-name>"), a.upperBound <= b.lowerBound else { return nil }
+        return String(c[a.upperBound..<b.lowerBound])
+    }
+
+    /// A slash command or what it printed: nothing Claude was asked (a command it answers has an answer after it).
+    static func isCommandOnly(_ o: [String: Any]) -> Bool {
+        guard let c = (o["message"] as? [String: Any])?["content"] as? String else { return false }
+        return ["<command-name>", "<command-message>", "<local-command-"].contains { c.hasPrefix($0) }
     }
 
     /// The text of a typed prompt; nil for tool results, commands and injected reminders.

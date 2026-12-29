@@ -60,3 +60,8 @@ extension Snapshot {
             || s.info.hasPendingPermission
     }
 }
+
+extension SessionStatus {
+    /// A terminal chat (or session) no window on the Mac has open: you can still reply, and it goes on in the background.
+    var isClosed: Bool { info.isTerminalChat && info.openInTerminal != true && !isWorking && work?.isActive != true }
+}

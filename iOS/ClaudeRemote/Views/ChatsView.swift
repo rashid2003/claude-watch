@@ -15,7 +15,9 @@ struct ChatsView: View {
         var needsYou: [SessionStatus] = []
         var working: [SessionStatus] = []
         var recent: [SessionStatus] = []
-        var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && recent.isEmpty }
+        /// Terminal chats no window on the Mac has open.
+        var closed: [SessionStatus] = []
+        var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && recent.isEmpty && closed.isEmpty }
     }
 
     private var groups: Groups {
@@ -27,7 +29,8 @@ struct ChatsView: View {
             if !q.isEmpty, !s.info.title.lowercased().contains(q), !s.info.cwd.lowercased().contains(q) { continue }
             // An open shell "works" only while it prints: it stays in one place, or its row would jump under the finger.
             let openShell = s.info.isShell == true && s.info.openInTerminal == true
-            if snap.needsYou(s) { g.needsYou.append(s) } else if s.isWorking, !openShell { g.working.append(s) } else { g.recent.append(s) }
+            if snap.needsYou(s) { g.needsYou.append(s) } else if s.isWorking, !openShell { g.working.append(s) }
+            else if s.isClosed { g.closed.append(s) } else { g.recent.append(s) }
         }
         return g
     }
@@ -56,6 +59,7 @@ struct ChatsView: View {
                 section("needs you", g.needsYou, color: Theme.clay)
                 section("working", g.working, color: Theme.yellow)
                 section("recent", g.recent, color: .secondary)
+                section("not open on your mac", g.closed, color: Color(.tertiaryLabel))
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)

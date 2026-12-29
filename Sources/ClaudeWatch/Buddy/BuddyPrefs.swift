@@ -13,7 +13,7 @@ final class BuddyPrefs: ObservableObject {
     static let shared = BuddyPrefs()
     private let d = UserDefaults.standard
 
-    @Published var style: BuddyStyle { didSet { d.set(style.rawValue, forKey: "buddy.style") } }
+    @Published var style: BuddyStyle { didSet { d.set(style.rawValue, forKey: "buddy.style"); shareSync() } }
     @Published var showPet: Bool { didSet { d.set(showPet, forKey: "buddy.pet") } }
     @Published var showDock: Bool { didSet { d.set(showDock, forKey: "buddy.dock") } }
     @Published var showMenuBar: Bool { didSet { d.set(showMenuBar, forKey: "buddy.menubar") } }
@@ -25,11 +25,22 @@ final class BuddyPrefs: ObservableObject {
     @Published var terminalOpensIn: OpenTarget { didSet { d.set(terminalOpensIn.rawValue, forKey: "open.terminal") } }
     @Published var desktopOpensIn: OpenTarget { didSet { d.set(desktopOpensIn.rawValue, forKey: "open.desktop") } }
     /// Chats you ignored while they needed you or had broken: id → their last activity then.
-    @Published private(set) var ignored: [String: Date] { didSet { d.set(ignored.mapValues(\.timeIntervalSince1970), forKey: "buddy.ignored") } }
+    @Published private(set) var ignored: [String: Date] { didSet { d.set(ignored.mapValues(\.timeIntervalSince1970), forKey: "buddy.ignored"); shareSync() } }
     /// Forces a mood so you can see each animation; nil follows the real chats. Not saved.
     @Published var preview: BuddyMood?
 
     var isAnythingOn: Bool { showPet || showDock || showMenuBar }
+
+    /// What the iPhone's buddy follows. Read from the bridge's queues, so it's kept apart from the published values.
+    var sync: BuddySync { syncLock.withLock { shared } }
+    var onSync: (() -> Void)?
+    private let syncLock = NSLock()
+    private var shared = BuddySync(style: BuddyStyle.blobby.rawValue)
+    private func shareSync() {
+        let now = BuddySync(style: style.rawValue, ignored: ignored)
+        guard syncLock.withLock({ () -> Bool in defer { shared = now }; return shared != now }) else { return }
+        onSync?()
+    }
 
     private init() {
         style = BuddyStyle(rawValue: d.string(forKey: "buddy.style") ?? "") ?? .blobby
@@ -43,6 +54,7 @@ final class BuddyPrefs: ObservableObject {
         terminalOpensIn = OpenTarget(rawValue: d.string(forKey: "open.terminal") ?? "") ?? .native
         desktopOpensIn = OpenTarget(rawValue: d.string(forKey: "open.desktop") ?? "") ?? .native
         ignored = (d.dictionary(forKey: "buddy.ignored") as? [String: Double] ?? [:]).mapValues { Date(timeIntervalSince1970: $0) }
+        shared = BuddySync(style: style.rawValue, ignored: ignored)
         #if DEBUG
         if let m = ProcessInfo.processInfo.environment["SW_BUDDY_MOOD"] { preview = BuddyMood(rawValue: m) }
         if let s = ProcessInfo.processInfo.environment["SW_BUDDY_STYLE"], let st = BuddyStyle(rawValue: s) { style = st }

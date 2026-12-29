@@ -69,6 +69,8 @@ struct SessionRowView: View {
                     .foregroundStyle(d.1)
                     .lineLimit(typeSize > .large ? 2 : 1)
                     .padding(.leading, 14)
+            } else if let recap = session.info.recap, !session.isWorking {
+                Text("※ " + recap).foregroundStyle(.secondary).lineLimit(2).padding(.leading, 14)
             }
         }
         .font(Theme.monoSmall)
@@ -98,7 +100,7 @@ struct SessionRowView: View {
         case .working: return ("working", Theme.yellow)
         case .waiting: return ("needs you", Theme.clay)
         case .failed: return (session.tail.lastRateLimit != nil ? "hit limit" : "failed", Theme.red)
-        case .idle: return ("idle", .secondary)
+        case .idle: return (session.isClosed ? "closed" : "idle", .secondary)
         }
     }
 

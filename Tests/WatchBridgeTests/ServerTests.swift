@@ -242,6 +242,15 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual([blank, unknown], [400, 400])
     }
 
+    func testBuddyRoute() async throws {
+        let token = try await pair()
+        let (ok, _) = try await request("POST", "/v1/buddy", token: token, body: SetBuddyBody(style: "pixel"))
+        XCTAssertEqual(ok, 202)
+        guard case .setBuddy("pixel")? = handler.commands.last else { return XCTFail("not the buddy") }
+        let (bad, _) = try await request("POST", "/v1/buddy", token: token, body: SetBuddyBody(style: "dragon"))
+        XCTAssertEqual(bad, 400)
+    }
+
     func testModelRoutes() async throws {
         let token = try await pair()
         let (a, _) = try await request("POST", "/v1/chats/local_1/model", token: token, body: SetModelBody(choice: ModelChoice(model: "opus")))

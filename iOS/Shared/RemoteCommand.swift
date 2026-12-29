@@ -212,6 +212,12 @@ struct RemoteCommand: Sendable {
                      label: action.label.capitalized, ids: [chatId])
     }
 
+    /// The buddy's character, on the Mac too.
+    static func setBuddy(_ style: BuddyStyle) -> RemoteCommand {
+        let b = SetBuddyBody(style: style.rawValue)
+        return .init("/v1/buddy", b, requestId: b.requestId, key: Keys.buddy, label: "Buddy")
+    }
+
     /// Runs a chat on another model and / or effort from its next message on.
     static func setModel(chatId: String, choice: ModelChoice) -> RemoteCommand {
         let b = SetModelBody(choice: choice)
@@ -252,6 +258,7 @@ enum Keys {
     static func move(_ id: String) -> String { "move:" + id }
     static func model(_ chat: String) -> String { "model:" + chat }
     static func manage(_ chat: String) -> String { "manage:" + chat }
+    static let buddy = "buddy"
     static let newChat = "newchat"
     static let runCommand = "runcommand"
     static let restart = "restart"

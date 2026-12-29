@@ -486,8 +486,18 @@ struct ChatView: View {
 
     @ViewBuilder private var bottomPanel: some View {
         VStack(spacing: 8) {
-            ForEach(prompts) { p in
-                PromptCard(prompt: p)
+            if let recap = session?.info.recap, prompts.isEmpty, session?.isWorking != true {
+                RecapLine(text: recap).transition(.opacity)
+            }
+            if let next = PromptQueue.next(prompts, sent: { if case .sent = store.card(for: $0) { true } else { false } }) {
+                if next.total > 1 {
+                    Text("\(next.total) waiting · answer this one, then the next shows")
+                        .font(Theme.monoTiny).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentTransition(.numericText())
+                }
+                PromptCard(prompt: next.prompt)
+                    .id(next.prompt.id)
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
                                             removal: .scale(scale: 0.96, anchor: .bottom).combined(with: .opacity)))
             }
@@ -507,6 +517,7 @@ struct ChatView: View {
         .animation(.snappy, value: composerBlock)
         .animation(.snappy, value: session?.canContinue)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: prompts.map(\.id))
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: openPrompts.map(\.id))
         .animation(.snappy, value: session?.isWorking)
         .padding(.horizontal, 12)
         .padding(.top, 8)

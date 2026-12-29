@@ -111,6 +111,7 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showBar)
         .sheet(isPresented: $showNewChat) { NewChatView() }
+        .modifier(BuddyFollow(store: store))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardUp = true
         }

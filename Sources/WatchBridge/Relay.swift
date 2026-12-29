@@ -68,7 +68,7 @@ public final class RelayConnector: @unchecked Sendable {
         /// How often the watchdog looks at the socket.
         public var tick: TimeInterval = 5
         public var backoffBase: TimeInterval = 1
-        public var backoffCap: TimeInterval = 60
+        public var backoffCap: TimeInterval = 15
         /// The wait after another copy of this Mac's identity took over the room.
         public var replacedDelay: TimeInterval = 60
         public init() {}
@@ -88,6 +88,9 @@ public final class RelayConnector: @unchecked Sendable {
     private var liveness: RelayLiveness
     /// Bumped for every new control socket (and on stop): callbacks from an older one are ignored.
     private var generation = 0
+    /// The Mac's network: back after a sleep, or another Wi-Fi. Dials at once instead of waiting out a backoff.
+    private var path: NWPathMonitor?
+    private var network: String?
     public private(set) var status: Status = .off { didSet { if status != oldValue { onStatus?(status) } } }
     public var onStatus: ((Status) -> Void)?
     public var maxStreams = 32
@@ -113,6 +116,7 @@ public final class RelayConnector: @unchecked Sendable {
             running = true
             backoff.reset()
             connect()
+            watchNetwork()
         }
     }
 
@@ -151,6 +155,38 @@ public final class RelayConnector: @unchecked Sendable {
                 done()
             }
         }
+    }
+
+    // MARK: Network
+
+    private func watchNetwork() {
+        path?.cancel()
+        network = nil
+        let m = NWPathMonitor()
+        path = m
+        m.pathUpdateHandler = { [weak self] p in self?.networkIs(Self.describe(p), monitor: m) }
+        m.start(queue: queue)
+    }
+
+    /// What matters of a path: up or not, and over which real interfaces (VPN tunnels come and go).
+    static func describe(_ p: NWPath) -> String? {
+        guard p.status == .satisfied else { return nil }
+        return p.availableInterfaces.map(\.name).filter { !$0.hasPrefix("utun") }.sorted().joined(separator: ",")
+    }
+
+    private func networkIs(_ now: String?, monitor: NWPathMonitor) {
+        guard running, monitor === path else { return monitor.cancel() }
+        let before = network
+        network = now ?? ""   // "" = down; nil = not told yet
+        guard let now, let before, before != now else { return }
+        redial()
+    }
+
+    /// Drops the control socket, which belongs to a network that's gone, and dials again now.
+    func redial() {
+        control?.cancel(with: .goingAway, reason: nil)
+        backoff.reset()
+        connect()
     }
 
     // MARK: Control socket

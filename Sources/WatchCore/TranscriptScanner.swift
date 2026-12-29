@@ -62,6 +62,8 @@ struct FileScanState: Codable {
     var modelAt: Date?
     /// When `/model` or `/effort` was last used in the chat.
     var modelSetAt: Date?
+    /// Claude Code's "while you were away" recap; nil again once anything follows it.
+    var recap: String?
 }
 
 struct ScanCache: Codable {
@@ -250,6 +252,21 @@ public final class TranscriptScanner {
         return true
     }
 
+    /// The text of an `away_summary` line, without its "(turn off recaps in /config)".
+    static func recap(in line: Data) -> String? {
+        guard line.count < 65536, line.fastRange(of: Data("\"away_summary\"".utf8)) != nil,
+              let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              o["subtype"] as? String == "away_summary", o["isSidechain"] as? Bool != true, let c = o["content"] as? String else { return nil }
+        let t = c.replacingOccurrences(of: #"\s*\(turn off recaps[^)]*\)\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    func recap(forCli id: String?) -> String? {
+        guard let id, let main = transcriptURL(cliSessionId: id) else { return nil }
+        return cache.files[main.path]?.recap
+    }
+
     /// The model and effort of a chat's last answer, and when `/model` or `/effort` was last used in it.
     func model(forCli id: String?) -> (model: String?, effort: String?, at: Date?, setAt: Date?) {
         guard let id, let main = transcriptURL(cliSessionId: id), let f = cache.files[main.path] else { return (nil, nil, nil, nil) }
@@ -281,6 +298,7 @@ public final class TranscriptScanner {
         let isUser = !isAssistant && (head.range(of: Data("\"type\":\"user\"".utf8)) != nil
             || (line.count < 65536 && line.range(of: Data("\"type\":\"user\"".utf8)) != nil))
         guard isAssistant || isUser else {
+            if st.isMain, let r = Self.recap(in: line) { st.recap = r }
             if st.isMain, WorkTracker.isWorkAttachment(head),
                let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] {
                 if st.work == nil { st.work = WorkTracker() }
@@ -318,6 +336,7 @@ public final class TranscriptScanner {
             // prompt): it starts no turn.
             if obj["queueTranscriptOnly"] as? Bool == true { return }
             let msg = obj["message"] as? [String: Any]
+            if TerminalSessionIndex.promptText(obj) != nil { st.recap = nil }
             if let c = msg?["content"] as? String, c.hasPrefix("<local-command-stdout>Set model to")
                 || c.hasPrefix("<local-command-stdout>Set effort level to") { st.modelSetAt = at }
             var kind: TranscriptTail.Last = .userPrompt
@@ -347,6 +366,7 @@ public final class TranscriptScanner {
         }
         guard st.isMain, !sidechain else { return }
         if let m = msg["model"] as? String, m != "<synthetic>" {
+            st.recap = nil
             st.model = m; st.effort = obj["effort"] as? String; st.modelAt = at
         }
 

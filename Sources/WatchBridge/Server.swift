@@ -40,6 +40,8 @@ public enum BridgeCommand: Sendable {
     case runCommand(cwd: String, command: String)
     /// Rename / archive / unarchive / delete / end / remove a chat, the way its agent supports (`ChatActions`).
     case manageChat(chatId: String, action: ChatAction, title: String?)
+    /// The buddy's character, picked on the phone (`BuddyStyle` raw value).
+    case setBuddy(style: String)
     /// Run the chat on another model and / or effort from its next message on.
     case setModel(chatId: String, choice: ModelChoice)
     /// Restart the Claude window a waiting chat change (`ChatEdit`) is for, so it runs now.
@@ -76,6 +78,7 @@ public enum BridgeCommand: Sendable {
         case .runCommand: "run-command"
         case .manageChat(_, let action, _): "chat-" + action.rawValue
         case .setModel: "set-model"
+        case .setBuddy: "set-buddy"
         case .restartEdit: "restart-edit"
         case .cancelEdit: "cancel-edit"
         }
@@ -101,6 +104,7 @@ public enum BridgeCommand: Sendable {
         // The audit log keeps what was run, and where.
         case .runCommand(let cwd, let command): cwd + " $ " + String(command.prefix(500))
         case .manageChat(let c, _, let title): title.map { c + " → " + String($0.prefix(200)) } ?? c
+        case .setBuddy(let s): s
         case .setModel(let c, let choice): c + " → " + choice.label
         case .restartEdit(let i), .cancelEdit(let i): i
         }
@@ -946,6 +950,7 @@ public final class BridgeServer: @unchecked Sendable {
                 if b.action == .rename, ChatActions.cleanTitle(b.title) == nil { return nil }   // no name: bad body
                 return .manageChat(chatId: p[1], action: b.action, title: b.action == .rename ? ChatActions.cleanTitle(b.title) : nil)
             }
+        case ("buddy", 1, _): cmd = req.decode(SetBuddyBody.self).flatMap { BuddyStyle(rawValue: $0.style) }.map { .setBuddy(style: $0.rawValue) }
         case ("chats", 3, "model"):
             cmd = req.decode(SetModelBody.self)?.choice.checked.flatMap { $0.isEmpty ? nil : .setModel(chatId: p[1], choice: $0) }
         case ("edits", 3, "restart"): cmd = .restartEdit(id: p[1])

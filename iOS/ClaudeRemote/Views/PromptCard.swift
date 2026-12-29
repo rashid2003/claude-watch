@@ -15,6 +15,8 @@ struct PromptCard: View {
     @State private var picked: [String: [String]] = [:]   // question → chosen labels
     @State private var typed: [String: String] = [:]      // question → own answer
     @State private var showOtherWays = false
+    /// Several questions show one at a time, as in the terminal; past the last one, the answers to check and send.
+    @State private var step = 0
 
     var body: some View {
         switch store.card(for: prompt) {
@@ -221,11 +223,10 @@ struct PromptCard: View {
     /// then answer / skip.
     @ViewBuilder private var questionBody: some View {
         let qs = prompt.questions ?? []
-        ForEach(qs, id: \.question) { q in
+        if qs.count > 1 { stepTabs(qs) }
+        if qs.count > 1, step >= qs.count { review(qs) }
+        ForEach(qs.count > 1 ? Array(qs.dropFirst(step).prefix(1)) : qs, id: \.question) { q in
             VStack(alignment: .leading, spacing: 6) {
-                if let h = q.header, !h.isEmpty, qs.count > 1 {
-                    Text(h.uppercased()).font(Theme.monoTiny).foregroundStyle(.secondary)
-                }
                 Text(q.question).font(Theme.mono)
                 ForEach(q.options, id: \.label) { o in
                     let on = picked[q.question, default: []].contains(o.label)
@@ -256,8 +257,14 @@ struct PromptCard: View {
             }
         }
         HStack(spacing: 8) {
-            Button("answer") { submit(qs) }.buttonStyle(.clay).fixedSize()
-                .disabled(answers(qs) == nil)
+            if qs.count > 1, step < qs.count {
+                Button("next") { go(step + 1) }.buttonStyle(.clay).fixedSize()
+                    .disabled(answers([qs[step]]) == nil)
+            } else {
+                Button(qs.count > 1 ? "submit answers" : "answer") { submit(qs) }.buttonStyle(.clay).fixedSize()
+                    .disabled(answers(qs) == nil)
+            }
+            if step > 0 { Button("back") { go(step - 1) }.buttonStyle(.outline).fixedSize() }
             Spacer(minLength: 8)
             Button { answer(.deny) } label: {
                 Text("skip").frame(minWidth: 56, minHeight: 36, alignment: .trailing)
@@ -267,12 +274,53 @@ struct PromptCard: View {
         .disabled(!store.canSend(prompt.chatId))
     }
 
+    private func go(_ n: Int) { withAnimation(.snappy) { step = min(max(0, n), prompt.questions?.count ?? 0) } }
+
+    /// "☑ Database  ☐ Auth  · submit": where you are; a tap goes to that question.
+    private func stepTabs(_ qs: [PromptQuestion]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(Array(qs.enumerated()), id: \.offset) { i, q in
+                    let name = q.header.flatMap { $0.isEmpty ? nil : $0 } ?? "question \(i + 1)"
+                    tab((answers([q]) == nil ? "☐ " : "☑ ") + name.lowercased(), on: step == i) { go(i) }
+                }
+                tab("submit", on: step >= qs.count) { go(qs.count) }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func tab(_ text: String, on: Bool, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            Text(text).font(Theme.monoTiny).fixedSize()
+                .padding(.horizontal, 8).frame(minHeight: 28)
+                .background(RoundedRectangle(cornerRadius: 4).fill(on ? Theme.clay.opacity(0.25) : Theme.code))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func review(_ qs: [PromptQuestion]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("check your answers").font(Theme.mono)
+            ForEach(qs, id: \.question) { q in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(q.question).font(Theme.monoTiny).foregroundStyle(.secondary)
+                    Text("→ " + (answers([q])?[q.question] ?? "not answered yet")).font(Theme.monoSmall)
+                        .foregroundStyle(answers([q]) == nil ? Theme.yellow : .primary)
+                }
+            }
+        }
+    }
+
     private func toggle(_ q: PromptQuestion, _ label: String) {
         var set = picked[q.question, default: []]
         if q.multiSelect { if set.contains(label) { set.removeAll { $0 == label } } else { set.append(label) } }
         else { set = [label]; typed[q.question] = nil }
         picked[q.question] = set
         Haptics.send()
+        // One choice answers the question: on to the next, as Enter does in the terminal.
+        if !q.multiSelect, (prompt.questions?.count ?? 0) > 1 { go(step + 1) }
     }
 
     /// Question → answer, or nil while one is still unanswered. Typed text wins over picks.
