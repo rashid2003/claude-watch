@@ -5,7 +5,9 @@ planned version history page (see [ROADMAP.md](ROADMAP.md), "Version history pag
 
 The iPhone app's marketing version is still 1.0, so its builds are listed by build number (`yyyyMMddHHmm`).
 
-## Unreleased
+## Mac 0.14.0 and iPhone 202612291831 — 2026-12-29
+
+PRs #41, #42, #43. Mac app signed, not notarized; iPhone build uploaded to TestFlight. No relay change.
 
 - **Pick the model and effort of a new chat** (terminal chats, in the background or in a window).
 - **See and change them in a chat**: a line under the title, such as "opus 5.6 · high effort". Tap it to change them for
