@@ -46,7 +46,7 @@ public final class HeadlessRunner: @unchecked Sendable {
         }
         guard let bin = binary(profile) else { return .failure(RetryError(message: "claude CLI not found", permanent: true)) }
 
-        return launch(bin, Self.arguments(cli: cli, text: text, permissionMode: session.permissionMode,
+        return launch(bin, Self.arguments(cli: cli, text: text, permissionMode: session.permissionMode, model: session.modelChoice,
                                           promptTool: promptTool(session.id)),
                       cwd: session.cwd, env: Self.environment(base: ProcessInfo.processInfo.environment, session: session,
                                                               profile: profile, token: tok),
@@ -57,7 +57,8 @@ public final class HeadlessRunner: @unchecked Sendable {
     /// account's token (desktop account) or the config dir of `profile` (terminal profile). Returns the new
     /// session id; the chat shows up in the Mac's list once the CLI writes its transcript. `addDirs`: folders outside
     /// `cwd` the chat may read without asking (attachments).
-    public func start(prompt: String, cwd: String, profile: Profile, addDirs: [String] = []) -> Result<String, RetryError> {
+    public func start(prompt: String, cwd: String, profile: Profile, addDirs: [String] = [],
+                      model: ModelChoice? = nil) -> Result<String, RetryError> {
         guard FileManager.default.fileExists(atPath: cwd) else {
             return .failure(RetryError(message: "No such folder on the Mac: \(cwd)", permanent: true))
         }
@@ -70,7 +71,7 @@ public final class HeadlessRunner: @unchecked Sendable {
             return .failure(RetryError(message: "claude CLI not found", permanent: true))
         }
         let sid = UUID().uuidString.lowercased()
-        let args = Self.newChatArguments(prompt: prompt, sid: sid, promptTool: promptTool(sid), addDirs: addDirs)
+        let args = Self.newChatArguments(prompt: prompt, sid: sid, promptTool: promptTool(sid), addDirs: addDirs, model: model)
         let env = Self.environment(base: ProcessInfo.processInfo.environment, terminalProfile: profile.isTerminal ? profile : nil,
                                    token: tok)
         switch launch(bin, args, cwd: cwd, env: env, sid: sid) {
@@ -123,8 +124,9 @@ public final class HeadlessRunner: @unchecked Sendable {
     }
 
     /// A new chat's run: `-p <prompt> --session-id <sid>`, the prompt tool, and `--add-dir` last (it takes a list).
-    static func newChatArguments(prompt: String, sid: String, promptTool: [String]?, addDirs: [String] = []) -> [String] {
-        var args = ["-p", prompt, "--session-id", sid, "--output-format", "json"]
+    static func newChatArguments(prompt: String, sid: String, promptTool: [String]?, addDirs: [String] = [],
+                                 model: ModelChoice? = nil) -> [String] {
+        var args = ["-p", prompt, "--session-id", sid, "--output-format", "json"] + (model?.arguments ?? [])
         if let tool = promptTool, let cmd = tool.first {
             let cfg: [String: Any] = ["mcpServers": ["claudewatch": ["command": cmd, "args": Array(tool.dropFirst())]]]
             if let data = try? JSONSerialization.data(withJSONObject: cfg, options: [.sortedKeys]) {
@@ -135,8 +137,9 @@ public final class HeadlessRunner: @unchecked Sendable {
         return args
     }
 
-    static func arguments(cli: String, text: String, permissionMode: String?, promptTool: [String]?) -> [String] {
+    static func arguments(cli: String, text: String, permissionMode: String?, model: ModelChoice? = nil, promptTool: [String]?) -> [String] {
         var args = ["--resume", cli, "-p", text, "--output-format", "json"] + CLIRetry.permissionArgs(permissionMode)
+            + (model?.arguments ?? [])
         if let tool = promptTool, let cmd = tool.first, permissionMode != "bypassPermissions" {
             let cfg: [String: Any] = ["mcpServers": ["claudewatch": ["command": cmd, "args": Array(tool.dropFirst())]]]
             if let data = try? JSONSerialization.data(withJSONObject: cfg, options: [.sortedKeys]) {

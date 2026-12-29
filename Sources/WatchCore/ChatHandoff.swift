@@ -69,17 +69,19 @@ public enum TerminalLaunch {
     public typealias Exec = @Sendable (String, [String]) -> (status: Int32, out: String)
 
     /// `cd '<cwd>' && CLAUDE_CONFIG_DIR='<dir>' '<claude>' --resume '<id>'` (no config dir for `~/.claude`).
-    public static func command(binary: String, cliSessionId: String, cwd: String, configDir: String?) -> String {
-        claude(binary: binary, args: ["--resume", quote(cliSessionId)], cwd: cwd, configDir: configDir)
+    public static func command(binary: String, cliSessionId: String, cwd: String, configDir: String?,
+                               model: ModelChoice? = nil) -> String {
+        claude(binary: binary, args: ["--resume", quote(cliSessionId)] + (model?.arguments ?? []).map(quote), cwd: cwd, configDir: configDir)
     }
 
     /// `cd '<cwd>' && CLAUDE_CONFIG_DIR='<dir>' '<claude>' -- '<prompt>'`: an interactive chat that starts on the
     /// prompt (none: an empty chat). `--` keeps a prompt that starts with "-" from reading as a flag. `addDirs`
     /// (`--add-dir`): folders outside `cwd` the chat may read without asking (attachments).
-    public static func newChat(binary: String, cwd: String, configDir: String?, prompt: String?, addDirs: [String] = []) -> String {
+    public static func newChat(binary: String, cwd: String, configDir: String?, prompt: String?, addDirs: [String] = [],
+                               model: ModelChoice? = nil) -> String {
         let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let dirs = addDirs.isEmpty ? [] : ["--add-dir"] + addDirs.map(quote)
-        return claude(binary: binary, args: dirs + (p.isEmpty ? [] : ["--", quote(p)]), cwd: cwd, configDir: configDir)
+        return claude(binary: binary, args: (model?.arguments ?? []).map(quote) + dirs + (p.isEmpty ? [] : ["--", quote(p)]), cwd: cwd, configDir: configDir)
     }
 
     /// `cd '<cwd>' && <command>`: the command as typed, run in the folder.

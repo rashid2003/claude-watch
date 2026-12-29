@@ -289,8 +289,13 @@ public struct NewChatBody: Codable, Sendable {
     /// Upload ids (`POST /v1/uploads`) of files to start the chat with: the Mac lists their paths under the prompt
     /// (`NewChatAttachments`). Phones send it only to Macs whose `NewChatSupport` has `attachmentMaxBytes`.
     public var attachments: [String]?
+    /// Terminal target: the model and effort to start with; nil for the account's default. Only for Macs whose
+    /// `NewChatSupport` lists `models`.
+    public var model: String?
+    public var effort: String?
     public init(requestId: String = UUID().uuidString, profileId: String, cwd: String, prompt: String, trust: Bool? = nil,
-                target: NewChatTarget? = nil, openWindow: Bool? = nil, attachments: [String]? = nil) {
+                target: NewChatTarget? = nil, openWindow: Bool? = nil, attachments: [String]? = nil, choice: ModelChoice? = nil) {
+        model = choice?.model; effort = choice?.effort
         self.requestId = requestId; self.profileId = profileId; self.cwd = cwd; self.prompt = prompt; self.trust = trust
         self.target = target; self.openWindow = openWindow; self.attachments = attachments
     }

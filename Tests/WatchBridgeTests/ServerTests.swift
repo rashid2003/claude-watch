@@ -242,6 +242,31 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual([blank, unknown], [400, 400])
     }
 
+    func testModelRoutes() async throws {
+        let token = try await pair()
+        let (a, _) = try await request("POST", "/v1/chats/local_1/model", token: token, body: SetModelBody(choice: ModelChoice(model: "opus")))
+        XCTAssertEqual(a, 202)
+        guard case .setModel("local_1", let c)? = handler.commands.last else { return XCTFail("not a model change") }
+        XCTAssertEqual(c, ModelChoice(model: "opus"))
+        func new(_ m: ModelChoice?) async throws -> Int {
+            try await request("POST", "/v1/chats/new", token: token,
+                              body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .terminal, choice: m)).0
+        }
+        let b = try await new(ModelChoice(model: "sonnet", effort: "low"))
+        XCTAssertEqual(b, 202)
+        guard case .newChat(_, _, _, _, _, _, _, let m)? = handler.commands.last else { return XCTFail() }
+        XCTAssertEqual(m, ModelChoice(model: "sonnet", effort: "low"))
+        _ = try await new(nil)
+        guard case .newChat(_, _, _, _, _, _, _, nil)? = handler.commands.last else { return XCTFail("older phones send no model") }
+        // Nothing that isn't a model or an effort reaches a command line or a terminal.
+        let count = handler.commands.count
+        let bad = try await new(ModelChoice(model: "--dangerously-skip-permissions"))
+        let (line, _) = try await request("POST", "/v1/chats/local_1/model", token: token, body: SetModelBody(choice: ModelChoice(model: "opus\n/exit")))
+        let (none, _) = try await request("POST", "/v1/chats/local_1/model", token: token, body: SetModelBody(choice: ModelChoice()))
+        XCTAssertEqual([bad, line, none], [400, 400, 400])
+        XCTAssertEqual(handler.commands.count, count)
+    }
+
     func testDraftsAreStoredWithoutAJob() async throws {
         let token = try await pair()
         let (s1, _) = try await request("POST", "/v1/chats/local_1/draft", token: token, body: DraftBody(text: "half"))
@@ -387,7 +412,7 @@ final class ServerTests: XCTestCase {
                                        body: NewChatBody(profileId: "default", cwd: "/tmp", prompt: "hi", target: .terminal))
         XCTAssertEqual([a, b, c], [202, 202, 202])
         let windows = handler.commands.map { cmd -> Bool? in
-            if case .newChat(_, _, _, _, _, let w, _) = cmd { return w } else { return nil }
+            if case .newChat(_, _, _, _, _, let w, _, _) = cmd { return w } else { return nil }
         }
         XCTAssertEqual(windows, [true, false, false])
 
@@ -466,7 +491,7 @@ final class ServerTests: XCTestCase {
         let a = try store.save(Data("a".utf8), filename: "shot.jpg"), b = try store.save(Data("b".utf8), filename: "spec.pdf")
         let (ok, _) = try await start([a.id, b.id])
         XCTAssertEqual(ok, 202)
-        guard case .newChat(_, _, let prompt, _, _, _, let files)? = handler.commands.last else { return XCTFail() }
+        guard case .newChat(_, _, let prompt, _, _, _, let files, _)? = handler.commands.last else { return XCTFail() }
         XCTAssertEqual(files, [a.url.path, b.url.path])
         XCTAssertEqual(prompt, "What's in these?\n\n\(NewChatAttachments.heading)\n- \(a.url.path)\n- \(b.url.path)")
 
@@ -483,7 +508,7 @@ final class ServerTests: XCTestCase {
         // No attachments: the prompt as sent, no files (older phones).
         let (plain, _) = try await start(nil, prompt: "hi")
         XCTAssertEqual(plain, 202)
-        guard case .newChat(_, _, let p2, _, _, _, let f2)? = handler.commands.last else { return XCTFail() }
+        guard case .newChat(_, _, let p2, _, _, _, let f2, _)? = handler.commands.last else { return XCTFail() }
         XCTAssertEqual(p2, "hi")
         XCTAssertEqual(f2, [])
     }

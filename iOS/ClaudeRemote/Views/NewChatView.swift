@@ -17,6 +17,9 @@ struct NewChatView: View {
     /// Terminal mode: open a terminal window on the Mac instead of a background run.
     @AppStorage("newChat.window") private var openWindow = false
     @AppStorage("newChat.folder") private var cwd = ""
+    /// Terminal mode: the model and effort to start with; empty for the account's default. The last pick stays.
+    @AppStorage("newChat.model") private var model = ""
+    @AppStorage("newChat.effort") private var effort = ""
     @AppStorage("newChat.prompt") private var prompt = ""
     @State private var folders: [FolderSuggestion] = []
     @State private var loadingFolders = false
@@ -84,6 +87,7 @@ struct NewChatView: View {
                         Divider().padding(.top, 10)
                         folderSection
                         Divider().padding(.top, 10)
+                        modelSection
                         promptSection
                         checkSection.padding(.top, 10)
                         startRow.padding(.top, 10).id(Self.promptEnd)
@@ -322,6 +326,55 @@ struct NewChatView: View {
         focus = promptText.isEmpty ? .prompt : nil
     }
 
+    // MARK: Model
+
+    /// The Mac of the picked account starts terminal chats on a model it's told (older Macs would ignore it).
+    private var modelSupport: NewChatSupport? {
+        let s = store.newChatSupport(profileId: choice?.id)
+        return target == .terminal && s?.models?.isEmpty == false ? s : nil
+    }
+
+    private var modelChoice: ModelChoice? {
+        guard let s = modelSupport else { return nil }
+        let c = ModelChoice(model: s.models?.contains { $0.id == model } == true ? model : nil,
+                            effort: s.efforts?.contains(effort) == true ? effort : nil)
+        return c.isEmpty ? nil : c
+    }
+
+    @ViewBuilder private var modelSection: some View {
+        if let s = modelSupport {
+            SectionTitle("model")
+            HStack(spacing: 8) {
+                modelMenu("Model", selection: $model, shown: modelChoice?.model.map(ModelCatalog.name)?.lowercased() ?? "default model",
+                          options: (s.models ?? []).map { ($0.id, $0.name) })
+                modelMenu("Effort", selection: $effort, shown: modelChoice?.effort.map { $0 + " effort" } ?? "default effort",
+                          options: (s.efforts ?? []).map { ($0, $0) })
+            }
+            Divider().padding(.top, 10)
+        }
+    }
+
+    private func modelMenu(_ title: String, selection: Binding<String>, shown: String, options: [(id: String, name: String)]) -> some View {
+        Menu {
+            Picker(title, selection: selection) {
+                Text("Default").tag("")
+                ForEach(options, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Text(shown).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.secondary)
+            }
+            .font(Theme.mono)
+            .foregroundStyle(.primary)
+            .fieldBox()
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(title), \(shown)")
+    }
+
     // MARK: Prompt
 
     @ViewBuilder private var promptSection: some View {
@@ -432,7 +485,7 @@ struct NewChatView: View {
             defer { starting = false }
             guard let ids = await store.upload(attachments, profileId: c.id) else { return }   // failures show as a toast
             guard let job = await store.perform(.newChat(profileId: c.id, cwd: path, prompt: text, trust: trust, target: target,
-                                                         openWindow: window, attachments: ids)) else { return }
+                                                         openWindow: window, attachments: ids, model: modelChoice)) else { return }
             guard job.status == .done else {
                 // Failures show as a toast on this sheet. One the Claude window caused can still start without it.
                 if target == .desktop, !text.isEmpty {

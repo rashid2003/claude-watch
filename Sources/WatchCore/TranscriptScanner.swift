@@ -56,10 +56,16 @@ struct FileScanState: Codable {
     var lastMsgAt: Date?
     /// Main transcripts only: running tools, subagents, background tasks.
     var work: WorkTracker?
+    /// The model and effort of the last answer, and when.
+    var model: String?
+    var effort: String?
+    var modelAt: Date?
+    /// When `/model` or `/effort` was last used in the chat.
+    var modelSetAt: Date?
 }
 
 struct ScanCache: Codable {
-    var version = 4   // 4: tails that skip transcript-only notices and read Esc as the turn's end (rescan once)
+    var version = 5   // 5: models and efforts; 4: tails that skip transcript-only notices and read Esc as the turn's end (rescan once)
     var files: [String: FileScanState] = [:]
     var buckets: [String: TokenBuckets] = [:]   // keyed by desktop session id
 }
@@ -244,6 +250,12 @@ public final class TranscriptScanner {
         return true
     }
 
+    /// The model and effort of a chat's last answer, and when `/model` or `/effort` was last used in it.
+    func model(forCli id: String?) -> (model: String?, effort: String?, at: Date?, setAt: Date?) {
+        guard let id, let main = transcriptURL(cliSessionId: id), let f = cache.files[main.path] else { return (nil, nil, nil, nil) }
+        return (f.model, f.effort, f.modelAt, f.modelSetAt)
+    }
+
     /// Offsets (from `startIndex`) of every newline in `data`, found with memchr: a byte-by-byte search
     /// dominated reading big transcripts.
     static func newlines(in data: Data) -> [Int] {
@@ -306,6 +318,8 @@ public final class TranscriptScanner {
             // prompt): it starts no turn.
             if obj["queueTranscriptOnly"] as? Bool == true { return }
             let msg = obj["message"] as? [String: Any]
+            if let c = msg?["content"] as? String, c.hasPrefix("<local-command-stdout>Set model to")
+                || c.hasPrefix("<local-command-stdout>Set effort level to") { st.modelSetAt = at }
             var kind: TranscriptTail.Last = .userPrompt
             if Self.isInterrupt(msg?["content"]) {
                 // Esc: the turn is over and the chat waits on you, as after an answer.
@@ -332,6 +346,9 @@ public final class TranscriptScanner {
             st.lastMsgCount = count
         }
         guard st.isMain, !sidechain else { return }
+        if let m = msg["model"] as? String, m != "<synthetic>" {
+            st.model = m; st.effort = obj["effort"] as? String; st.modelAt = at
+        }
 
         if obj["isApiErrorMessage"] as? Bool == true {
             let err = obj["error"] as? String

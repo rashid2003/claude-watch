@@ -1370,6 +1370,11 @@ final class RemoteStore {
         return m?.snapshot?.newChat?.attachmentMaxBytes
     }
 
+    /// What the Mac of an account can do for a new chat.
+    func newChatSupport(profileId: String?) -> NewChatSupport? {
+        (profileId.flatMap(mac(for:)) ?? macs.first)?.snapshot?.newChat
+    }
+
     /// The largest file the Mac of `chatId` takes on a reply; nil when it takes none there (older Macs only take
     /// them on new chats).
     func replyAttachmentLimit(chatId: String) -> Int? {
