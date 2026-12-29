@@ -351,6 +351,18 @@ public enum NotifyEvent: String, Codable, Sendable, CaseIterable {
     case prompt, finished, failed, account, system
 }
 
+/// How a device wants its pushes, kept next to the kinds in `DeviceRegistration.notify` and `BridgeStatus.notify`.
+/// A Mac that knows them names them all in its status; an older one doesn't, so the phone doesn't offer them.
+public enum NotifyOption: String, Sendable, CaseIterable {
+    /// Finished and failed only for chats used from a phone in the last day.
+    case mineOnly
+    /// Finished and failed only while nobody uses the Mac.
+    case awayOnly
+    case sound
+    /// When the device never chose.
+    public var standard: Bool { self == .sound }
+}
+
 public struct DeviceRegistration: Codable, Sendable {
     public var apnsToken: String?
     public var environment: String?          // "sandbox" | "production"

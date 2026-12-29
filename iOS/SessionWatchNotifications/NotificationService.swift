@@ -68,6 +68,7 @@ final class NotificationService: UNNotificationServiceExtension {
         content.body = alert["body"] ?? content.body
         content.categoryIdentifier = aps["category"] as? String ?? ""
         content.threadIdentifier = aps["thread-id"] as? String ?? ""
+        if aps["sound"] == nil { content.sound = nil }   // sound switched off: the relay always asks for one
         content.userInfo = info
     }
 

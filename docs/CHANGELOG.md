@@ -21,6 +21,10 @@ The iPhone app's marketing version is still 1.0, so its builds are listed by bui
   worry the phone's.
 - **Faster after sleep**: the Mac dials the relay at once when its network returns, waits at most 15 s between tries (was
   60) and notices a wake macOS didn't announce; the open iPhone app retries every 5 s at most (was 30).
+- **A notification when any chat finishes or fails**, with the start of Claude's answer. Before, only chats used from the
+  iPhone in the last day sent one.
+- **Notification settings page** (Mac tab → notifications): what to hear about, only chats used from the iPhone, not while
+  you're at the Mac, and sound.
 
 ## iPhone 202612280456 — 2026-12-28
 

@@ -18,6 +18,8 @@ public struct PushNote: Sendable {
     public var userInfo: [String: String]
     /// Lets the phone's notification service rework it before it shows (option buttons for a question).
     public var mutableContent: Bool
+    /// Arrives without a sound (`NotifyOption.sound` off).
+    public var silent = false
 
     public init(category: String, title: String, body: String, threadId: String? = nil, collapseId: String? = nil,
                 userInfo: [String: String] = [:], mutableContent: Bool = false) {
@@ -96,7 +98,8 @@ public struct PushNote: Sendable {
     /// What gets sealed: the notification as the phone should show it (`NotificationService` puts it together).
     /// `extra` goes into `userInfo` next to the note's own keys (the device and Mac ids, `PushKey`).
     func payload(extra: [String: String] = [:]) -> Data {
-        var aps: [String: Any] = ["alert": ["title": title, "body": body], "sound": "default", "category": category]
+        var aps: [String: Any] = ["alert": ["title": title, "body": body], "category": category]
+        if !silent { aps["sound"] = "default" }
         if let threadId { aps["thread-id"] = threadId }
         if mutableContent { aps["mutable-content"] = 1 }
         var obj: [String: Any] = ["aps": aps]
@@ -226,6 +229,8 @@ public final class Pusher: @unchecked Sendable {
     }
 
     func request(_ note: PushNote, to device: Device) -> URLRequest? {
+        var note = note
+        if !device.option(.sound) { note.silent = true }
         var extra = [PushKey.device: device.id]
         if let macId { extra[PushKey.mac] = macId }
         return request(token: device.apnsToken, environment: device.apnsEnvironment, [
