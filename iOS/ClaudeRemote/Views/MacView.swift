@@ -94,6 +94,9 @@ struct MacView: View {
         .navigationDestination(for: MacScreenRoute.self) { r in
             if let m = store.mac(key: r.key) { MacDetailView(mac: m) }
         }
+        .navigationDestination(for: NotificationSettingsRoute.self) { r in
+            if let m = store.mac(key: r.key) { NotificationSettingsView(mac: m) }
+        }
         .navigationDestination(for: ConnectionLogRoute.self) { _ in ConnectionLogView() }
         .sheet(isPresented: $adding) { PairingView(adding: true) }
     }
@@ -285,22 +288,24 @@ struct MacSections: View {
         }
 
         Divider()
-        SectionTitle("notify")
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(NotifyEvent.allCases, id: \.self) { e in
-                Toggle(isOn: notifyBinding(e)) {
-                    HStack(spacing: 6) {
-                        Text("▸").foregroundStyle(Theme.clay).fixedSize()
-                        Text(title(e))
-                    }
+        NavigationLink(value: NotificationSettingsRoute(key: mac.key)) {
+            HStack(spacing: 6) {
+                Text("▸").foregroundStyle(Theme.clay)
+                Text("notifications")
+                Spacer(minLength: 0)
+                if let n = mac.bridgeStatus?.notify {
+                    let on = NotifyEvent.allCases.filter { n[$0.rawValue] ?? true }.count
+                    Text(on == 0 ? "off" : on == NotifyEvent.allCases.count ? "all on" : "\(on) of \(NotifyEvent.allCases.count) on")
+                        .font(Theme.monoSmall).foregroundStyle(.secondary)
                 }
-                .frame(minHeight: 40)
-                .disabled(!mac.canSend)
+                Text("›").foregroundStyle(.secondary)
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .font(Theme.monoSmall)
-        .tint(Theme.clay)
-        .padding(.bottom, 10)
+        .buttonStyle(.plain)
+        .font(Theme.mono)
+        .accessibilityHint("Which notifications this iPhone gets from this Mac")
 
         if let support = mac.snapshot?.newChat {
             Divider()
@@ -392,21 +397,6 @@ struct MacSections: View {
             key(k)
             Text(v).lineLimit(1).textSelection(.enabled)
             Spacer(minLength: 0)
-        }
-    }
-
-    private func notifyBinding(_ e: NotifyEvent) -> Binding<Bool> {
-        Binding(get: { mac.bridgeStatus?.notify[e.rawValue] ?? true },
-                set: { on in Task { await store.setNotify(e, on: on, mac: mac) } })
-    }
-
-    private func title(_ e: NotifyEvent) -> String {
-        switch e {
-        case .prompt: "permission prompts"
-        case .finished: "chat finished"
-        case .failed: "chat failed / hit limit"
-        case .account: "limit reset · cap soon"
-        case .system: "mac under pressure"
         }
     }
 

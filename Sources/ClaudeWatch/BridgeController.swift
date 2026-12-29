@@ -47,7 +47,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     var onDrafts: (([String: ChatDraft]) -> Void)?
     /// Transcripts read from their end, so opening a chat on the phone reads only its newest lines and reopening only what is new.
     private let transcripts: TranscriptCache
-    private var lastActivity: [String: SessionStatus.Activity] = [:]
+    private var chatNotices = ChatNoticeLedger()
     /// Which prompts were pushed already (one push per prompt) and which went away (their pushes get cleared).
     private var promptPushes = PromptPushLedger()
     private var firstSnapshot = true
@@ -535,7 +535,7 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         }
         if Self.cliPath() == nil { w.append("claude-watch CLI not found, so background replies can't ask you about tools.") }
         return BridgeStatus(macName: server.macName, version: Self.version, warnings: w, pushConfigured: pusher.isConfigured,
-                            deviceId: device.id, notify: device.notify, relay: relay?.info, macId: server.macId)
+                            deviceId: device.id, notify: device.notifySettings, relay: relay?.info, macId: server.macId)
     }
 
     private func transcript(_ chatId: String) -> URL? {
@@ -1368,15 +1368,13 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
     private func notifyTransitions(_ s: Snapshot) {
         var newPrompts: [PendingPrompt] = []
         var gonePrompts: [String] = []
-        var changes: [(SessionStatus, SessionStatus.Activity?)] = []
+        var notices: [ChatNoticeLedger.Notice] = []
+        var used = Set<String>()
         lock.withLock {
             (newPrompts, gonePrompts) = promptPushes.update(s.prompts)
-            for sess in s.accounts.flatMap(\.sessions) {
-                let before = lastActivity[sess.id]
-                lastActivity[sess.id] = sess.activity
-                if before != sess.activity { changes.append((sess, before)) }
-            }
             touched = touched.filter { Date().timeIntervalSince($0.value) < 86400 }
+            used = Set(touched.keys)
+            notices = chatNotices.update(s, used: used)
         }
         if lock.withLock({ let f = firstSnapshot; firstSnapshot = false; return f }) { return }
 
@@ -1391,21 +1389,35 @@ final class BridgeController: BridgeHandler, @unchecked Sendable {
         if !gonePrompts.isEmpty, pusher.isConfigured {
             for d in server.devices.all where d.wants(.prompt) { pusher.sendClear(promptIds: gonePrompts, to: d) }
         }
-        let recent = lock.withLock { touched }
-        // A terminal session goes quiet after every command: no push until the session itself ends.
-        for (sess, before) in changes where recent[sess.id] != nil && !(sess.info.isShell == true && sess.info.openInTerminal == true) {
-            let info = ["chatId": sess.id, "profileId": sess.info.profileId]
-            let title = accountName(s, sess.info.profileId) + " · " + sess.info.title
-            if sess.activity == .idle, before == .working || before == .waiting {
-                let body = sess.info.isShell == true ? "The terminal session ended." : sess.info.isCommand == true ? "The command finished." : "Claude finished its turn."
-                push(PushNote(category: PushCategory.chat, title: title, body: body, threadId: sess.id,
-                              collapseId: "chat-" + sess.id, userInfo: info), .finished)
-            } else if sess.activity == .failed, before != .failed {
-                let why = sess.tail.lastRateLimit?.text ?? sess.info.desktopError ?? "The chat stopped with an error."
-                push(PushNote(category: PushCategory.chat, title: title, body: why, threadId: sess.id,
-                              collapseId: "chat-" + sess.id, userInfo: info), .failed)
+        guard !notices.isEmpty, pusher.isConfigured else { return }
+        let atMac = Self.someoneIsAtTheMac
+        for n in notices {
+            let c = n.session
+            let devices = server.devices.all.filter { $0.wants(n, used: used.contains(c.id), atMac: atMac) }
+            guard !devices.isEmpty else { continue }
+            let title = accountName(s, c.info.profileId) + " · " + c.info.title
+            DispatchQueue.global(qos: .utility).async { [weak self] in   // reads the end of the transcript
+                guard let self else { return }
+                let note = PushNote(category: PushCategory.chat, title: title, body: noticeBody(n), threadId: c.id,
+                                    collapseId: "chat-" + c.id, userInfo: ["chatId": c.id, "profileId": c.info.profileId])
+                for d in devices { pusher.send(note, to: d) }
             }
         }
+    }
+
+    private func noticeBody(_ n: ChatNoticeLedger.Notice) -> String {
+        let c = n.session
+        if n.event == .failed { return c.tail.lastRateLimit?.text ?? c.info.desktopError ?? "The chat stopped with an error." }
+        if c.info.isShell == true { return "The terminal session ended." }
+        if c.info.isCommand == true { return "The command finished." }
+        let last = messages(chatId: c.id, cursor: nil, limit: 4)?.messages.last { $0.kind == .assistant || $0.kind == .user }
+        return last.flatMap { $0.kind == .assistant ? PushNote.preview($0.text) : nil } ?? "Claude finished its turn."
+    }
+
+    /// The display is on and the keyboard or mouse was used in the last 2 minutes.
+    private static var someoneIsAtTheMac: Bool {
+        guard CGDisplayIsAsleep(CGMainDisplayID()) == 0, let any = CGEventType(rawValue: ~0) else { return false }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) < 120
     }
 
     /// Account-level events the Mac already notifies about, forwarded to the phone.

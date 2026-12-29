@@ -202,7 +202,8 @@ final class RemoteStore {
             let status = BridgeStatus(macName: "Rashid's MacBook Pro", version: "1.4.0",
                                       warnings: ["Accessibility permission missing — prompts can't be answered"],
                                       pushConfigured: true, deviceId: "dev-preview",
-                                      notify: ["prompt": true, "finished": true, "failed": true, "account": false])
+                                      notify: ["prompt": true, "finished": true, "failed": true, "account": false,
+                                               "mineOnly": false, "awayOnly": true, "sound": true])
             attach(MacLink(preview: c, snapshot: snapshot, connection: connection, status: status))
         }
         rebuild()
@@ -385,7 +386,8 @@ final class RemoteStore {
                             deviceId: "demo-iphone", macName: "Demo MacBook Pro")
         let status = BridgeStatus(macName: "Demo MacBook Pro", version: "demo", warnings: [],
                                   pushConfigured: true, deviceId: "demo-iphone",
-                                  notify: ["prompt": true, "finished": true, "failed": true, "account": false])
+                                  notify: ["prompt": true, "finished": true, "failed": true, "account": false,
+                                               "mineOnly": false, "awayOnly": true, "sound": true])
         let m = MacLink(preview: c, snapshot: snap, connection: .connected, status: status)
         m.setPreview(system: Fixtures.system)
         attach(m)
@@ -1427,14 +1429,15 @@ final class RemoteStore {
 
     // MARK: Device settings
 
-    func setNotify(_ event: NotifyEvent, on: Bool, mac m: MacLink? = nil) async {
+    /// `key`: a `NotifyEvent` or `NotifyOption`.
+    func setNotify(_ key: String, on: Bool, mac m: MacLink? = nil) async {
         guard let m = m ?? macs.first else { return }
         if isPreview {
-            if var s = m.bridgeStatus { s.notify[event.rawValue] = on; m.setStatus(s) }
+            if var s = m.bridgeStatus { s.notify[key] = on; m.setStatus(s) }
             return
         }
         guard let client = m.client else { return }
-        do { m.setStatus(try await client.register(DeviceRegistration(notify: [event.rawValue: on]))) } catch { show(error) }
+        do { m.setStatus(try await client.register(DeviceRegistration(notify: [key: on]))) } catch { show(error) }
     }
 
     static let apnsTokenKey = "apnsToken"
